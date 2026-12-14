@@ -11,6 +11,7 @@ const hooks = vi.hoisted(() => ({ values: [] as unknown[], refs: [] as { current
   memos: [] as unknown[], effects: [] as { deps?: unknown[]; run: () => void | (() => void); cleanup?: () => void; pending: boolean }[],
   state: 0, ref: 0, memo: 0, effect: 0 }))
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
+  useContext: () => null,
   useState: (initial: unknown) => {
     const i = hooks.state++
     if (!(i in hooks.values)) hooks.values[i] = typeof initial === 'function' ? initial() : initial
@@ -239,11 +240,11 @@ it('waits for the first notes model but allows generation during an optional upg
   notes = { ...notes, status: 'done', enhanced: '## Plan' }; requested = undefined
   await render(); await render()
   setupChanged({ phase: 'ready', fraction: 1, notesDownloading: true }); await render()
-  expect(find(tree, NoteMenu)?.props.generation).toMatchObject({ reason: 'Waiting for Yogurt AI to download' })
+  expect(find(tree, NoteMenu)?.props.generation).toMatchObject({ reason: 'Waiting for Escriba Medical AI to download' })
   setupChanged({ phase: 'ready', fraction: 1, notesUpgradeDownloading: true }); await render()
   expect(find(tree, NoteMenu)?.props.generation).toMatchObject({ reason: undefined })
   setupChanged({ phase: 'ready', fraction: 1, notesError: 'Download failed' }); await render()
-  expect(find(tree, NoteMenu)?.props.generation).toMatchObject({ reason: 'Waiting for Yogurt AI to download' })
+  expect(find(tree, NoteMenu)?.props.generation).toMatchObject({ reason: 'Waiting for Escriba Medical AI to download' })
 })
 
 

@@ -7,6 +7,7 @@ import { SettingsToggle } from '../src/renderer/src/components/SettingsToggle'
 const hooks = vi.hoisted(() => ({ cells: [] as unknown[], index: 0 }))
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
+  useContext: () => null,
   useState: (initial: unknown) => {
     const cells = hooks.cells, i = hooks.index++
     if (!(i in cells)) cells[i] = typeof initial === 'function' ? initial() : initial
@@ -69,7 +70,7 @@ it('clicking one setting leaves sibling toggles enabled and preserves their save
 it.each([false, true])('AI app toggles save independently without overwriting siblings (failure: %s)', async fail => {
   const read = deferred(), changes = deferred()
   const initial = { enabled: true, changes: false, clients: [], command: 'sample-command' }
-  vi.stubGlobal('window', { yogurt: { os: 'darwin', capabilities: {}, mcp: {
+  vi.stubGlobal('window', { yogurt: { os: 'darwin', capabilities: { mcp: true }, mcp: {
     set: vi.fn(async () => { await read.promise; return { ...initial, enabled: false } }),
     setChanges: vi.fn(async () => { await changes.promise; return { ...initial, changes: true } }),
   } } })

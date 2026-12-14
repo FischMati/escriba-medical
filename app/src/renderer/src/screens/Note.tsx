@@ -363,7 +363,11 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
       if (!await saveAll()) return
       const result = await window.yogurt.meetings.resume(id)
       if ('error' in result) setResumeFailed(true)
-      else { requestFinish(false); setEditedHere(false); setPrimary('transcript') }
+      else {
+        requestFinish(false); setEditedHere(false)
+        // Al volver a grabar, Resumen deja de estar disponible. Conservá Mis notas si estaba abierta.
+        if (primary === 'notes' && shown === 'enhanced') setPrimary('transcript')
+      }
     } catch { setResumeFailed(true) }
     finally { setStarting(false) }
   }

@@ -28,7 +28,7 @@ Esta base es un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) 
 
 ## Continuidad desde `v0.1.x` (Tauri)
 
-- **Bóveda y modelos:** al abrir `v0.2.2` sobre un equipo con `v0.1.x`, adopta `com.fischmati.escriba/vault.db` de forma no destructiva (priorizando `%LOCALAPPDATA%` sobre `%APPDATA%` en Windows, `app/src/escriba/legacyPaths.ts`), importa sesiones a `yogurt.db` cifrada y enlaza/copia los modelos Qwen3-ASR ya descargados.
+- **Bóveda y modelos:** al abrir `v0.2.3` sobre un equipo con `v0.1.x`, adopta `com.fischmati.escriba/vault.db` de forma no destructiva (priorizando `%LOCALAPPDATA%` sobre `%APPDATA%` en Windows, `app/src/escriba/legacyPaths.ts`), importa sesiones a `yogurt.db` cifrada y enlaza/copia los modelos Qwen3-ASR ya descargados.
 - **Actualizador dual (`FischMati/escriba-descargas`):** `app/scripts/escriba-prepare-update.mjs` firma `latest.json` con la clave Minisign de `v0.1.x` (para actualizar instalaciones Tauri directo a Electron) además de publicar `latest.yml` y `latest-mac.yml` (`electron-updater`).
 
 ---

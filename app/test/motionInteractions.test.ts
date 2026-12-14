@@ -30,6 +30,13 @@ vi.mock('motion/react', async original => ({ ...await original<typeof import('mo
 vi.mock('react-dom', async original => ({ ...await original<typeof import('react-dom')>(), createPortal: (children: ReactNode) => children }))
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); vi.useRealTimers() })
 
+// El montaje real de la bóveda se cubre con escribaVaultGate.spec.ts.
+function unlockedApp() {
+  const shell = App()
+  const workspace = shell.props.children
+  return workspace.type(workspace.props)
+}
+
 // Exercise the component's handlers and state without starting Electron or a browser.
 function renderer(component: () => ReactNode) {
   const states: unknown[] = [], refs: { current: unknown }[] = []
@@ -497,7 +504,7 @@ it.each([
   expect(options.at(-1).props.disabled).toBe(os === 'darwin' && !showInMenuBar)
   const hint = renderToStaticMarkup(find(tree, select.props['aria-describedby']))
   expect(hint).toContain(os === 'darwin' && !showInMenuBar
-    ? 'Show Yogurt in the menu bar to turn this off.' : 'Appears while you record with Yogurt in the background.')
+    ? 'Show Escriba Medical in the menu bar to turn this off.' : 'Appears while you record with Escriba Medical in the background.')
   expect(hint.includes('The Notch option uses your MacBook’s built-in screen.')).toBe(os === 'darwin' && (notchAvailable || recordingIndicator === 'notch'))
 })
 
@@ -559,7 +566,7 @@ it.each([false, true])('retries the last requested AI access setting (reopen Set
   let reject!: (reason: Error) => void
   const set = vi.fn(async (enabled: boolean) => (saved = { ...saved, enabled }))
     .mockImplementationOnce(() => new Promise((_, no) => { reject = no }))
-  vi.stubGlobal('window', { yogurt: { capabilities: {}, mcp: { status: async () => saved, onClients: () => () => {}, set } } })
+  vi.stubGlobal('window', { yogurt: { capabilities: { mcp: true }, mcp: { status: async () => saved, onClients: () => () => {}, set } } })
   const panel = find(renderer(() => Settings({ focus: 'connections' }))(), 'AiApps')
   const mount = async () => {
     const render = renderer(() => (panel.type as Function)(panel.props))
@@ -600,7 +607,7 @@ it('offers letting AI apps make changes only once they can read, off until turne
   const { Settings } = await import('../src/renderer/src/screens/Settings')
   let saved = { enabled: false, changes: false, command: 'test', clients: [] as string[] }
   const setChanges = vi.fn(async (changes: boolean) => (saved = { ...saved, changes }))
-  vi.stubGlobal('window', { yogurt: { capabilities: {}, mcp: { status: async () => saved, onClients: () => () => {}, set: vi.fn(), setChanges } } })
+  vi.stubGlobal('window', { yogurt: { capabilities: { mcp: true }, mcp: { status: async () => saved, onClients: () => () => {}, set: vi.fn(), setChanges } } })
   const panel = find(renderer(() => Settings({ focus: 'connections' }))(), 'AiApps')
   const mount = async () => {
     const render = renderer(() => (panel.type as Function)(panel.props))
@@ -636,7 +643,7 @@ it.each([false, true])('opens a pending command-search question as a draft when 
 it.each([
   ['General', '/settings'], ['Notifications', '/settings/notifications'], ['Recording & notes', '/settings/recording'],
   ['Connections', '/settings/connections'], ['Storage & backup', '/settings/storage'], ['Beta', '/settings/beta'],
-])('opens Settings: %s from the palette inside Settings with Enter', async (name, route) => {
+])('solo muestra atajos para secciones disponibles en Ajustes (%s)', async (name, route) => {
   vi.useFakeTimers()
   vi.stubGlobal('document', { activeElement: null })
   vi.stubGlobal('HTMLButtonElement', class {})
@@ -649,6 +656,10 @@ it.each([
   await vi.runAllTimersAsync()
   const tree = draw()
   const id = route === '/settings' ? 'general' : route.split('/').pop()
+  if (id === 'beta') {
+    expect(() => find(tree, 'command-settings-beta')).toThrow('Missing command-settings-beta')
+    return
+  }
   expect(find(find(tree, 'command-settings-' + id), 'command-label').props.children[0]).toBe(name)
   find(tree, 'search').props.onKeyDown({ key: 'Enter', nativeEvent: {}, preventDefault() {} })
   expect(onNavigate).toHaveBeenCalledExactlyOnceWith(route)
@@ -818,7 +829,7 @@ it('prepares recents during App startup and supplies them on every palette open'
     onboarding: { plan: async () => ({ steps: [], intro: false }) },
     search: { query }, meetings: { onChange: () => () => {} }, folders: { onChange: () => () => {} },
   } })
-  const draw = renderer(App)
+  const draw = renderer(unlockedApp)
   draw()
   const [setup, plan] = vi.mocked(useEffect).mock.calls.slice(2, 4)
   const cleanup = vi.mocked(useEffect).mock.calls.at(-1)![0]()
@@ -1119,7 +1130,7 @@ it.each(['', '/note/original', '/folder/f1', '/search'])('returns search to its 
     setup: { state: async () => ({ phase: 'ready' }), onState: () => () => {} },
     onboarding: { plan: async () => ({ steps: [], intro: false }) }, nav: { go },
   } })
-  const draw = renderer(App)
+  const draw = renderer(unlockedApp)
   draw()
   const [setup, plan] = vi.mocked(useEffect).mock.calls.slice(2, 4)
   setup[0](); plan[0](); await Promise.resolve()
@@ -1634,7 +1645,7 @@ it.each([true, false])('focuses the first available Share action when a summary 
   const render = renderer(() => ShareMenu({ id: 'note', shown: 'mine', status: 'idle', hasEnhanced, beforeUse: async () => true }))
   find(render(), 'share-button').props.onClick({ detail: 0 })
   const menu = find(render(), 'share-menu')
-  const items = menu.props.children.filter((item: ReactElement<any>) => item.props.role === 'menuitem')
+  const items = menu.props.children.filter((item: ReactElement<any> | null) => item?.props.role === 'menuitem')
   expect(items.map((item: ReactElement<any>) => item.props['data-testid'])).toEqual(['share-copy-summary', 'share-copy-notes', 'share-copy-transcript', 'share-export'])
   const focused = vi.fn()
   for (const item of items) item.props.ref({ disabled: item.props.disabled, focus: () => focused(item.props['data-testid']) })
@@ -1903,7 +1914,7 @@ it('hands the same shell from the Mac launch to a read error, checking and the r
     setup: { state: vi.fn().mockRejectedValue(new Error('read')), onState: (update: typeof checking) => { checking = update; return () => {} } },
     onboarding: { plan: async () => ({ steps: [], intro: false }) },
   } })
-  const render = renderer(App)
+  const render = renderer(unlockedApp)
   let tree = render()
   expect(find(tree, 'MacLaunch').props.active).toBe(true)
   const shell = find(tree, 'app-shell')
@@ -1935,7 +1946,7 @@ it.each([false, true])('Back from a Settings detail restores the note and its si
     nav: { go }, setup: { state: async () => ({ phase: 'ready' }), onState: vi.fn() },
     onboarding: { plan: async () => ({ steps: [], intro: false }) },
   } })
-  const draw = renderer(App)
+  const draw = renderer(unlockedApp)
   draw()
   const [setup, plan] = vi.mocked(useEffect).mock.calls.slice(2, 4)
   setup[0](); plan[0]()
@@ -1965,7 +1976,7 @@ it.each([false, true])('Back from a Settings detail restores the note and its si
 it('indexes the Markdown folder setting in Storage & backup in every language', async () => {
   const { Settings } = await import('../src/renderer/src/screens/Settings')
   const { LOCALES, setLanguage, t } = await import('../src/shared/i18n')
-  vi.stubGlobal('window', { yogurt: { capabilities: {} } })
+  vi.stubGlobal('window', { yogurt: { capabilities: { autoExport: true } } })
   try {
     for (const { id } of LOCALES) {
       setLanguage(id)
@@ -2012,7 +2023,7 @@ it('keeps Settings open when Escape dismisses a native select, then allows Back 
     nav: { go }, setup: { state: async () => ({ phase: 'ready' }), onState: vi.fn() },
     onboarding: { plan: async () => ({ steps: [], intro: false }) },
   } })
-  const draw = renderer(App)
+  const draw = renderer(unlockedApp)
   draw()
   const [setup, plan] = vi.mocked(useEffect).mock.calls.slice(2, 4)
   setup[0](); plan[0](); await Promise.resolve()
