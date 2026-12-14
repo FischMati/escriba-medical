@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Escriba Medical · Transcripción local para Mac y Windows</title>
+    <title>Escriba Medical · Transcripción local para Mac, Windows y Android</title>
     <meta
       name="description"
-      content="Grabá y resumí una sesión en tu computadora. Elegí si querés guardarla en privado o sincronizarla con otra persona. Versión de prueba."
+      content="Grabá y resumí una sesión en tu dispositivo. Elegí si querés guardarla en privado o sincronizarla con otra persona. Versión de prueba."
     />
     <meta name="theme-color" content="#f8f9f5" />
     <link rel="icon" href="assets/escriba.svg" />
@@ -41,10 +41,10 @@
     <main id="contenido">
       <section class="hero wrap">
         <div class="headline">
-          <p class="label">Para Mac y Windows</p>
+          <p class="label">Para Mac, Windows y Android</p>
           <h1>De la conversación <em>a tus notas.</em></h1>
           <p class="intro">
-            Escriba Medical transcribe y resume cada sesión en tu computadora.
+            Escriba Medical transcribe y resume cada sesión en tu dispositivo.
             Antes de grabar, elegí si querés guardarla en privado o sincronizarla
             con otra persona.
           </p>
@@ -116,7 +116,7 @@
               <a href="tutoriales/?v=compartir">Ver cómo sincronizar una sesión</a>
             </p>
             <p>
-              El conector opcional de Antigravity solo permite leer los temas y
+              En la computadora, el conector opcional de Antigravity solo permite leer los temas y
               las frases generales que aprobás en una vista previa. Antigravity
               puede enviar esa vista a su proveedor y conservarla.
             </p>
@@ -130,17 +130,21 @@
       </section>
       <section id="descargas" class="wrap two padded">
         <div>
-          <p class="label">Versión 0.2.6</p>
+          <p class="label">Versión 0.2.7</p>
           <h2>Descargá Escriba Medical</h2>
           <p class="support">
-            La primera vez necesitás internet para descargar los modelos de
-            transcripción y resumen. Reservá al menos 8&nbsp;GB para los
-            modelos, además del espacio para la app y tus grabaciones.
+            Para transcribir y resumir en el dispositivo, descargá los modelos
+            una vez por Wi-Fi. En la computadora, reservá al menos 8&nbsp;GB.
+            En Android, los modelos recomendados ocupan alrededor de 1,3&nbsp;GB.
+            Dejá espacio adicional para las grabaciones.
           </p>
           <p class="support">
-            En <strong>Cuenta</strong> podés cambiar el nombre que ven tus
-            contactos sin modificar las sesiones. Para sincronizar el nombre,
-            actualicen la app en ambos equipos y abran sus bóvedas.
+            Con <strong>Optimizar título</strong> podés revisar una sugerencia
+            incluso si escribiste el título a mano. Vos decidís si lo cambiás.
+          </p>
+          <p class="support">
+            Si cambiaste de equipo, <a href="android/#vincular">volvé a vincularte
+            desde Android</a>. Así podés recibir nuevas sesiones sin acceder a la PC.
           </p>
         </div>
         <div>
@@ -162,7 +166,7 @@
               <a
                 class="download"
                 aria-label="Descargar el DMG para Mac"
-                href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.6/Escriba-mac-arm64.dmg"
+                href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.7/Escriba-mac-arm64.dmg"
                 >DMG
                 <svg aria-hidden="true">
                   <use href="assets/iconos.svg#descargar" /></svg
@@ -179,8 +183,26 @@
               <a
                 class="download"
                 aria-label="Descargar el EXE para Windows"
-                href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.6/Escriba_0.2.6_x64-setup.exe"
+                href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.7/Escriba_0.2.7_x64-setup.exe"
                 >EXE
+                <svg aria-hidden="true">
+                  <use href="assets/iconos.svg#descargar" /></svg
+              ></a>
+            </li>
+            <li id="para-android">
+              <svg aria-hidden="true">
+                <use href="assets/iconos.svg#android" />
+              </svg>
+              <div>
+                <strong>Android</strong
+                ><span>Android 8 o posterior · ARM64</span>
+                <span><a href="android/">Cómo instalar y vincular el teléfono</a></span>
+              </div>
+              <a
+                class="download"
+                aria-label="Descargar el APK para Android"
+                href="https://escriba-72v.pages.dev/descargas/Escriba-Android-arm64.apk"
+                >APK
                 <svg aria-hidden="true">
                   <use href="assets/iconos.svg#descargar" /></svg
               ></a>
@@ -188,38 +210,21 @@
           </ul>
           <p class="checks">
             <a
-              href="https://github.com/FischMati/escriba-descargas/releases/tag/v0.2.6"
+              href="https://github.com/FischMati/escriba-descargas/releases/tag/v0.2.7"
               >Novedades de la versión</a
             >
             <a
-              href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.6/SHA256SUMS.txt"
-              >Verificar archivos (SHA-256)</a
+              href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.7/SHA256SUMS.txt"
+              >Verificar Mac y Windows (SHA-256)</a
             >
           </p>
           <details id="movil">
-            <summary>Versiones anteriores para celular</summary>
+            <summary>Versión anterior para iPhone</summary>
             <p class="before">
-              Los tutoriales muestran la app de escritorio. Estas versiones
-              móviles conservan la interfaz anterior de Escriba.
+              Esta versión conserva la interfaz anterior de Escriba y necesita
+              una computadora con Xcode para instalarse.
             </p>
             <ul class="platforms">
-              <li id="para-android">
-                <svg aria-hidden="true">
-                  <use href="assets/iconos.svg#android" />
-                </svg>
-                <div>
-                  <strong>Android</strong
-                  ><span>0.1.15 · Android 8 o posterior · ARM64</span>
-                </div>
-                <a
-                  class="download"
-                  aria-label="Descargar el APK para Android"
-                  href="https://escriba-72v.pages.dev/descargas/Escriba-Android-arm64.apk"
-                  >APK
-                  <svg aria-hidden="true">
-                    <use href="assets/iconos.svg#descargar" /></svg
-                ></a>
-              </li>
               <li id="para-ios">
                 <svg aria-hidden="true">
                   <use href="assets/iconos.svg#iphone" />
@@ -248,7 +253,7 @@
           <p class="label">Tutoriales</p>
           <h2>Empezá con una sesión de prueba</h2>
           <a class="watch" href="tutoriales/"
-            >Ver los ocho videos <span aria-hidden="true">→</span></a
+            >Ver los tutoriales <span aria-hidden="true">→</span></a
           >
         </div>
         <div>
@@ -270,8 +275,12 @@
             ><a href="tutoriales/?v=compartir">Sincronizar al grabar</a>
           </div>
           <div class="related">
-            <a href="tutoriales/?v=voces">Corregir voces y títulos</a
-            ><a href="tutoriales/?v=antigravity">Conectar Antigravity</a>
+            <a href="tutoriales/?v=android">Vincular Android</a>
+            <a href="tutoriales/?v=optimizar-titulo">Optimizar un título</a>
+          </div>
+          <div class="related">
+            <a href="tutoriales/?v=voces">Corregir voces</a>
+            <a href="tutoriales/?v=antigravity">Conectar Antigravity</a>
           </div>
         </div>
       </section>

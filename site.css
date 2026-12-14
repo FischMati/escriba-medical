@@ -751,6 +751,7 @@ video {
   background: #131c1c;
   border-radius: 12px;
 }
+video a { color: #e7f6f2; }
 #lesson-description {
   font-size: 15px;
   color: var(--soft);
@@ -907,4 +908,47 @@ video {
     grid-template-columns: 1fr 1fr;
     gap: 2px 16px;
   }
+}
+
+/* Instalación y vinculación en Android */
+.phone-guide { max-width: 1120px; }
+.phone-intro, .phone-step {
+  display: grid;
+  align-items: start;
+  gap: 7%;
+  grid-template-columns: 33% minmax(0,1fr);
+  border-bottom: 1px solid var(--line);
+  padding: clamp(38px,5.4vw,76px) 0;
+}
+.phone-intro {
+  grid-template-columns: minmax(0,1fr) 36%;
+  align-items: center;
+}
+.phone-intro h1 { max-width: 14ch; }
+.phone-intro h1 em { display: block; }
+.phone-warning { color: var(--soft); max-width: 48ch; margin-bottom: 24px; }
+.phone-intro figure { justify-self: center; }
+.phone-intro img {
+  width: clamp(230px,22vw,292px);
+  border-radius: 21px;
+  border: 1px solid #b9cac4;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 8%);
+}
+.phone-intro figcaption { color: var(--soft); text-align: center; font-size: 14px; margin-top: 16px; }
+.phone-step h2 { font-size: clamp(30px,3vw,44px); }
+.phone-step p, .phone-step li { max-width: 63ch; text-wrap: pretty; }
+.phone-step p + p, .phone-step ol + p, .phone-step ol { margin-top: 20px; }
+.phone-step ol { padding-left: 1.35em; }
+.phone-step li { padding-left: 6px; }
+.phone-step li::marker { color: var(--green); font-weight: 600; }
+.phone-step li + li { margin-top: 14px; }
+@media (max-width: 740px) {
+  .phone-step, .phone-intro { grid-template-columns: minmax(0,1fr); gap: 21px; }
+  .phone-intro { padding-top: 42px; }
+  .phone-intro .label { margin-bottom: 14px; }
+  .phone-intro .intro { margin: 20px 0; }
+  .phone-intro figure { margin-top: 16px; }
+  .phone-intro .actions { gap: 12px 20px; }
+  .phone-intro .button { justify-content: center; }
+  .phone-step h2 { max-width: 17ch; }
 }

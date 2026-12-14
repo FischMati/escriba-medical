@@ -31,7 +31,7 @@ zoom.addEventListener("click", (e) => {
   if (e.target !== zoom.querySelector("img")) zoom.close();
 });
 function openMobile() {
-  if (["#para-android", "#para-ios"].includes(location.hash)) {
+  if (location.hash === "#para-ios") {
     document.getElementById("movil").open = true;
     document.querySelector(location.hash).scrollIntoView({ block: "center" });
   }
