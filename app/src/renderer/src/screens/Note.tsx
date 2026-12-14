@@ -41,6 +41,7 @@ import { useSummaryPresentation } from '../summaryPresentation'
 import { useSmoothText } from '../useSmoothText'
 import { NoteAutosave, registerAutosave } from '../noteAutosave'
 import { SessionLink } from '../escriba/SessionDialog'
+import { OptimizeTitle } from '../escriba/OptimizeTitle'
 import { People } from '../components/People'
 import { NoteDate } from '../components/NoteDate'
 import { MicMenu } from '../components/MicMenu'
@@ -421,7 +422,11 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
       </div>
       <div data-state={m.state} className="note-layout relative flex min-w-0 flex-1 flex-col" data-tab-pointer={tabPointer}>
         <header className="note-header note-page-width">
-          <Title id={id} title={m.title} editing={renaming} onEdit={setRenaming} />
+          <div className="medical-title-row">
+            <Title id={id} title={m.title} editing={renaming} onEdit={setRenaming} />
+            {medical?.license?.allowsUse && finished && !renaming && !waitingForTranscript && (hasSummary || hasTranscript) &&
+              <OptimizeTitle key={id + '/' + m.title} id={id} title={m.title} busy={summaryPending || starting} />}
+          </div>
           <div className="note-meta-row">
             <div className="note-metadata" data-testid="note-metadata">
               <NoteDate m={m} />

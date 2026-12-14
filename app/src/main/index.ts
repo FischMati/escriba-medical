@@ -1447,9 +1447,23 @@ app.whenReady().then(async () => {
     if (m) store.noteOpened(m.id)
     return m && { ...m, ...(recordingPaused(m.id) ? { paused: true } : {}) }
   })
+  ipcMain.handle('escriba:session:suggest-title', async (_e, id: unknown, expected: unknown) => {
+    if (!vaultGate.isVaultActive() || !isId(id) || typeof expected !== 'string') return null
+    if (activeMeeting()) throw new Error('Terminá la grabación antes de optimizar el título.')
+    if (!loadEscribaBridge().licenseStatus(userDataDir()).allowsUse) return null
+    const title = await notes.suggestTitle(id, expected)
+    return vaultGate.isVaultActive() ? title : null
+  })
   // the person's own title for a note
-  ipcMain.handle('meetings:rename', (_e, id: unknown, title: unknown) => {
+  ipcMain.handle('meetings:rename', (_e, id: unknown, title: unknown, expected?: unknown) => {
     if (isId(id) && typeof title === 'string') {
+      if (expected !== undefined) {
+        const current = getMeeting(id)
+        if (!vaultGate.isVaultActive() || !current || current.title !== expected || current.trashedAt != null ||
+          current.state === 'recording' || current.stopSavePending || current.transcriptionPending) {
+          throw new Error('La sesión cambió. Volvé a pedir una sugerencia.')
+        }
+      }
       const linked = vaultGate.isVaultActive() && loadEscribaBridge().divisionInfo(id)?.participants.length
       const clean = Array.from(title.replace(/\s+/g, ' ').trim()).slice(0, linked ? 80 : 200).join('')
       if (!clean || clean === store.meeting(id)?.title) return

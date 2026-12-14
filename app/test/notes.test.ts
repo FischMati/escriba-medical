@@ -751,3 +751,51 @@ describe('notes replaced from another app (MCP)', () => {
     expect(s.notes.replace('nope', 'mine', 'x')).toBe('failed')
   })
 })
+
+describe('Vista previa del título en Escriba Medical', () => {
+  it('sugiere sin tocar el título manual, los apuntes ni el historial', async () => {
+    const s = setup({ title: 'Mi título', reply: '“Plan de entrega.”' })
+    s.store.setNotes(s.m.id, { enhanced: 'Entrega del proyecto', edited: true })
+    const before = s.store.notes(s.m.id)
+    const original = s.store.meeting(s.m.id)
+    expect(await s.notes.suggestTitle(s.m.id, 'Mi título')).toBe('Plan de entrega')
+    expect(s.prompts).toHaveLength(1)
+    expect(s.prompts[0]).toContain('Entrega del proyecto')
+    expect(s.prompts[0]).not.toContain('ship tuesday')
+    expect(s.store.meeting(s.m.id)).toEqual(original)
+    expect(s.store.notes(s.m.id)).toEqual(before)
+    expect(s.changed).toEqual([])
+  })
+  it('lee la transcripción cuando falta el resumen y excluye los apuntes', async () => {
+    const s = setup({ title: 'Turno', reply: 'Calendario de entrega' })
+    expect(await s.notes.suggestTitle(s.m.id, 'Turno')).toBe('Calendario de entrega')
+    expect(s.prompts[0]).toContain('We ship Tuesday.')
+    expect(s.prompts[0]).not.toContain('ship tuesday')
+    expect(s.store.notes(s.m.id).enhanced).toBeNull()
+  })
+  it('descarta respuestas si el título cambió durante la consulta', async () => {
+    const s = setup({ title: 'Turno', reply: () => {
+      s.store.updateMeeting(s.m.id, { title: 'Nueva edición' })
+      return 'Calendario de entrega'
+    } })
+    expect(await s.notes.suggestTitle(s.m.id, 'Turno')).toBeNull()
+    expect(s.store.meeting(s.m.id)?.title).toBe('Nueva edición')
+    expect(await s.notes.suggestTitle(s.m.id, 'Turno')).toBeNull()
+    expect(s.prompts).toHaveLength(1)
+  })
+  it('descarta títulos repetidos, vacíos o con el nombre del titular', async () => {
+    for (const reply of ['Turno', '  ', 'None', 'Plan con María']) {
+      const s = setup({ title: 'Turno', me: 'María', reply })
+      expect(await s.notes.suggestTitle(s.m.id, 'Turno')).toBeNull()
+    }
+  })
+  it('omite sesiones en curso, en la papelera o pendientes de transcripción', async () => {
+    for (const patch of [{ state: 'recording' as const }, { trashedAt: 2 }, { transcriptionPending: true }]) {
+      const s = setup({ title: 'Turno', reply: 'Otro título' })
+      if (patch.trashedAt) s.store.trashMeeting(s.m.id, patch.trashedAt)
+      else s.store.updateMeeting(s.m.id, patch)
+      expect(await s.notes.suggestTitle(s.m.id, 'Turno')).toBeNull()
+      expect(s.prompts).toHaveLength(0)
+    }
+  })
+})

@@ -259,8 +259,41 @@ export function hookNotes(p: {
     afterStop.set(m.id, done)
   })
 
+  // La vista previa usa la misma cola local que el resumen. Nunca escribe ni sincroniza.
+  async function suggestTitle(id: string, expected: string): Promise<string | null> {
+    const eligible = () => {
+      const m = p.store.meeting(id)
+      return m && (m.state === 'done' || m.state === 'stopped') && m.trashedAt == null
+        && m.title === expected && !m.transcriptionPending && !resuming.has(id) && !live.has(id) ? m : null
+    }
+    if (!eligible()) return null
+    let suggestion: string | null = null
+    await p.queue.enqueue(async signal => {
+      const m = eligible()
+      if (!m || signal.aborted) return
+      const n = currentNotes(id)
+      // El título puede compartirse. Las notas personales quedan fuera de la consulta.
+      const text = n.enhanced?.trim() || p.store.segments(id).map(line => line.text.trim()).filter(Boolean).join('\n')
+      if (!text) return
+      const context = text.length <= 6000 ? text : [0, .5, 1].map(ratio => {
+        const start = Math.floor((text.length - 1980) * ratio)
+        return text.slice(start, start + 1980)
+      }).join('\n…\n')
+      const llm = await p.model.llm(signal)
+      if (!eligible() || signal.aborted) return
+      const me = p.me?.() ?? ''
+      const lang = languageName(p.summaryLanguage?.() || m.language || p.language(id))
+      const raw = await llm.chat(titlePrompt(lang, me, m.attendees) + '\n\nNotes:\n' + context,
+        () => {}, { maxTokens: 40, temperature: 0.3 })
+      const title = cleanTitle(raw, me)
+      if (!signal.aborted && eligible() && title && title !== expected) suggestion = title
+    }, 'enhance', id)
+    return suggestion
+  }
+
   const notes = {
     view,
+    suggestTitle,
     dismissPeopleChange(id: string, membership: string) {
       if (changedMembership(id) === membership) p.store.setDismissedAttendees(id, membership)
       p.send(view(id))

@@ -255,3 +255,43 @@
 .workspace .medical-directory .library-page-heading { height: auto; min-height: var(--button-height); }
 .medical-directory h3 { font-weight: 550; }
 .medical-directory .escriba-alert, .medical-directory .escriba-notice { margin-block: 14px; }
+
+.medical-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+}
+
+.medical-title-row > .note-title-type { min-width: 0; width: auto; flex: 1 1 240px; }
+
+.medical-title-action, .medical-title-apply {
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 140ms ease-out, color 140ms ease-out;
+}
+.medical-title-row > .medical-title-action { margin-inline-end: -8px; }
+.medical-title-action:is(:hover, :focus-visible):not(:disabled) { color: var(--ink); background: var(--row-hover); }
+.medical-title-apply { background: var(--accent-soft); color: var(--accent); font-weight: 550; }
+.medical-title-apply:hover:not(:disabled) { background: var(--accent); color: var(--primary-ink); }
+.medical-title-row button:disabled { opacity: .6; cursor: default; }
+.medical-title-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.medical-title-result {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.medical-title-result p { flex: 1 1 200px; margin: 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.medical-title-result > div { display: flex; gap: 6px; margin-inline-start: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .medical-title-action, .medical-title-apply { transition: none; }
+}

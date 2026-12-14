@@ -89,6 +89,7 @@ export type EscribaApi = {
     plan: (id: string, contact: string | null) => Promise<void>
     review: (id: string) => Promise<{ revision: number; rows: ReviewTurn[] } | null>
     turns: (id: string, revision: number, edits: Record<number, string>) => Promise<void>
+    suggestTitle: (id: string, expected: string) => Promise<string | null>
     details: (id: string) => Promise<SharedSession | null>
     voices: (id: string, revision: number, names: Record<string, string>) => Promise<void>
   }
@@ -142,6 +143,7 @@ export const escribaPreloadApi: EscribaApi = {
     plan: (id, contact) => ipcRenderer.invoke('escriba:session:plan', { id, contact }),
     review: id => ipcRenderer.invoke('escriba:session:review', id),
     turns: (id, revision, edits) => ipcRenderer.invoke('escriba:session:turns', { id, revision, edits }),
+    suggestTitle: (id, expected) => ipcRenderer.invoke('escriba:session:suggest-title', id, expected),
     details: (id) => ipcRenderer.invoke('escriba:session:details', id),
     voices: (id, revision, names) => ipcRenderer.invoke('escriba:session:voices', { id, revision, names }),
   },

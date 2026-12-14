@@ -115,7 +115,7 @@ export type YogurtApi = {
     /** retries saving the original stop time without stopping or finalizing the capture again */
     retryStopSave(id: string): Promise<boolean>
     /** the person's own title (tidied; blank keeps the old one) */
-    rename(id: string, title: string): Promise<void>
+    rename(id: string, title: string, expected?: string): Promise<void>
     /** gone for good, audio too; refused while it records */
     delete(id: string): Promise<'deleted' | 'recording' | 'save-pending' | 'missing' | 'failed'>
     /** Delete in a list or a note: to the Trash, out of every list, search and chat until restored; refused while it records */
