@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { EscribaLicenseStatus, EscribaSyncStatus, EscribaVaultStatus } from '../../../escriba/preload'
+import { AgentDialog } from './AgentAccess'
 import { ContactsModal } from './ContactsModal'
 import { LicenseAndVaultModal } from './LicenseModal'
 import { SessionDivisionModal } from './SessionDivisionModal'
@@ -147,6 +148,7 @@ export function EscribaShell({ children }: { children: ReactNode }) {
           onSyncNow={() => void window.escriba.sync.now()}
         />
       )}
+      {panel?.kind === 'antigravity' && <AgentDialog id={panel.id} onClose={close} />}
       {panel?.kind === 'division' && (
         <SessionDivisionModal
           meetingId={panel.id}

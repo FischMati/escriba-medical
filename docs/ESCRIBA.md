@@ -22,13 +22,13 @@ Esta base es un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) 
   - **Transcripción:** `Qwen3-ASR-1.7B.Q8_0.gguf` (`2,17 GB`) + `mmproj` (`0,36 GB`) en `escriba-llm-worker` sin red (con reutilización automática de archivos descargados en `v0.1.x` y descarga explícita `unload()` al terminar la grabación).
   - **Resúmenes y Preguntar:** catálogo local de Yogurt vía `node-llama-cpp` (`gemma-4-e4b` Q4_0 `5,15 GB` o `compact` `3,86 GB`) con el **prompt verbatim de Yogurt** (sin selector de plantillas propias).
   - **Hablantes en llamadas:** captura dual-track (`me`/`them`) + cancelación de eco AEC3 + lectores de nombres (Zoom, Meet, Teams). Whisper, Parakeet, `sherpa-onnx` y diarización presencial fueron retirados.
-- **Superficies upstream desactivadas por defecto:** Calendario, Granola, MCP local, Auto-Export en texto plano y Companion LAN (`app/src/escriba/disabledSurfaces.ts` y `app/src/shared/platform.ts`).
+- **Superficies upstream desactivadas por defecto:** Calendario, Granola, MCP general de Yogurt, Auto-Export en texto plano y Companion LAN (`app/src/escriba/disabledSurfaces.ts` y `app/src/shared/platform.ts`).
 
 ---
 
 ## Continuidad desde `v0.1.x` (Tauri)
 
-- **Bóveda y modelos:** al abrir `v0.2.3` sobre un equipo con `v0.1.x`, adopta `com.fischmati.escriba/vault.db` de forma no destructiva (priorizando `%LOCALAPPDATA%` sobre `%APPDATA%` en Windows, `app/src/escriba/legacyPaths.ts`), importa sesiones a `yogurt.db` cifrada y enlaza/copia los modelos Qwen3-ASR ya descargados.
+- **Bóveda y modelos:** al abrir `v0.2.4` sobre un equipo con `v0.1.x`, adopta `com.fischmati.escriba/vault.db` de forma no destructiva (priorizando `%LOCALAPPDATA%` sobre `%APPDATA%` en Windows, `app/src/escriba/legacyPaths.ts`), importa sesiones a `yogurt.db` cifrada y enlaza/copia los modelos Qwen3-ASR ya descargados.
 - **Actualizador dual (`FischMati/escriba-descargas`):** `app/scripts/escriba-prepare-update.mjs` firma `latest.json` con la clave Minisign de `v0.1.x` (para actualizar instalaciones Tauri directo a Electron) además de publicar `latest.yml` y `latest-mac.yml` (`electron-updater`).
 
 ---
@@ -65,3 +65,11 @@ cargo test --manifest-path rust/Cargo.toml -p escriba-core -p escriba-ipc -p esc
 - **Documentación viva y especificaciones (Notion):** [Escriba — Base de Conocimiento](https://app.notion.com/p/4282b6e285ac81e8a7eafd2469488433)
 - **Tareas, bugs y hoja de ruta (Linear):** [Escriba (`P-MAT-3`)](https://linear.app/rama-matias/project/escriba-2f99c5cb265a)
 - **Repo legado Tauri (`v0.1.x`, `relay-cf/`, `site/`, móvil):** `FischMati/escriba` (privado)
+
+## Antigravity y protección de datos
+
+El conector opcional usa la [configuración global de Antigravity](https://antigravity.google/docs/mcp/). Conserva las otras entradas de `mcpServers` y se detiene si el archivo es inválido o el nombre ya está ocupado por otra aplicación. El ejecutable `escriba-medical-mcp` solo transporta mensajes por un socket local o una tubería con nombre. No puede desbloquear la bóveda.
+
+La herramienta `leer_sesion_protegida` no acepta parámetros. La aplicación construye una vista con categorías y frases predeterminadas a partir de turnos visibles. La autorización vive en memoria, para una sola sesión y una vista específica. Cada lectura comprueba que la sesión siga disponible y produzca la misma vista. No se ofrecen búsquedas, herramientas de escritura, acceso al audio ni listados de sesiones. La autorización no verifica la identidad del proceso local que llama al conector. Limitá el acceso al usuario del equipo.
+
+La [guía de desidentificación del HHS](https://www.hhs.gov/hipaa/for-professionals/special-topics/de-identification/index.html) incluye los identificadores presentes en texto libre y el riesgo de identificación por contexto. El filtro no acredita el cumplimiento de Safe Harbor ni constituye una evaluación de un experto. Usá datos ficticios para probar esta versión.

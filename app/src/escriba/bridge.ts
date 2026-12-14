@@ -75,6 +75,8 @@ export type VaultProfile = {
 }
 
 export type LegacySegmentExport = {
+  corrected?: boolean
+  turns?: [number, string][]
   seq: number
   track: 'me' | 'them'
   startMs: number
@@ -85,6 +87,8 @@ export type LegacySegmentExport = {
 }
 
 export type LegacyMeetingExport = {
+  speakerRevision?: number
+  splitCount?: number
   id: string
   title: string
   startedAt: number
@@ -185,6 +189,7 @@ export type EscribaNativeBridge = {
   vaultChangePassphrase(currentPassphrase: string, newPassphrase: string): Promise<void>
   vaultLock(): boolean
   openVaultStoreDb(dbPath: string, readOnly?: boolean): NativeSqlCipherDb
+  syncEditSpeakers(meetingId: string, revision: number, changesJson: string): void
   vaultExportLegacySessions(): LegacyMeetingExport[]
   vaultExportLegacyAudioEnc(meetingId: string, destEncPath: string): Promise<boolean>
   encryptAudioFile(plainPath: string, encPath: string, ext: string, removePlain?: boolean): Promise<number>

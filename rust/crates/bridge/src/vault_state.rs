@@ -305,6 +305,8 @@ pub fn open_vault_store_db(db_path: String, read_only: bool) -> Result<SqlCipher
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LegacySegmentExport {
+    pub corrected: bool,
+    pub turns: Vec<(usize, String)>,
     pub seq: u32,
     pub track: String,
     pub start_ms: u64,
@@ -317,6 +319,8 @@ pub struct LegacySegmentExport {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LegacyMeetingExport {
+    pub speaker_revision: u64,
+    pub split_count: usize,
     pub id: String,
     pub title: String,
     pub started_at: i64,
@@ -349,23 +353,31 @@ pub fn export_legacy_sessions() -> Result<Vec<LegacyMeetingExport>, String> {
                         || sp.eq_ignore_ascii_case("mic")
                 });
                 let track = if is_me { "me" } else { "them" }.to_string();
-                let label = notes
-                    .call_names
-                    .get(&seg.seq)
-                    .cloned()
-                    .or_else(|| {
-                        seg.speaker.as_deref().and_then(|raw| {
-                            let resolved = notes
-                                .names
-                                .get(raw)
-                                .cloned()
-                                .or_else(|| aliases.get(raw).cloned())
-                                .unwrap_or_else(|| raw.to_string());
-                            (!resolved.trim().is_empty()).then_some(resolved)
-                        })
-                    });
-                let speaker = if is_me { Some("me".to_string()) } else { label };
+                // Las correcciones viajan separadas del texto firmado y de la pista de audio.
+                let reading = notes.reading(seg, &aliases);
+                let corrected = notes.turns.contains_key(&seg.seq)
+                    || reading.iter().any(|t| t.voice.is_some_and(|v| notes.names.contains_key(v)));
+                let turns = if reading.len() > 1 {
+                    reading.iter().map(|t| (t.at, t.label.to_owned())).collect()
+                } else {
+                    Vec::new()
+                };
+                let speaker = if reading.windows(2).any(|pair| pair[0].label != pair[1].label) {
+                    let labels = reading.iter().map(|t| t.label).collect::<std::collections::BTreeSet<_>>();
+                    let label = labels.into_iter().collect::<Vec<_>>().join(" / ");
+                    Some(if label.chars().count() <= 60 { label } else { "Varias voces".to_owned() })
+                } else if corrected {
+                    reading.first().map(|t| t.label.to_owned())
+                } else if is_me {
+                    Some("me".to_owned())
+                } else {
+                    notes.call_names.get(&seg.seq).cloned().or_else(|| {
+                        seg.speaker.as_ref().map(|v| aliases.get(v).unwrap_or(v).clone())
+                    })
+                };
                 segments.push(LegacySegmentExport {
+                    corrected,
+                    turns,
                     seq: seg.seq,
                     track,
                     start_ms: seg.start_ms,
@@ -386,6 +398,8 @@ pub fn export_legacy_sessions() -> Result<Vec<LegacyMeetingExport>, String> {
                 .unwrap_or(false);
             let is_mine = v.is_mine(&m);
             out.push(LegacyMeetingExport {
+                speaker_revision: notes.revision,
+                split_count: m.division.cuts.len(),
                 id: m.id.to_string(),
                 title: m.title,
                 started_at: m.started_at.unwrap_or(m.created_at),

@@ -13,14 +13,17 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-const NOT_RUNNING: &str = "Yogurt isn't running, and it couldn't be opened. Open Yogurt, then try again.";
+const MEDICAL: bool = cfg!(feature = "escriba-medical");
+const NOT_RUNNING: &str = if MEDICAL {
+    "Abrí Escriba Medical y desbloqueá la bóveda para conectar Antigravity."
+} else { "Yogurt isn't running, and it couldn't be opened. Open Yogurt, then try again." };
 const CLOSED: &str = "Yogurt is closed. Open Yogurt to use your meetings.";
 /// Yogurt leaves this in the profile when the person quits it, and removes it when they open it again
 const QUIT_MARKER: &str = "quit-by-user";
 #[cfg_attr(windows, allow(dead_code))]
 const TOO_LONG: &str = "Yogurt's folder path is too long for its connection.";
 #[cfg_attr(unix, allow(dead_code))]
-const PIPE_PREFIX: &str = r"\\.\pipe\yogurt-mcp-";
+const PIPE_PREFIX: &str = if MEDICAL { r"\\.\pipe\escriba-medical-" } else { r"\\.\pipe\yogurt-mcp-" };
 #[cfg_attr(windows, allow(dead_code))]
 /// a Unix socket path, its ending zero included, fits in sun_path (108 bytes on Linux)
 const SUN_PATH: usize = 108;
@@ -114,7 +117,7 @@ mod sock {
     }
 
     pub fn connect(profile: &Path) -> Option<Box<dyn Conn>> {
-        let path = profile.join("mcp.sock");
+        let path = profile.join(if super::MEDICAL { "medical-mcp.sock" } else { "mcp.sock" });
         if super::socket_too_long(&path) {
             super::fail(super::TOO_LONG)
         }
@@ -209,7 +212,7 @@ mod pipe {
     }
 
     pub fn connect(profile: &Path) -> Option<Box<dyn Conn>> {
-        let file = std::fs::read_to_string(profile.join("mcp.pipe")).ok()?;
+        let file = std::fs::read_to_string(profile.join(if super::MEDICAL { "medical-mcp.pipe" } else { "mcp.pipe" })).ok()?;
         let name = super::pipe_name(&file)?;
         let wide: Vec<u16> = std::ffi::OsStr::new(name).encode_wide().chain(Some(0)).collect();
         for _ in 0..2 {
@@ -273,9 +276,20 @@ fn command(target: &Path) -> Command {
 
 fn main() {
     let windows = cfg!(windows);
-    let profile = profile(windows, |k| env::var_os(k)).unwrap_or_else(|| fail(NOT_RUNNING));
+    // El conector de Medical nunca lanza otra aplicación ni busca el socket
+    // general. Solo se conecta a la vista protegida de una bóveda abierta.
+    let profile = if MEDICAL {
+        let expected = if windows { "medical-mcp.pipe" } else { "medical-mcp.sock" };
+        let path = env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| fail(NOT_RUNNING));
+        if !path.is_absolute() || !path.ends_with(expected) {
+            fail(NOT_RUNNING);
+        }
+        path.parent().unwrap_or_else(|| fail(NOT_RUNNING)).to_owned()
+    } else {
+        profile(windows, |k| env::var_os(k)).unwrap_or_else(|| fail(NOT_RUNNING))
+    };
     let mut conn = connect(&profile);
-    if conn.is_none() && may_start(&profile, env::var_os("YOGURT_MCP_NO_LAUNCH").is_some()).unwrap_or_else(|s| fail(s)) {
+    if !MEDICAL && conn.is_none() && may_start(&profile, env::var_os("YOGURT_MCP_NO_LAUNCH").is_some()).unwrap_or_else(|s| fail(s)) {
         let recorded = std::fs::read_to_string(profile.join("mcp-launch")).ok();
         if let Some(target) = launch_target(windows, recorded, env::current_exe().ok()) {
             if start(&target) {

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { loadEscribaBridge, type LegacyMeetingExport } from '../../src/escriba/bridge'
 import { openVaultDatabase } from '../../src/escriba/encryptedDb'
-import { reconcileVaultIntoStore } from '../../src/escriba/syncBridge'
+import { projectSpeakers, reconcileVaultIntoStore, voiceChanges, voiceGroups } from '../../src/escriba/syncBridge'
 import { enhancePrompt, transcriptHead } from '../../src/main/notes/enhance'
 import { openStore } from '../../src/main/store'
 
@@ -162,6 +162,20 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       expect(info).not.toBeNull()
       expect(info!.mine).toBe(true)
       expect(info!.segments).toHaveLength(4)
+
+      const original = bridge.vaultExportLegacySessions().find(x => x.id === m.id)!
+      const ids = store.segments(m.id).map(x => x.id)
+      const changes = voiceChanges(original, { 'Micrófono': 'Paula', 'Lucía': 'Julia' })
+      bridge.syncEditSpeakers(m.id, 0, JSON.stringify(changes))
+      const corrected = bridge.vaultExportLegacySessions().find(x => x.id === m.id)!
+      expect(voiceGroups(corrected)).toEqual([{ label: 'Paula', count: 2 }, { label: 'Julia', count: 2 }])
+      expect(voiceGroups(original)).not.toEqual(voiceGroups(corrected))
+      expect(projectSpeakers(store, corrected)).toBe(true)
+      expect(projectSpeakers(store, corrected)).toBe(false)
+      expect(store.segments(m.id).map(x => x.id)).toEqual(ids)
+      expect(store.segments(m.id).map(x => x.track)).toEqual(['me', 'them', 'me', 'them'])
+      expect(store.segments(m.id).map(x => x.speaker)).toEqual(['Paula', 'Julia', 'Paula', 'Julia'])
+      expect(() => bridge.syncEditSpeakers(m.id, 0, JSON.stringify(changes))).toThrow()
 
       // Ignorar un sugerido persiste en vault.db.
       expect(bridge.divisionDismissSplit(m.id, 2)).toBe(true)

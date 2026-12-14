@@ -8,6 +8,9 @@ rust-version = "1.82"
 publish = false
 license = "MIT"
 
+[features]
+escriba-medical = []
+
 [[bin]]
 name = "yogurt-mcp"
 path = "src/main.rs"

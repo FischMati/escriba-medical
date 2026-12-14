@@ -68,6 +68,12 @@ function newest(dir) {
 
 mkdirSync(binDir, { recursive: true })
 
+const medical = join(appDir, 'native', 'yogurt-mcp-relay', 'src', 'main.rs')
+const transport = join(binDir, exe('escriba-medical-mcp'))
+if (!existsSync(transport) || statSync(medical).mtimeMs > statSync(transport).mtimeMs) {
+  run('rustc', ['--edition=2021', '--cfg', 'feature="escriba-medical"', '-O', medical, '-o', transport])
+}
+
 // 1. Helpers de captura y sistema de Yogurt (sin whisper-server, parakeet-server ni yogurt-mcp).
 if (mac) {
   run(process.execPath, [join(here, 'notification-native.mjs')])

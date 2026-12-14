@@ -3,7 +3,7 @@ import { Lock, UserRound, Users } from '../components/Icons'
 import type { EscribaLicenseStatus, EscribaSyncStatus } from '../../../escriba/preload'
 
 export type Panel =
-  { kind: 'license' } | { kind: 'contacts'; id: string | null } | { kind: 'division'; id: string }
+  { kind: 'license' } | { kind: 'antigravity'; id: string } | { kind: 'contacts'; id: string | null } | { kind: 'division'; id: string }
 export const MedicalContext = createContext<{
   open: (panel: Panel) => void
   sync: EscribaSyncStatus | null

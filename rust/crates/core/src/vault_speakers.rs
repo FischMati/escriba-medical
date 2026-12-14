@@ -147,19 +147,24 @@ impl UnlockedVault {
         if meeting.shared_with.is_empty() {
             return Ok(());
         }
+        for cid in &meeting.shared_with {
+            let Ok(contact) = self.contact(cid) else { continue };
+            if contact.status == ContactStatus::Active {
+                self.queue_speaker_notes(&contact, &meeting.id, notes)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn queue_speaker_notes(&self, contact: &Contact, id: &Uuid, notes: &SpeakerNotes) -> Result<()> {
         let body = Body::SpeakersUpdate {
-            meeting_id: meeting.id,
+            meeting_id: *id,
             revision: notes.revision,
             updated_at: notes.updated_at,
             names: notes.names.clone(),
             turns: notes.turns.iter().map(|(&seq, t)| (seq, t.clone())).collect(),
         };
-        for cid in &meeting.shared_with {
-            let Ok(contact) = self.contact(cid) else { continue };
-            if contact.status == ContactStatus::Active {
-                self.queue(&contact, body.clone())?;
-            }
-        }
+        self.queue(contact, body)?;
         Ok(())
     }
 
@@ -199,14 +204,14 @@ impl UnlockedVault {
 
         let current = self.speaker_notes(&meeting_id)?;
         if revision < current.revision {
-            return Ok(Incoming::MeetingUpdated { meeting_id });
+            return Ok(Incoming::SpeakersUpdated { meeting_id });
         }
         if revision == current.revision && current.revision > 0 {
             if updated_at < current.updated_at {
-                return Ok(Incoming::MeetingUpdated { meeting_id });
+                return Ok(Incoming::SpeakersUpdated { meeting_id });
             }
             if updated_at == current.updated_at && sender.sign_pk != meeting.owner {
-                return Ok(Incoming::MeetingUpdated { meeting_id });
+                return Ok(Incoming::SpeakersUpdated { meeting_id });
             }
         }
 
@@ -232,7 +237,7 @@ impl UnlockedVault {
             next.assign(&segment, seg_turns)?;
         }
         self.store_speaker_notes(&meeting_id, &key, &next)?;
-        Ok(Incoming::MeetingUpdated { meeting_id })
+        Ok(Incoming::SpeakersUpdated { meeting_id })
     }
 
     /// Reenvía las correcciones de voces ya guardadas en sesiones compartidas con este contacto

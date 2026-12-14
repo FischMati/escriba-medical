@@ -77,6 +77,7 @@ pub enum Incoming {
     PairConfirmed { contact: Contact },
     MeetingShared { meeting: Meeting, from: Contact },
     MeetingUpdated { meeting_id: Uuid },
+    SpeakersUpdated { meeting_id: Uuid },
     Segments { meeting_id: Uuid, count: usize },
     SummaryShared { meeting_id: Uuid, from: Contact },
 }
@@ -638,8 +639,8 @@ impl UnlockedVault {
         }
         let key = self.meeting_key(meeting_id)?;
         let segs = self.segments(meeting_id)?;
-        let notes = self.speaker_notes(meeting_id).unwrap_or_default();
-        let call_names: Vec<(u32, String)> = notes.call_names.into_iter().collect();
+        let mut notes = self.speaker_notes(meeting_id)?;
+        let call_names: Vec<_> = std::mem::take(&mut notes.call_names).into_iter().collect();
 
         let mut added = Vec::new();
         for cid in contact_ids {
@@ -677,6 +678,9 @@ impl UnlockedVault {
                         call_names: call_names.clone(),
                     },
                 )?;
+            }
+            if notes.revision > 0 {
+                self.queue_speaker_notes(c, meeting_id, &notes)?;
             }
             if let Ok(Some(sel_id)) = self.selected_summary(meeting_id)
                 && let Ok(sum) = self.summary(&sel_id)

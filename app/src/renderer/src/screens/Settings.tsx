@@ -1,3 +1,4 @@
+import { AgentSetting } from '../escriba/AgentAccess'
 import { MedicalContext } from '../escriba/MedicalTools'
 import { MeetingReminderSetting } from '../components/MeetingReminderSetting'
 import { ModelsSettings } from '../components/ModelsSettings'
@@ -388,6 +389,7 @@ export function Settings({ revision = 0, indexing = false, focus, shortcuts }: {
             </span>
             <ChevronRight size={16} aria-hidden="true" />
           </button>}
+          {medical && <AgentSetting />}
           {window.yogurt.capabilities.mcp && <AiApps />}
 
           {onMac() && window.yogurt.capabilities.companion && <PhoneSettings />}

@@ -70,7 +70,22 @@ export type EscribaDivisionInfo = {
   segments: EscribaDivisionSegment[]
 }
 
+export type SharedSession = {
+  mine: boolean
+  contacts: string[]
+  revision: number
+  voices: { label: string; count: number }[]
+}
+
+export type McpStatus = { installed: boolean; sharing: boolean; allowed: boolean; text: string | null }
+export type McpAction = 'status' | 'install' | 'remove' | 'allow' | 'revoke'
+
 export type EscribaApi = {
+  medicalMcp: (action: McpAction, id?: string, reviewed?: string) => Promise<McpStatus>
+  session: {
+    details: (id: string) => Promise<SharedSession | null>
+    voices: (id: string, revision: number, names: Record<string, string>) => Promise<void>
+  }
   vault: {
     status: () => Promise<EscribaVaultStatus>
     create: (displayName: string, passphrase: string) => Promise<{ recoveryCode: string; profile: EscribaProfile }>
@@ -115,6 +130,11 @@ export type EscribaApi = {
 }
 
 export const escribaPreloadApi: EscribaApi = {
+  medicalMcp: (action, id, reviewed) => ipcRenderer.invoke('escriba:medical-mcp', action, id, reviewed),
+  session: {
+    details: (id) => ipcRenderer.invoke('escriba:session:details', id),
+    voices: (id, revision, names) => ipcRenderer.invoke('escriba:session:voices', { id, revision, names }),
+  },
   vault: {
     status: () => ipcRenderer.invoke('escriba:vault:status'),
     create: (displayName, passphrase) => ipcRenderer.invoke('escriba:vault:create', { displayName, passphrase }),

@@ -1,6 +1,6 @@
 import { MedicalDialog } from './MedicalDialog'
 import { useCallback, useEffect, useState } from 'react'
-import type { EscribaContact, EscribaInvite, EscribaSyncStatus } from '../../../escriba/preload'
+import type { SharedSession, EscribaContact, EscribaInvite, EscribaSyncStatus } from '../../../escriba/preload'
 
 type Flow =
   | { step: 'choice' }
@@ -24,6 +24,9 @@ export function ContactsModal({
   onClose: () => void
   onSyncNow: () => void
 }) {
+  const [session, setSession] = useState<SharedSession | null>(null)
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const changes = Object.fromEntries(Object.entries(draft).filter(([key, value]) => value.trim() && key !== value.trim()))
   const [contacts, setContacts] = useState<EscribaContact[]>([])
   const [invites, setInvites] = useState<EscribaInvite[]>([])
   const [flow, setFlow] = useState<Flow | null>(null)
@@ -40,11 +43,13 @@ export function ContactsModal({
 
   const load = useCallback(async () => {
     try {
-      const [c, i, st] = await Promise.all([
+      const [c, i, st, selected] = await Promise.all([
         window.escriba.contacts.list(),
         window.escriba.contacts.invitesList(),
         window.escriba.sync.settings(),
+        activeMeetingId ? window.escriba.session.details(activeMeetingId) : null,
       ])
+      setSession(selected)
       setContacts(c)
       setInvites(i)
       setRelayUrl(st.relayUrl)
@@ -52,7 +57,9 @@ export function ContactsModal({
     } catch (err) {
       setError(cleanError(err))
     }
-  }, [])
+  }, [activeMeetingId])
+
+  useEffect(() => { setDraft({}) }, [activeMeetingId, session?.revision])
 
   useEffect(() => {
     void load()
@@ -81,7 +88,9 @@ export function ContactsModal({
         <div className="escriba-row between">
           <p className="escriba-muted">
             {activeMeetingId
-              ? 'Elegí con quién compartir esta sesión.'
+              ? session?.contacts.length
+                ? 'Ambos pueden corregir las voces de esta sesión. Quien grabó puede cambiar el título compartido.'
+                : 'Elegí con quién compartir esta sesión.'
               : 'Vincular un contacto no comparte tus sesiones.'}
           </p>
           <button
@@ -97,6 +106,42 @@ export function ContactsModal({
             Agregar contacto
           </button>
         </div>
+      )}
+
+      {!flow && !!session?.contacts.length && (
+        <div className="escriba-row between">
+          <span role="status" className="escriba-muted">
+            {syncStatus?.disabled ? 'Sincronización desactivada' : syncStatus?.error ? 'Sin conexión'
+              : syncStatus?.pending ? 'Envíos pendientes' : syncStatus?.online ? 'Sin envíos pendientes' : 'Conectando…'}
+          </span>
+          <button className="escriba-btn escriba-btn-ghost escriba-btn-sm" disabled={busy || !syncEnabled}
+            onClick={() => void run(async () => { await window.escriba.sync.now() })}>Sincronizar ahora</button>
+        </div>
+      )}
+      {!flow && activeMeetingId && session && session.voices.length > 0 && (
+        <details className="medical-section">
+          <summary>Corregir voces<span>{session.voices.length} etiquetas</span></summary>
+          <form className="escriba-stack medical-sync" onSubmit={e => {
+            e.preventDefault()
+            void run(async () => {
+              await window.escriba.session.voices(activeMeetingId, session.revision, changes)
+              setDraft({})
+              setNotice(session.contacts.length ? 'Voces guardadas. Revisá la sincronización.' : 'Voces guardadas en esta sesión.')
+            })
+          }}>
+            <p className="escriba-muted">Un cambio se aplica a todos los turnos con esa etiqueta. Usá el mismo nombre para unir dos voces.</p>
+            {session.voices.map(({ label, count }) => (
+              <label className="escriba-field" key={label}>
+                <span>{label} · {count === 1 ? '1 turno' : count + ' turnos'}</span>
+                <input maxLength={60} placeholder={label} disabled={busy} value={Object.hasOwn(draft, label) ? draft[label] : ''}
+                  onChange={e => setDraft({ ...draft, [label]: e.target.value })} />
+              </label>
+            ))}
+            <button className="escriba-btn escriba-btn-primary escriba-btn-sm" disabled={busy || !Object.keys(changes).length}>
+              {session.contacts.length ? 'Guardar y sincronizar voces' : 'Guardar voces'}
+            </button>
+          </form>
+        </details>
       )}
 
       {flow && (
@@ -315,7 +360,8 @@ export function ContactsModal({
                   <span className={`escriba-chip ${c.status === 'active' && c.verified ? 'ok' : 'warn'}`}>
                     {c.status === 'pending' ? 'Pendiente' : c.verified ? 'Verificado' : 'Sin verificar'}
                   </span>
-                  {activeMeetingId && c.status === 'active' && (
+                  {session?.contacts.includes(c.id) && <span className="escriba-chip ok">Sesión vinculada</span>}
+                  {activeMeetingId && session?.mine && !session.contacts.includes(c.id) && c.status === 'active' && (
                     <button
                       type="button"
                       className="escriba-btn escriba-btn-primary escriba-btn-sm"
@@ -323,7 +369,7 @@ export function ContactsModal({
                       onClick={() =>
                         void run(async () => {
                           await window.escriba.contacts.shareMeeting(activeMeetingId, [c.id])
-                          setNotice(`Sesión compartida con ${c.displayName}.`)
+                          setNotice(`Sesión vinculada con ${c.displayName}. Revisá el estado de sincronización.`)
                         })
                       }
                     >
@@ -421,14 +467,14 @@ export function ContactsModal({
                 />
                 <span>Sincronización de extremo a extremo</span>
               </label>
-              <button
+              {!session?.contacts.length && <button
                 type="button"
                 className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                disabled={busy}
+                disabled={busy || !syncEnabled}
                 onClick={onSyncNow}
               >
                 Sincronizar ahora
-              </button>
+              </button>}
             </div>
             <div className="escriba-row medical-inputs">
               <input

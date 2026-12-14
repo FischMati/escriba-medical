@@ -35,6 +35,7 @@ export async function importLegacySessionsIntoStore(
   store: Store,
   meetingsDir: string,
   bridge: Pick<EscribaNativeBridge, 'vaultExportLegacySessions' | 'vaultExportLegacyAudioEnc'> = loadEscribaBridge(),
+  onExisting?: (store: Store, m: LegacyMeetingExport) => void,
 ): Promise<LegacyImportResult> {
   const sessions: LegacyMeetingExport[] = bridge.vaultExportLegacySessions()
   let importedMeetings = 0
@@ -45,6 +46,7 @@ export async function importLegacySessionsIntoStore(
     const existing = store.meeting(m.id)
     if (existing) {
       skippedMeetings++
+      if (existing.state === 'done') onExisting?.(store, m)
       // Si la sesión ya existía pero faltaba migrar su audio cifrado legacy, lo copiamos sin tocar la sesión.
       if (m.hasAudio) {
         const dest = join(meetingsDir, m.id, 'me.wav.enc')

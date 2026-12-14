@@ -124,7 +124,8 @@ import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaGranolaEnable
 import { createVaultGate } from '../escriba/vaultGate'
 import { importLegacySessionsIntoStore } from '../escriba/legacyMigration'
 import { createEncryptedAudioHandler, decryptedTrackIterable, decryptMeetingAudioForAppend, encryptedTrackFile, encryptFinishedMeetingsInDir, encryptMeetingAudio } from '../escriba/encryptedAudio'
-import { registerEscribaIpc } from '../escriba/syncBridge'
+import { medicalMcp } from '../escriba/medicalMcp'
+import { registerEscribaIpc, projectSpeakers } from '../escriba/syncBridge'
 import { copyFile, mkdir, rename } from 'node:fs/promises'
 import type { RecordingIndicator, NoteSaveResult, StartResult } from '../shared/types'
 
@@ -796,7 +797,9 @@ app.whenReady().then(async () => {
   storeRef = store
   store.markInterrupted()
   if (vaultGate.isVaultActive()) {
-    await importLegacySessionsIntoStore(store, join(userDataDir(), 'meetings')).catch((e) => console.error('legacy session import failed', e))
+    // Recupera también correcciones recibidas por versiones anteriores.
+    await importLegacySessionsIntoStore(store, join(userDataDir(), 'meetings'), undefined, projectSpeakers)
+      .catch((e) => console.error('legacy session import failed', e))
   }
   const settingsFile = join(userDataDir(), 'settings.json')
   initMeetings(store, () => loadSettings(settingsFile))
@@ -1670,7 +1673,9 @@ app.whenReady().then(async () => {
   })
   syncSharedMeetingUpdate = escribaIpc.syncMeetingUpdate
   app.on('will-quit', () => escribaIpc.stop())
+  const closeMedicalMcp = medicalMcp(store, userDataDir(), vaultGate.isVaultActive)
   vaultGate.setLockTeardown(async () => {
+    closeMedicalMcp()
     serveAudio = undefined
     escribaIpc.stop()
     const rec = activeMeeting()

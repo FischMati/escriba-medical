@@ -116,6 +116,7 @@ pub enum SyncEventDto {
     PairConfirmed { name: String, contact_id: String },
     MeetingShared { meeting_id: String, title: String, from: String },
     MeetingUpdated { meeting_id: String },
+    SpeakersUpdated { meeting_id: String },
     Segments { meeting_id: String, count: usize },
     SummaryShared { meeting_id: String, from: String },
 }
@@ -393,8 +394,8 @@ pub fn mirror_and_share_meeting(
             .ensure_local_meeting_with_id(uid, title, language, started_at, ended_at)
             .map_err(|e| e.to_string())?;
         if s.vault.is_mine(&m) {
-            if !title.trim().is_empty() && m.title != title.trim() && !m.shared_with.is_empty() {
-                let _ = s.vault.rename_meeting(&uid, title);
+            if !title.trim().is_empty() && m.title != title.trim() {
+                s.vault.rename_meeting(&uid, title).map_err(|e| e.to_string())?;
             }
             let existing = s.vault.segments(&uid).map_err(|e| e.to_string())?;
             if existing.len() < segments.len() {
@@ -474,6 +475,49 @@ pub fn sync_update_shared_meeting(
             changed = true;
         }
         Ok(changed)
+    })
+}
+
+/// Corrige turnos sin tocar el texto firmado, las voces no seleccionadas ni el audio.
+pub fn edit_speakers(
+    meeting_id: &str,
+    revision: u32,
+    changes: BTreeMap<u32, Vec<(usize, String)>>,
+) -> Result<(), String> {
+    use escriba_core::speakers::{SegmentAssignment, SpeakerEdit, Turn};
+    let uid = Uuid::parse_str(meeting_id).map_err(|_| "Sesión inválida".to_owned())?;
+    with_vault(|s| {
+        let v = &s.vault;
+        let notes = v.speaker_notes(&uid).map_err(|e| e.to_string())?;
+        let mut names = notes.names;
+        let mut assignments = Vec::new();
+        let mut next = 1u32;
+        for (seq, labels) in changes {
+            if labels.is_empty() {
+                return Err("Falta la voz de un turno".to_owned());
+            }
+            let mut turns = Vec::with_capacity(labels.len());
+            for (at, label) in labels {
+                let label = label.trim();
+                if label.is_empty() || label == "me" || label.chars().count() > 60 {
+                    return Err("Nombre de voz inválido".to_owned());
+                }
+                let voice = match names.iter().find(|(_, n)| n.as_str() == label) {
+                    Some((key, _)) => key.clone(),
+                    None => {
+                        while names.contains_key(&format!("Persona {next}")) { next += 1; }
+                        let key = format!("Persona {next}");
+                        names.insert(key.clone(), label.to_owned());
+                        key
+                    }
+                };
+                turns.push(Turn { at, voice: Some(voice) });
+            }
+            assignments.push(SegmentAssignment { seq, turns });
+        }
+        v.edit_speakers(&uid, u64::from(revision), SpeakerEdit::Names { names, assignments })
+            .map_err(|e| e.to_string())?;
+        Ok(())
     })
 }
 
@@ -719,6 +763,11 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
                             from: from.display_name,
                         });
                     }
+                    Incoming::SpeakersUpdated { meeting_id } => {
+                        events.push(SyncEventDto::SpeakersUpdated {
+                            meeting_id: meeting_id.to_string(),
+                        });
+                    }
                     Incoming::MeetingUpdated { meeting_id } => {
                         events.push(SyncEventDto::MeetingUpdated {
                             meeting_id: meeting_id.to_string(),
@@ -857,6 +906,29 @@ mod tests {
         assert_eq!(vb.meeting(&mid).unwrap().title, "Sesión 1 (actualizada)");
         assert_eq!(vb.segments(&mid).unwrap().len(), 3);
         assert_eq!(vb.summaries(&mid).unwrap().last().unwrap().text, "## Resumen v2 editado");
+
+        // Una corrección hecha en la bóveda receptora vuelve al autor sin
+        // modificar los segmentos firmados, su orden o su contenido.
+        use escriba_core::speakers::{SegmentAssignment, SpeakerEdit, Turn};
+        let original = va.segments(&mid).unwrap();
+        let correction = SpeakerEdit::Names {
+            names: BTreeMap::from([("Persona 1".into(), "Alicia".into())]),
+            assignments: vec![SegmentAssignment {
+                seq: 0,
+                turns: vec![Turn { at: 0, voice: Some("Persona 1".into()) }],
+            }],
+        };
+        vb.edit_speakers(&mid, 0, correction).unwrap();
+        for item in vb.outbox().unwrap() {
+            va.process_incoming(&item.envelope).unwrap();
+            vb.outbox_done(&item.id).unwrap();
+        }
+        let received = va.speaker_notes(&mid).unwrap();
+        assert_eq!(received.revision, 1);
+        assert_eq!(received.reading(&original[0], &BTreeMap::new())[0].label, "Alicia");
+        assert_eq!(va.segments(&mid).unwrap(), original);
+        assert_eq!(va.verify_transcript(&mid).unwrap(), 3);
+        assert!(va.edit_speakers(&mid, 0, SpeakerEdit::Turns { seq: 0, turns: vec![] }).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

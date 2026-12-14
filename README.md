@@ -4,7 +4,22 @@ Transcripción privada de conversaciones 1:1 con IA local (**Qwen3-ASR 1.7B** + 
 
 Basado en un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT), aislando el código propio de Escriba en `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
 
-> **Estado (`v0.2.3`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
+> **Estado (`v0.2.4`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
+
+## Sesiones compartidas
+
+En **Compartir → Con un contacto**, revisá quién recibe la sesión. Cuando ambos equipos tengan la versión 0.2.4, cualquiera de los dos puede usar **Corregir voces**. Cada cambio afecta todos los turnos que tengan esa etiqueta. Quien grabó puede editar el título compartido. La app mantiene el texto firmado y sincroniza las correcciones por separado.
+
+Si no hay envíos pendientes, el servidor recibió los cambios. El otro equipo necesita abrir la bóveda y sincronizar para verlos.
+
+## Lectura en Antigravity
+
+**No uses datos clínicos reales en esta versión.** La vista protegida es experimental. Un conjunto de temas puede revelar la identidad de una persona por contexto. No hay certificación HIPAA.
+
+1. En **Ajustes → Conexiones**, elegí **Instalar en Antigravity**. Si el conector no aparece, reiniciá Antigravity.
+2. Abrí una sesión terminada y elegí **Compartir → Antigravity**. El conector solo muestra temas y frases generales de una lista cerrada. Se omiten detalles, fechas, nombres, cantidades, títulos, audio y notas. Las menciones pueden ser preguntas o negaciones.
+3. Solo si la vista previa es adecuada para compartir, elegí **Permitir lectura**. El agente puede consultar esa vista mediante `leer_sesion_protegida`. Cada permiso reemplaza el anterior.
+4. Para impedir nuevas lecturas, elegí **Quitar acceso** o bloqueá la bóveda. Antigravity y su proveedor pueden conservar lo que ya recibieron. En **Conexiones** también podés desinstalar el conector.
 
 ## Descargas y documentación
 
