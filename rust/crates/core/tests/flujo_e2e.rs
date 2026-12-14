@@ -726,3 +726,103 @@ fn solo_el_autor_firma_el_titulo_propuesto_y_gana_una_edicion_concurrente() {
     assert_eq!(b.meeting(&id).unwrap().title, "Más reciente");
     assert_eq!(a.meeting(&id).unwrap().title, "Más reciente");
 }
+
+#[test]
+fn cambiar_nombre_preserva_historial_identidad_verificacion_y_envios_futuros() {
+    let mut a = new_vault("Hola");
+    let b = new_vault("B");
+    let (to_b, to_a) = pair(&a, &b);
+    b.set_contact_verified(&to_a.id, true).unwrap();
+    let safety = b.safety_number(&to_a);
+    let key = a.identity().public().clone();
+    let id = a.create_meeting("Hola", "es", &[to_b.id]).unwrap().id;
+    let row = RawSegment {
+        start_ms: 0, end_ms: 1000, speaker: Some("Hola".into()), text: "Hola, ¿cómo estás?".into(),
+    };
+    a.append_transcript(&id, &[row]).unwrap();
+    let summary = a.save_summary(&id, "Breve", "Hola", "local").unwrap();
+    a.share_summary(&summary.id).unwrap();
+    deliver(&a, &b);
+    a.add_chat_turn(&id, "Hola", "Hola").unwrap();
+    b.add_chat_turn(&id, "Hola", "Respuesta").unwrap();
+    let snapshot = |v: &UnlockedVault| {
+        serde_json::to_vec(&(
+            v.meeting(&id).unwrap(), v.segments(&id).unwrap(), v.speaker_notes(&id).unwrap(),
+            v.summaries(&id).unwrap(), v.selected_summary(&id).unwrap(), v.chat(&id).unwrap(),
+        )).unwrap()
+    };
+    let history = (snapshot(&a), snapshot(&b));
+    for invalid in ["   ", "A\nB", &"x".repeat(81)] {
+        assert!(a.update_profile_name(invalid).is_err());
+    }
+    assert_eq!(a.profile().display_name, "Hola");
+    assert!(a.outbox().unwrap().is_empty());
+    a.update_profile_name(" Matias ").unwrap();
+    a.update_profile_name("Matias").unwrap();
+    assert_eq!(a.outbox().unwrap().len(), 1);
+    assert!(matches!(deliver(&a, &b)[0], Incoming::ContactNameChanged { contact_id } if contact_id == to_a.id));
+    assert!(matches!(deliver(&b, &a)[0], Incoming::DeliveryConfirmed));
+    let contact = b.contact(&to_a.id).unwrap();
+    assert_eq!(contact.display_name, "Matias");
+    assert!(contact.verified);
+    assert_eq!(b.safety_number(&contact), safety);
+    assert_eq!(contact.identity, key);
+    assert_eq!(contact.paired_at, to_a.paired_at);
+    assert_eq!(contact.status, ContactStatus::Active);
+    assert_eq!(contact.relay_url, to_a.relay_url);
+    assert_eq!(a.identity().public(), &key);
+    assert_eq!(history, (snapshot(&a), snapshot(&b)));
+    for v in [&a, &b] { assert_eq!(v.verify_transcript(&id).unwrap(), 1); }
+    let later = b.create_meeting("Nueva", "es", &[to_a.id]).unwrap().id;
+    deliver(&b, &a);
+    assert_eq!(a.meeting(&later).unwrap().title, "Nueva");
+    let inv = a.create_invite(RELAY, None).unwrap();
+    let secrets = InviteSecrets::from_code(&inv.display_code).unwrap();
+    assert_eq!(secrets.open_offer(&inv.sealed_offer).unwrap().display_name, "Matias");
+}
+
+#[test]
+fn nombres_fuera_de_orden_no_pisan_el_ultimo_ni_un_alias() {
+    let mut a = new_vault("Inicial");
+    let mut b = new_vault("B");
+    let (to_b, to_a) = pair(&a, &b);
+    a.update_profile_name("Uno").unwrap();
+    a.update_profile_name("Dos").unwrap();
+    let items = a.outbox().unwrap();
+    for item in items.iter().rev() {
+        b.process_incoming(&item.envelope).unwrap();
+        a.outbox_done(&item.id).unwrap();
+    }
+    assert_eq!(b.contact(&to_a.id).unwrap().display_name, "Dos");
+    assert!(b.process_incoming(&items[1].envelope).is_err());
+    deliver(&b, &a);
+    b.rename_contact(&to_a.id, "Mi alias").unwrap();
+    a.update_profile_name("Tres").unwrap();
+    deliver(&a, &b);
+    assert_eq!(b.contact(&to_a.id).unwrap().display_name, "Mi alias");
+    b.update_profile_name("Nuevo nombre").unwrap();
+    deliver(&b, &a);
+    assert_eq!(a.contact(&to_b.id).unwrap().display_name, "Juan P.");
+    a.update_profile_name("Cuatro").unwrap();
+    a.delete_contact(&to_b.id).unwrap();
+    assert!(a.outbox().unwrap().is_empty());
+}
+
+#[test]
+fn cambio_con_invitacion_abierta_llega_al_confirmar_el_vinculo() {
+    let mut a = new_vault("A");
+    let mut b = new_vault("B");
+    let inv = a.create_invite(RELAY, None).unwrap();
+    let secrets = InviteSecrets::from_code(&inv.display_code).unwrap();
+    let offer = secrets.open_offer(&inv.sealed_offer).unwrap();
+    a.update_profile_name("Nuevo A").unwrap();
+    let to_a = b.accept_offer(&secrets, &offer, RELAY).unwrap();
+    b.update_profile_name("Nuevo B").unwrap();
+    assert_eq!(b.outbox().unwrap().len(), 1);
+    deliver(&b, &a);
+    deliver(&a, &b);
+    deliver(&b, &a);
+    deliver(&a, &b);
+    assert_eq!(b.contact(&to_a.id).unwrap().display_name, "Nuevo A");
+    assert_eq!(a.contacts().unwrap()[0].display_name, "Nuevo B");
+}

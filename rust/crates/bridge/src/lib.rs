@@ -246,6 +246,11 @@ pub async fn vault_change_passphrase(
 }
 
 #[napi]
+pub fn vault_rename_profile(expected: String, name: String) -> Result<String> {
+    vault_state::rename_profile(&expected, &name).map_err(err)
+}
+
+#[napi]
 pub fn vault_lock() -> bool {
     vault_state::lock()
 }

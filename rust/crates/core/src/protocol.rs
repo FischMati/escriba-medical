@@ -40,6 +40,15 @@ pub enum Body {
     PairAccept {
         display_name: String,
     },
+    ProfileName {
+        initial: String,
+        display_name: String,
+        revision: u64,
+        request_id: Uuid,
+    },
+    ProfileNameApplied {
+        request_id: Uuid,
+    },
     MeetingShare {
         meeting: SharedMeeting,
         #[serde(with = "b64")]

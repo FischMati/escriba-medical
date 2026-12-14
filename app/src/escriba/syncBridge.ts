@@ -286,7 +286,9 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       lastSyncStatus = res.status
       deps.broadcast('escriba:sync:status', res.status)
       if (res.events.length > 0) {
-        await projectIncomingVaultUpdates(res.events)
+        // Un cambio de nombre actualiza la agenda sin importar ni reprocesar sesiones.
+        const other = res.events.filter(ev => ev.kind !== 'contactNameChanged')
+        if (other.length) await projectIncomingVaultUpdates(other)
         deps.broadcast('escriba:sync:changed', res.events)
       }
       return res.status
@@ -385,6 +387,16 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     const st = getBridge().syncSaveSettings(args?.syncEnabled ?? null, args?.relayUrl ?? null)
     void syncNow()
     return st
+  })
+
+  ipcMain.handle('escriba:vault:rename-profile', (_e, args: { expected: string; name: string }) => {
+    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada.')
+    if (typeof args?.expected !== 'string' || typeof args.name !== 'string' || !args.name.trim()) {
+      throw new Error('Ingresá un nombre para tus contactos.')
+    }
+    const saved = getBridge().vaultRenameProfile(args.expected, args.name.trim())
+    if (saved !== args.expected) void syncNow()
+    return saved
   })
 
   // ---------- Contactos e invitaciones ----------

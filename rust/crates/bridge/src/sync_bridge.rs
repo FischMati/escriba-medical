@@ -114,6 +114,7 @@ pub struct SyncStatusDto {
 pub enum SyncEventDto {
     Paired { name: String, contact_id: String },
     PairConfirmed { name: String, contact_id: String },
+    ContactNameChanged { contact_id: String },
     MeetingShared { meeting_id: String, title: String, from: String },
     MeetingUpdated { meeting_id: String },
     SpeakersUpdated { meeting_id: String },
@@ -746,6 +747,9 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
                 let _ = client.ack(&settings.relay_url, &identity, &m.id).await;
                 match ev {
                     Incoming::DeliveryConfirmed => {}
+                    Incoming::ContactNameChanged { contact_id } => {
+                        events.push(SyncEventDto::ContactNameChanged { contact_id: contact_id.to_string() });
+                    }
                     Incoming::Paired {
                         contact,
                         invite_id,

@@ -7,6 +7,60 @@ function cleanError(err: unknown): string {
   return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
 }
 
+function ProfileName() {
+  const [saved, setSaved] = useState<string>()
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  useEffect(() => {
+    let active = true
+    void window.escriba.vault.status().then(status => {
+      if (!active) return
+      if (status.displayName == null) throw new Error('No se pudo leer el nombre.')
+      setSaved(status.displayName)
+      setName(status.displayName)
+    }).catch(() => { if (active) setError('No se pudo leer tu nombre. Volvé a abrir Cuenta.') })
+    return () => { active = false }
+  }, [])
+  const next = name.trim()
+  const disabled = busy || saved === undefined || !next || next === saved
+  async function save(event: React.FormEvent) {
+    event.preventDefault()
+    if (disabled || saved === undefined) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await window.escriba.vault.renameProfile(saved, next)
+      setName(result)
+      setSaved(result)
+      setNotice('Nombre guardado. Tus contactos verán el cambio cuando sincronicen con la versión 0.2.6 o posterior.')
+    } catch (err) {
+      setError(cleanError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form className="medical-section escriba-stack" onSubmit={save}>
+      <h3><label htmlFor="medical-profile-name">Nombre para tus contactos</label></h3>
+      <div className="escriba-row medical-inputs">
+        <input id="medical-profile-name" data-testid="medical-profile-name" value={name} maxLength={80}
+          disabled={saved === undefined || busy} autoComplete="off" aria-describedby="medical-profile-hint" required
+          onChange={event => { setName(event.target.value); setNotice(''); setError('') }} />
+        <button type="submit" className="escriba-btn escriba-btn-primary escriba-btn-sm" disabled={disabled}>
+          {busy ? 'Guardando…' : 'Guardar nombre'}
+        </button>
+      </div>
+      <p className="escriba-muted" id="medical-profile-hint">
+        Se actualiza en Contactos. Las sesiones y los nombres de las voces quedan como están.
+      </p>
+      {notice && <p role="status" className="escriba-notice">{notice}</p>}
+      {error && <p role="alert" className="escriba-alert">{error}</p>}
+    </form>
+  )
+}
+
 export function LicenseAndVaultModal({
   onClose,
   onLicenseChange,
@@ -76,6 +130,7 @@ export function LicenseAndVaultModal({
         </div>
       )}
 
+      <ProfileName />
       <div className="medical-section escriba-stack">
         <div className="escriba-row between">
           <h3>Licencia</h3>

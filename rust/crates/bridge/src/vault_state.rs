@@ -44,6 +44,16 @@ pub fn with_vault<T>(f: impl FnOnce(&VaultSession) -> Result<T, String>) -> Resu
     f(session)
 }
 
+pub fn rename_profile(expected: &str, name: &str) -> Result<String, String> {
+    let mut guard = slot().lock().map_err(|_| "Estado de bóveda corrupto".to_string())?;
+    let session = guard.as_mut().ok_or_else(|| "La bóveda está bloqueada".to_string())?;
+    if session.vault.profile().display_name != expected {
+        return Err("El nombre cambió. Volvé a abrir Cuenta.".into());
+    }
+    session.vault.update_profile_name(name).map_err(|e| e.to_string())?;
+    Ok(session.vault.profile().display_name.clone())
+}
+
 fn vault_file(data_dir: &Path) -> PathBuf {
     data_dir.join("vault.db")
 }

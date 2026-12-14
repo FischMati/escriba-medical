@@ -4,7 +4,11 @@ Transcripción privada de conversaciones 1:1 con IA local (**Qwen3-ASR 1.7B** + 
 
 Basado en un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT), aislando el código propio de Escriba en `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
 
-> **Estado (`v0.2.5`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
+> **Estado (`v0.2.6`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
+
+## Nombre para tus contactos
+
+En **Cuenta**, editá **Nombre para tus contactos** y elegí **Guardar nombre**. Con la versión 0.2.6 o posterior, tus contactos verán el cambio al sincronizar, salvo que te hayan asignado un alias. Conservás tu identidad, los números de seguridad y los vínculos. El cambio deja intactos los títulos, las voces, las transcripciones, los resúmenes y los chats. El nombre que usa la app para identificarte al grabar se configura por separado en Ajustes.
 
 ## Sesiones compartidas
 

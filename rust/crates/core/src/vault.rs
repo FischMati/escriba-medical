@@ -72,6 +72,7 @@ struct Header {
 #[derive(Debug)]
 pub enum Incoming {
     DeliveryConfirmed,
+    ContactNameChanged { contact_id: Uuid },
     /// Alguien usó una invitación nuestra: contacto agregado. Borrar la oferta del relay.
     Paired { contact: Contact, invite_id: String, delete_token: String },
     PairConfirmed { contact: Contact },
@@ -340,8 +341,40 @@ impl UnlockedVault {
     }
 
     pub fn update_profile_name(&mut self, name: &str) -> Result<()> {
-        self.profile.display_name = clean_name(name);
-        self.put("profile", "self", &self.profile)
+        let display_name = clean_name(name);
+        if display_name.is_empty() || display_name != name.trim() {
+            return Err(Error::Format("Usá un nombre de entre 1 y 80 caracteres.".into()));
+        }
+        if display_name == self.profile.display_name {
+            return Ok(());
+        }
+        let next = Profile { display_name, created_at: self.profile.created_at };
+        let tx = self.conn.unchecked_transaction()?;
+        self.put("profile", "self", &next)?;
+        for contact in self.contacts()? {
+            if contact.status == ContactStatus::Active {
+                self.queue_profile_name(&contact, &self.profile.display_name, &next.display_name)?;
+            } else if self.get::<String>("pair-name", &contact.id.to_string())?.is_none() {
+                self.put("pair-name", &contact.id.to_string(), &self.profile.display_name)?;
+            }
+        }
+        tx.commit()?;
+        self.profile = next;
+        Ok(())
+    }
+
+    // El nombre y la revisión pertenecen al vínculo. Nunca son claves de una sesión.
+    fn queue_profile_name(&self, to: &Contact, previous: &str, name: &str) -> Result<()> {
+        let id = to.id.to_string();
+        let (initial, last) = self.get::<(String, u64)>("sent-name", &id)?
+            .unwrap_or_else(|| (clean_name(previous), 0));
+        let revision = last.checked_add(1).ok_or(Error::Forbidden("Revisión de nombre inválida"))?;
+        let request_id = Uuid::new_v4();
+        self.put("sent-name", &id, &(&initial, revision))?;
+        self.put("pending-name", &id, &request_id)?;
+        self.queue(to, Body::ProfileName {
+            initial, display_name: name.into(), revision, request_id,
+        })
     }
 
     /// Re-envuelve la clave maestra con una nueva contraseña (la MK no cambia).
@@ -437,7 +470,10 @@ impl UnlockedVault {
     pub fn rename_contact(&self, id: &Uuid, name: &str) -> Result<Contact> {
         let mut c = self.contact(id)?;
         c.display_name = clean_name(name);
+        let tx = self.conn.unchecked_transaction()?;
+        self.put("contact-alias", &id.to_string(), &true)?;
         self.save_contact(&c)?;
+        tx.commit()?;
         Ok(c)
     }
 
@@ -456,6 +492,9 @@ impl UnlockedVault {
                     self.outbox_done(&item.id)?;
                 }
             }
+        }
+        for kind in ["sent-name", "pending-name", "received-name", "pair-name", "contact-alias"] {
+            self.delete(kind, &id.to_string())?;
         }
         self.forget_requests_from(*id)?;
         self.forget_split_deliveries(*id)?;
@@ -1242,6 +1281,9 @@ impl UnlockedVault {
                     paired_at: now_ms(),
                 },
             };
+            if inv.label.is_some() && inv.label.as_ref() == Some(&contact.display_name) {
+                self.put("contact-alias", &contact.id.to_string(), &true)?;
+            }
             self.save_contact(&contact)?;
             self.delete("invite", &invite_id)?;
             self.queue(
@@ -1264,10 +1306,54 @@ impl UnlockedVault {
 
         match body {
             Body::PairRequest { .. } => unreachable!(),
-            Body::PairAccept { .. } => {
-                contact.status = ContactStatus::Active;
-                self.save_contact(&contact)?;
+            Body::PairAccept { display_name } => {
+                let id = contact.id.to_string();
+                if contact.status == ContactStatus::Pending {
+                    // El autor de una invitación puede haber cambiado de nombre mientras estaba abierta.
+                    let name = clean_name(&display_name);
+                    if !name.is_empty() && self.get::<bool>("contact-alias", &id)? != Some(true) {
+                        contact.display_name = name;
+                    }
+                    contact.status = ContactStatus::Active;
+                    self.save_contact(&contact)?;
+                    if let Some(original) = self.get::<String>("pair-name", &id)? {
+                        self.queue_profile_name(&contact, &original, &self.profile.display_name)?;
+                        self.delete("pair-name", &id)?;
+                    }
+                }
                 Ok(Incoming::PairConfirmed { contact })
+            }
+            Body::ProfileName { initial, display_name, revision, request_id } => {
+                let name = clean_name(&display_name);
+                if contact.status != ContactStatus::Active || revision == 0 || name.is_empty() || name != display_name {
+                    return Err(Error::Forbidden("Cambio de nombre inválido"));
+                }
+                let id = contact.id.to_string();
+                let (previous, last) = self.get::<(String, u64)>("received-name", &id)?
+                    .unwrap_or((initial, 0));
+                if revision <= last {
+                    return Ok(Incoming::DeliveryConfirmed);
+                }
+                // Las versiones antiguas no marcaban los alias. Conservá cualquier rótulo local distinto.
+                let custom = self.get::<bool>("contact-alias", &id)? == Some(true)
+                    || contact.display_name.trim().to_lowercase() != previous.trim().to_lowercase();
+                self.put("received-name", &id, &(&name, revision))?;
+                if custom {
+                    self.put("contact-alias", &id, &true)?;
+                    return Ok(Incoming::DeliveryConfirmed);
+                }
+                contact.display_name = name;
+                self.save_contact(&contact)?;
+                self.queue(&contact, Body::ProfileNameApplied { request_id })?;
+                Ok(Incoming::ContactNameChanged { contact_id: contact.id })
+            }
+            Body::ProfileNameApplied { request_id } => {
+                let id = contact.id.to_string();
+                if contact.status == ContactStatus::Active
+                    && self.get::<Uuid>("pending-name", &id)? == Some(request_id) {
+                    self.delete("pending-name", &id)?;
+                }
+                Ok(Incoming::DeliveryConfirmed)
             }
             Body::MeetingShare { meeting, mut meeting_key } => {
                 if self.is_deleted(&meeting.id)? {
@@ -1638,6 +1724,43 @@ mod tests {
         assert_eq!(ana.contacts().unwrap().len(), 1);
         assert_eq!(ana.outbox().unwrap().len(), 1, "falta la respuesta para Bruno");
         assert!(matches!(ana.process_incoming(&request.envelope), Err(Error::Replay)));
+    }
+
+    #[test]
+    fn el_nombre_y_la_notificacion_se_guardan_juntos_y_solo_confirma_el_contacto() {
+        let relay = "https://relay.example.com";
+        let (mut a, b) = (new_vault("Inicial"), new_vault("B"));
+        let inv = a.create_invite(relay, None).unwrap();
+        let secrets = InviteSecrets::from_code(&inv.display_code).unwrap();
+        let offer = secrets.open_offer(&inv.sealed_offer).unwrap();
+        b.accept_offer(&secrets, &offer, relay).unwrap();
+        let transfer = |from: &UnlockedVault, to: &UnlockedVault| {
+            for item in from.outbox().unwrap() {
+                to.process_incoming(&item.envelope).unwrap();
+                from.outbox_done(&item.id).unwrap();
+            }
+        };
+        transfer(&b, &a);
+        transfer(&a, &b);
+        a.conn.execute_batch(
+            "CREATE TRIGGER sin_espacio BEFORE INSERT ON records WHEN NEW.kind = 'outbox'
+             BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;"
+        ).unwrap();
+        assert!(a.update_profile_name("Otro").is_err());
+        assert_eq!(a.profile().display_name, "Inicial");
+        assert_eq!(a.get::<Profile>("profile", "self").unwrap().unwrap().display_name, "Inicial");
+        assert!(a.list::<Uuid>("pending-name").unwrap().is_empty());
+        assert!(a.outbox().unwrap().is_empty());
+        a.conn.execute_batch("DROP TRIGGER sin_espacio").unwrap();
+        a.update_profile_name("Uno").unwrap();
+        transfer(&a, &b);
+        a.update_profile_name("Dos").unwrap();
+        transfer(&b, &a);
+        assert_eq!(a.list::<Uuid>("pending-name").unwrap().len(), 1);
+        transfer(&a, &b);
+        transfer(&b, &a);
+        assert!(a.list::<Uuid>("pending-name").unwrap().is_empty());
+        assert_eq!(b.contacts().unwrap()[0].display_name, "Dos");
     }
 
     #[test]

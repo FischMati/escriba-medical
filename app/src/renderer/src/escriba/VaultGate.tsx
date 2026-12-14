@@ -157,11 +157,12 @@ export function VaultGate({
               Las sesiones se guardan cifradas en este equipo.
             </p>
             <label className="escriba-field">
-              <span>Tu nombre</span>
+              <span>Nombre para tus contactos</span>
               <input
                 autoFocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                maxLength={80}
                 placeholder="Nombre o alias"
                 data-testid="escriba-create-name"
               />
