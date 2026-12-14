@@ -5,12 +5,18 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      windows_only:
+        description: 'Volver a generar solo el instalador de Windows'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   build-mac:
+    if: ${{ !inputs.windows_only }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -111,7 +117,12 @@ jobs:
           ESCRIBA_DEFAULT_RELAY: ${{ vars.ESCRIBA_DEFAULT_RELAY || secrets.ESCRIBA_DEFAULT_RELAY }}
           CMAKE_TOOLCHAIN_FILE: ${{ github.workspace }}/ci/ggml-portable.cmake
         run: |
+          # MSVC no puede crear el objeto de prueba del generador de shaders
+          # bajo la ruta completa de Actions. Solo acortamos los intermedios.
+          $env:CARGO_BUILD_BUILD_DIR = Join-Path ([System.IO.Path]::GetPathRoot($env:GITHUB_WORKSPACE)) "eb"
           node app/scripts/escriba-native.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Falló la compilación de los componentes nativos" }
+          Remove-Item app/resources/bin/escriba-medical-mcp.pdb -ErrorAction SilentlyContinue
           pnpm --filter @yogurt/app exec electron-vite build
       - name: Incluir vulkan-1.dll y runtime Visual C++ junto a escriba-llm-worker.exe
         shell: pwsh
@@ -125,7 +136,19 @@ jobs:
           Get-ChildItem $bin | Select-Object Name, Length
       - name: Package Windows x64 NSIS installer
         working-directory: app
-        run: pnpm exec electron-builder --win nsis --x64 --publish never
+        shell: pwsh
+        run: |
+          pnpm exec electron-builder --win nsis --x64 --publish never
+          if ($LASTEXITCODE -ne 0) { throw "Falló el empaquetado de Windows" }
+          $bin = "dist/win-unpacked/resources/bin"
+          foreach ($file in @("escriba-llm-worker.exe", "escriba-bridge.node", "escriba-medical-mcp.exe", "yogurt-audio.exe", "yogurt-system.exe", "vulkan-1.dll")) {
+            if (!(Test-Path "$bin/$file" -PathType Leaf) -or (Get-Item "$bin/$file").Length -eq 0) {
+              throw "Falta $file en la aplicación de Windows"
+            }
+          }
+          # El worker debe poder cargar sus DLL y salir al recibir fin de entrada.
+          node -e "const r=require('node:child_process').spawnSync('./$bin/escriba-llm-worker.exe',[],{input:'',timeout:15000}); if(r.status!==0) throw Error('El motor no inició o no pudo cerrar con normalidad. Código '+r.status)"
+
       - uses: actions/upload-artifact@v4
         with:
           name: escriba-windows-x64
