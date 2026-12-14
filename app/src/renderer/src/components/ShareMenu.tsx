@@ -1,6 +1,8 @@
 import { usePopoverPresence } from '../motion'
 import { retryToast, toasts } from './TrashToast'
-import { Copy, Check, CircleAlert, FileDown, ShareTray } from './Icons'
+import { useContext } from 'react'
+import { MedicalContext } from '../escriba/MedicalTools'
+import { Users, Copy, Check, CircleAlert, FileDown, ShareTray } from './Icons'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { t } from '../../../shared/i18n'
 import { command, onMac } from '../keys'
@@ -12,6 +14,7 @@ type Feedback = { text: string; kind: 'copied' | 'saved' | 'notice' | 'error' }
 
 /** Copy choices stay beside the meeting controls. Saving before use protects the latest edits. */
 export function ShareMenu({ id, shown, status, hasEnhanced, beforeUse }: { id: string; shown: 'mine' | 'enhanced'; status: NoteStatus; hasEnhanced: boolean; beforeUse: () => Promise<boolean> }) {
+  const medical = useContext(MedicalContext)
   const [open, setOpen] = useState<false | 'pointer' | 'keyboard'>(false)
   const presence = usePopoverPresence(open)
   const [said, setSaid] = useState<Feedback>()
@@ -115,18 +118,25 @@ export function ShareMenu({ id, shown, status, hasEnhanced, beforeUse }: { id: s
       {presence.value && (
         <div data-testid="share-menu" {...presence.props} role="menu" aria-label={t('Share')} onKeyDown={onMenuKey}
           className="menu-entry absolute end-0 top-full z-[80] mt-2 w-60 rounded-xl border border-line bg-float p-1.5 text-ink shadow-[var(--shadow)]">
-          <button ref={(el) => { items.current[0] = el }} role="menuitem" data-testid="share-copy-summary" disabled={!hasEnhanced && !writing}
+          {medical && <>
+            <button ref={el => { items.current[0] = el }} role="menuitem" data-testid="medical-share" className={row}
+              onClick={() => run(() => medical.open({ kind: 'contacts', id }))}>
+              <Users size={15} className="text-muted" aria-hidden="true" />Con un contacto
+            </button>
+            <div role="separator" className="my-1 border-t border-line" />
+          </>}
+          <button ref={(el) => { items.current[1] = el }} role="menuitem" data-testid="share-copy-summary" disabled={!hasEnhanced && !writing}
             onClick={() => run(() => void copy('notes', 'enhanced'))} className={`${row} disabled:opacity-40`}>
             <Copy size={15} aria-hidden="true" className="flex-none text-muted" />{t('Copy summary')}
           </button>
-          <button ref={(el) => { items.current[1] = el }} role="menuitem" data-testid="share-copy-notes" onClick={() => run(() => void copy('notes', 'mine'))} className={row}>
+          <button ref={(el) => { items.current[2] = el }} role="menuitem" data-testid="share-copy-notes" onClick={() => run(() => void copy('notes', 'mine'))} className={row}>
             <Copy size={15} aria-hidden="true" className="flex-none text-muted" /><span className="flex-1">{t('Copy my notes')}</span>
           </button>
-          <button ref={(el) => { items.current[2] = el }} role="menuitem" data-testid="share-copy-transcript" onClick={() => run(() => void copy('transcript'))} className={row}>
+          <button ref={(el) => { items.current[3] = el }} role="menuitem" data-testid="share-copy-transcript" onClick={() => run(() => void copy('transcript'))} className={row}>
             <Copy size={15} aria-hidden="true" className="flex-none text-muted" />{t('Copy transcript')}
           </button>
           <div role="separator" className="meeting-menu-divider" />
-          <button ref={(el) => { items.current[3] = el }} role="menuitem" data-testid="share-export" onClick={() => run(() => void save())} className={row}>
+          <button ref={(el) => { items.current[4] = el }} role="menuitem" data-testid="share-export" onClick={() => run(() => void save())} className={row}>
             <FileDown size={15} aria-hidden="true" className="text-muted" />{t('Save Markdown…')}
           </button>
         </div>

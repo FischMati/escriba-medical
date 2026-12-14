@@ -131,7 +131,7 @@ import type { RecordingIndicator, NoteSaveResult, StartResult } from '../shared/
 // the transcript's player streams each meeting's audio from here; seeking needs stream support (before ready)
 protocol.registerSchemesAsPrivileged([{ scheme: AUDIO_SCHEME, privileges: { standard: true, secure: true, stream: true } }])
 
-app.setName('Escriba')
+app.setName('Escriba Medical')
 // Windows shows notifications only for an app with this id (the installer's shortcut carries the same one, electron-builder appId)
 if (process.platform === 'win32') app.setAppUserModelId('com.fischmati.escriba')
 app.setPath('userData', userDataDir())
@@ -198,7 +198,7 @@ function createWindow() {
   const place = placeWindow(remember ? loadWindowState(stateFile) : null, screen.getAllDisplays().map((d) => d.workArea), { width: 1100, height: 760, minWidth: 720, minHeight: 520 })
   win = new BrowserWindow({
     x: place.x, y: place.y, width: place.width, height: place.height, minWidth: 720, minHeight: 520,
-    title: 'Escriba',
+    title: 'Escriba Medical',
     ...windowChrome(process.platform, nativeTheme.shouldUseDarkColors),
     show: false,
     // hidden pages would otherwise pause timers and animations
@@ -787,6 +787,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('setup:download-upgrade', () => setup.downloadUpgrade())
   // Compuerta de bóveda (Vault Gate): bloquea antes de abrir la DB hasta desbloquear con Argon2id en Rust.
   const vaultGate = createVaultGate()
+  // La ventana de la bóveda se crea antes de abrir la base. Electron toma los protocolos al crearla.
+  // Hasta que se pueda leer la sesión, y otra vez al bloquear, no se ofrece ninguna pista.
+  let serveAudio: ReturnType<typeof createEncryptedAudioHandler> | undefined
+  protocol.handle(AUDIO_SCHEME, request => serveAudio?.(request) ?? new Response(null, { status: 404 }))
   await vaultGate.waitForUnlock({ ensureWindow: () => { if (!win || win.isDestroyed()) createWindow(); else presentMain() } })
   const store = openStore(join(userDataDir(), 'yogurt.db'), vaultGate.dbFactory())
   storeRef = store
@@ -839,7 +843,7 @@ app.whenReady().then(async () => {
     beforeLoad: () => queue.beforeSpeech(),
     transcriber: isFake() ? undefined : qwen3Asr.transcriber,
     parakeet: () => undefined,
-    parakeetOff: () => 'Qwen3-ASR (Escriba)',
+    parakeetOff: () => 'Qwen3-ASR (Escriba Medical)',
     wantWhisper: () => {},
     weakWhisper: (id) => rereads?.note(id),
     uncovered: () => {},
@@ -1207,7 +1211,7 @@ app.whenReady().then(async () => {
   const audioKinds: AudioExt[] = isFake() && process.env.YOGURT_FAKE_AUDIO_M4A === '1' ? ['m4a'] : audioExts(process.platform, isFake())
   const meetingDir = (id: string) => join(userDataDir(), 'meetings', id)
   const finishedMeeting = (id: string) => { const m = store.meeting(id); return !!m && m.state !== 'recording' }
-  protocol.handle(AUDIO_SCHEME, createEncryptedAudioHandler({ dirOf: meetingDir, known: finishedMeeting, ready: async (id) => { await rejoined; await recordingSettled(id); if (isFake()) await waitForFakeAudioMetadata() }, exts: audioKinds }))
+  serveAudio = createEncryptedAudioHandler({ dirOf: meetingDir, known: finishedMeeting, ready: async (id) => { await rejoined; await recordingSettled(id); if (isFake()) await waitForFakeAudioMetadata() }, exts: audioKinds })
   ipcMain.handle('audio:delete', (_e, id: unknown) => isId(id) ? removeRecording(id) : 'missing')
   ipcMain.handle('audio:tracks', async (_e, id: unknown) => {
     if (!isId(id) || !finishedMeeting(id)) return []
@@ -1667,6 +1671,7 @@ app.whenReady().then(async () => {
   syncSharedMeetingUpdate = escribaIpc.syncMeetingUpdate
   app.on('will-quit', () => escribaIpc.stop())
   vaultGate.setLockTeardown(async () => {
+    serveAudio = undefined
     escribaIpc.stop()
     const rec = activeMeeting()
     if (rec) stopMeeting(rec.id, 'quit')

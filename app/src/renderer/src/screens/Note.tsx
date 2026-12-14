@@ -9,7 +9,7 @@ import { flushSync } from 'react-dom'
 import { Loading } from '../components/Loading'
 import { LoadingContent } from '../components/LoadingContent'
 import { motion, usePopoverPresence, useReducedMotion } from '../motion'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useBoundaryTime } from '../dates'
 import { resumesNote } from '../../../shared/agendaNote'
 import { useScrollMemory } from '../useScrollMemory'
@@ -30,6 +30,7 @@ import { RecordingTime } from '../components/RecordingTime'
 import { MicToggle, MicFeedback } from '../components/MicToggle'
 import { RecordingAction } from '../components/RecordingAction'
 import { useRecordingControls } from '../useRecordingControls'
+import { MedicalContext } from '../escriba/MedicalTools'
 import { ShareMenu } from '../components/ShareMenu'
 import { NoteMenu, summaryAction } from '../components/NoteMenu'
 import { DeleteNote } from '../components/DeleteNote'
@@ -89,6 +90,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const [resumeFailed, setResumeFailed] = useState(false)
   const controls = useRecordingControls(id, m?.state === 'recording' && !stopRequested, !!m?.paused)
   const { pausing, pauseFailed } = controls
+  const medical = useContext(MedicalContext)
   const [notes, setNotes] = useState<NoteView>()
   const [hasTranscript, setHasTranscript] = useState(false)
   const [setup, setSetup] = useState<SetupState>()
@@ -283,10 +285,10 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const openedTranscription=useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
     if (m?.id !== id) return
-    const stage = waitingForTranscript ? id + '/' + m.state : id
+    const stage = waitingForTranscript || m.state === 'recording' ? id + '/' + m.state : id
     if (openedTranscription.current === stage) return
     openedTranscription.current = stage
-    if (waitingForTranscript || transcriptionBusy(m.transcriptionState)) setPrimary('transcript')
+    if (waitingForTranscript || transcriptionBusy(m.transcriptionState) || (m.state === 'recording' && !readingViews.has(id))) setPrimary('transcript')
   }, [m, id, waitingForTranscript])
   const resumeUntil = Math.max(m?.eventEndedAt ?? 0, m?.endedAt == null ? 0 : m.endedAt + 10 * 60_000)
   const recent = useBoundaryTime(resumeUntil) < resumeUntil
@@ -349,7 +351,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
       if (!await saveAll()) return
       const result = await window.yogurt.meetings.startPrepared(id)
       setStartFailed('error' in result)
-      if (!('error' in result)) { setPrimary('notes'); setView('mine') }
+      if (!('error' in result)) { setPrimary('transcript'); setView('mine') }
     } catch { setStartFailed(true) }
     finally { setStarting(false) }
   }
@@ -361,7 +363,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
       if (!await saveAll()) return
       const result = await window.yogurt.meetings.resume(id)
       if ('error' in result) setResumeFailed(true)
-      else { requestFinish(false); setEditedHere(false) }
+      else { requestFinish(false); setEditedHere(false); setPrimary('transcript') }
     } catch { setResumeFailed(true) }
     finally { setStarting(false) }
   }
@@ -399,12 +401,12 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
         </div>
       </Modal>}
       <div data-testid="note-topbar" className="note-topbar no-drag fixed end-4 top-[10px] z-[60]">
-          <NoteMenu key={id} recordingActions={recording && !finishing ? { paused: !!m.paused, busy: pausing, pause: () => { void togglePause() }, stop: stopRecording } : undefined} onResume={resumable && !recent ? () => void resumeRecording() : undefined} resumeDisabled={starting || summaryPending}
+          <NoteMenu key={id} onDivide={medical ? () => medical.open({ kind: 'division', id }) : undefined} recordingActions={recording && !finishing ? { paused: !!m.paused, busy: pausing, pause: () => { void togglePause() }, stop: stopRecording } : undefined} onResume={resumable && !recent ? () => void resumeRecording() : undefined} resumeDisabled={starting || summaryPending}
             transcription={{reason:transcriptReason,run:()=>void runTranscript(true)}} generation={generation} hasSummary={hasSummary} edited={notes.edited || editedHere} rewriteOpen={rewriteOpen} setRewriteOpen={setRewriteOpen}
             onWriteAgain={(note) => { if (!generation || generation.reason) return; pickPrimary('notes'); pick('enhanced'); void writeAgain(note) }} recording={recording} savePending={m.stopSavePending} trashed={trashed} onRename={() => setRenaming(true)} onDelete={() => { void saveAll().then((saved) => { if (!saved) return; if (trashed) setDeleting(true); else void moveToTrash(id, `/note/${id}`) }) }}
             folders={(close) => <FolderPicker testId="note-menu-folders" meetingId={id} onNew={() => { close(); setNamingFolder(true) }} />} />
       </div>
-      <div className="note-layout relative flex min-w-0 flex-1 flex-col" data-tab-pointer={tabPointer}>
+      <div data-state={m.state} className="note-layout relative flex min-w-0 flex-1 flex-col" data-tab-pointer={tabPointer}>
         <header className="note-header note-page-width">
           <Title id={id} title={m.title} editing={renaming} onEdit={setRenaming} />
           <div className="note-meta-row">

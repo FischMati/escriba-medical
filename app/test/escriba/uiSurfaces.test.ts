@@ -90,18 +90,18 @@ describe('Escriba paleta dark mode (indice.css) y logo de arranque', () => {
 
   it('muestra la marca oficial de Escriba (y nunca la de Yogurt) en BootScreen, MacLaunch y Logo', () => {
     const bootHtml = renderToStaticMarkup(createElement(BootScreen))
-    expect(bootHtml).toContain('aria-label="Escriba"')
+    expect(bootHtml).toContain('aria-label="Escriba Medical"')
     expect(bootHtml).toContain(MARK_TILE)
     expect(bootHtml).not.toContain('Yogurt')
 
     const macHtml = renderToStaticMarkup(createElement(MacLaunch, { active: true }))
-    expect(macHtml).toContain('aria-label="Escriba"')
+    expect(macHtml).toContain('aria-label="Escriba Medical"')
     expect(macHtml).not.toContain('Yogurt')
 
     // MARK no es el blob Glug de Yogurt
     expect(MARK).not.toContain('M61 170')
     const logoHtml = renderToStaticMarkup(createElement(Logo, { size: 28 }))
-    expect(logoHtml).toContain('aria-label="Escriba"')
+    expect(logoHtml).toContain('aria-label="Escriba Medical"')
     expect(logoHtml).not.toContain('#bff3e6')
   })
 

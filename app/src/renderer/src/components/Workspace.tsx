@@ -17,6 +17,7 @@ import { FoldersNav } from './FoldersNav'
 import { Announcements } from './Announcements'
 import { FinishSetup } from './FinishSetup'
 import { NotesSetup } from './NotesSetup'
+import { ContactsLink, VaultTools } from '../escriba/MedicalTools'
 import { CornerMenu } from './CornerMenu'
 
 export function Workspace({ route, meeting, folders, go, back, forward, search, shortcuts, dismissDialogs, collapsed, sidebarMotion, toggleSidebar, settingsSidebar, children }: {
@@ -110,13 +111,16 @@ export function Workspace({ route, meeting, folders, go, back, forward, search, 
           {settingsSidebar || (
             <div className="workspace-sidebar-body">
               <button className="workspace-search no-drag" data-testid="search-open" aria-label={t('Search')} title={`${t('Search')} (${keys('⌘K')})`} onClick={search}><Search className="flex-none" size={16} aria-hidden="true" /><span>{t('Search')}</span><kbd>{keys('⌘K')}</kbd></button>
-              <nav aria-label={t('Workspace')}>{links.map(nav)}</nav>
+              <nav aria-label={t('Workspace')}>{links.map(nav)}
+                <ContactsLink noteId={note && meeting && route === '/note/' + meeting.id ? meeting.id : null} />
+              </nav>
               <FoldersNav folders={folders} route={route} go={navigate} />
             </div>
           )}
           <div className="workspace-sidebar-footer">
             {!settingsSidebar && <Announcements covered={setupOpen || recording?.kind === 'recording'} />}
             {!settingsSidebar && <FinishSetup onOpenChange={setSetupOpen} />}
+            <VaultTools />
             <CornerMenu visible={sidebarVisible} section={section} recording={recording?.kind === 'recording'} go={navigate} shortcuts={shortcuts} />
           </div>
         </div>

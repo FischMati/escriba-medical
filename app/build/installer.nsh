@@ -51,7 +51,7 @@ Function modelsPageCreate
   SendMessage $0 ${WM_SETTEXT} 0 "STR:Ocupan varios GB; conviene un disco con espacio libre."
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateLabel} 0 0 100% 36u "Escriba descarga sus modelos de transcripción y resumen una sola vez (entre 5 y 12 GB). Elegí la carpeta donde guardarlos."
+  ${NSD_CreateLabel} 0 0 100% 36u "Escriba Medical descarga sus modelos de transcripción y resumen una sola vez (entre 5 y 12 GB). Elegí la carpeta donde guardarlos."
   Pop $0
   ${NSD_CreateDirRequest} 0 44u 76% 13u "$ModelsDir"
   Pop $ModelsField
@@ -63,7 +63,7 @@ FunctionEnd
 
 Function modelsBrowse
   ${NSD_GetText} $ModelsField $0
-  nsDialogs::SelectFolderDialog "Carpeta para los modelos locales de Escriba" "$0"
+  nsDialogs::SelectFolderDialog "Carpeta para los modelos locales de Escriba Medical" "$0"
   Pop $0
   ${If} $0 != error
     ${NSD_SetText} $ModelsField "$0"
@@ -78,7 +78,7 @@ Function modelsPageLeave
   ${EndIf}
   CreateDirectory "$ModelsDir"
   ${IfNot} ${FileExists} "$ModelsDir\*.*"
-    MessageBox MB_ICONEXCLAMATION "Escriba no puede usar esa carpeta. Elegí otra."
+    MessageBox MB_ICONEXCLAMATION "Escriba Medical no puede usar esa carpeta. Elegí otra."
     Abort
   ${EndIf}
   CreateDirectory "$APPDATA\Escriba"

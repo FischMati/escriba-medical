@@ -13,7 +13,12 @@ const api: YogurtApi = {
   reportRendererError: report => ipcRenderer.send('renderer:error', report),
   platform: process.platform,
   os: platformOf(process.platform, process.env),
-  capabilities: capabilities(platformOf(process.platform, process.env)),
+  capabilities: {
+    ...capabilities(platformOf(process.platform, process.env)),
+    mcp: process.env.ESCRIBA_ENABLE_MCP === '1',
+    autoExport: process.env.ESCRIBA_ENABLE_AUTO_EXPORT === '1',
+    companion: process.env.ESCRIBA_ENABLE_COMPANION === '1',
+  },
   fake: process.env.YOGURT_FAKE === '1',
   phone: phoneCompanionOn(process.env),
   models: {

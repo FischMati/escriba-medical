@@ -1,5 +1,5 @@
 appId: com.fischmati.escriba
-productName: Escriba
+productName: Escriba Medical
 copyright: Copyright © 2026 Escriba (basado en FrigadeHQ/yogurt, licencia MIT)
 # GitHub Releases: cada tag v* compila macOS arm64 y Windows x64 (.github/workflows/escriba-release.yml).
 publish:
@@ -61,12 +61,12 @@ mac:
   sign: scripts/sign.cjs
   extendInfo:
     LSUIElement: false
-    NSMicrophoneUsageDescription: Escriba graba tu micrófono en llamadas y sesiones para transcribirlas localmente. Tu audio nunca sale de tu Mac.
-    NSAudioCaptureUsageDescription: Escriba captura el audio de tus llamadas para transcribir a la otra persona localmente. Nada sale de tu Mac.
-    NSAppleEventsUsageDescription: Escriba verifica el título de la pestaña del navegador para detectar llamadas y pausar música mientras graba.
-    NSCameraUsageDescription: Escriba no usa la cámara.
-    NSBluetoothAlwaysUsageDescription: Escriba no usa Bluetooth.
-    NSBluetoothPeripheralUsageDescription: Escriba no usa Bluetooth.
+    NSMicrophoneUsageDescription: Escriba Medical graba tu micrófono en llamadas y sesiones para transcribirlas localmente.
+    NSAudioCaptureUsageDescription: Escriba Medical captura el audio de tus llamadas para transcribir a la otra persona localmente.
+    NSAppleEventsUsageDescription: Escriba Medical verifica el título de la pestaña del navegador para detectar llamadas y pausar música mientras graba.
+    NSCameraUsageDescription: Escriba Medical no usa la cámara.
+    NSBluetoothAlwaysUsageDescription: Escriba Medical no usa Bluetooth.
+    NSBluetoothPeripheralUsageDescription: Escriba Medical no usa Bluetooth.
 win:
   files:
     - out/**
@@ -91,7 +91,7 @@ nsis:
   # Jamás borrar la bóveda ni las sesiones del usuario al desinstalar o actualizar
   deleteAppDataOnUninstall: false
 dmg:
-  title: Escriba
+  title: Escriba Medical
   background: build/background.png
   iconSize: 128
   window: { width: 660, height: 400 }

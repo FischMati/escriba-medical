@@ -18,10 +18,11 @@ export function summaryAction({ hasSummary, hasContent, recording, busy, downloa
 }
 
 /** The note's actions share one menu and one anchor for folders and generation. */
-export function NoteMenu({ recordingActions, onResume, resumeDisabled, transcription, recording, savePending, onRename, onDelete, folders, trashed, generation, hasSummary, edited, rewriteOpen, setRewriteOpen, onWriteAgain }: {
+export function NoteMenu({ onDivide, recordingActions, onResume, resumeDisabled, transcription, recording, savePending, onRename, onDelete, folders, trashed, generation, hasSummary, edited, rewriteOpen, setRewriteOpen, onWriteAgain }: {
   recordingActions?: RecordingMenuActions
   onResume?: () => void; resumeDisabled?: boolean
   transcription?: {reason?:string;run:()=>void}
+  onDivide?: () => void
   recording: boolean; savePending?: boolean; onRename: () => void; onDelete: () => void; folders?: (close: () => void) => ReactNode
   /** in the Trash already: Delete is for good */
   trashed?: boolean
@@ -80,6 +81,11 @@ export function NoteMenu({ recordingActions, onResume, resumeDisabled, transcrip
             requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('[role="menuitemcheckbox"], [role="menuitem"]')?.focus())
           }} className={row}>
             <FolderIcon size={15} aria-hidden="true" className="text-muted" /><span className="flex-1">{t('Add to folder')}</span><ChevronRight size={14} aria-hidden="true" className="text-muted rtl:-scale-x-100" />
+          </button>}
+          {onDivide && <button role="menuitem" data-testid="medical-divide" onClick={() => { close(); onDivide() }} className={row}>
+            <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" className="text-muted" fill="none" strokeWidth="2" aria-hidden="true">
+              <circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="m8 8 13 13M8 16 21 3" />
+            </svg>Dividir sesión
           </button>}
           {onResume && <button role="menuitem" disabled={resumeDisabled} onClick={() => { close(); onResume() }} className={row}>
             <Mic size={15} aria-hidden="true" className="text-muted" />{t('Resume recording')}

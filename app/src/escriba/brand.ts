@@ -1,9 +1,20 @@
-/**
- * Reemplaza menciones visibles de la marca upstream ("Yogurt") por "Escriba" en runtime
- * y corrige traducciones literales torpes del locale español sin tocar los JSON upstream
- * (cero conflictos en merges con FrigadeHQ/yogurt).
- */
+/** Textos específicos de la edición con bóveda. */
 const ES_OVERRIDES: Record<string, string> = {
+  'Your meetings': 'Tus sesiones',
+  'Your notes will show up here': 'Grabá tu primera sesión',
+  'Your summary appears after you stop recording.': 'La transcripción y tus notas se guardan en la bóveda.',
+  'Add attendees': 'Agregar personas',
+  'Add to folder': 'Agregar a carpeta',
+  'Ask Yogurt': 'Preguntar',
+  'Ask about your meetings': 'Preguntá sobre tus sesiones',
+  'You can add notes here to guide the summary.': 'Escribí tus notas para orientar el resumen.',
+  "Let everyone know you're recording.": 'Avisá que estás grabando.',
+  'Recording & notes': 'Grabación y notas',
+  'Like Yogurt? Sharing it or starring it on GitHub helps us keep building it.': 'Compartí el enlace a Escriba Medical o consultá su código en GitHub.',
+  'What Yogurt can use': 'Permisos',
+  'Star us on GitHub': 'Código en GitHub',
+  'Saved on this Mac': 'En esta Mac',
+  'Saved on this computer': 'En este equipo',
   "Your summary is waiting for Yogurt's AI to download.": 'Descargando el modelo de resúmenes…',
   "Your question is waiting for Yogurt's AI to download.": 'Descargando el modelo local…',
   'Waiting for Yogurt AI to download': 'Descargando el modelo local…',
@@ -25,5 +36,5 @@ export function escribaOverride(lang: string, key: string): string | undefined {
 }
 
 export function brandText(text: string): string {
-  return text.replace(/\bYogurt\b/g, 'Escriba')
+  return text.replace(/\bYogurt\b/g, 'Escriba Medical')
 }

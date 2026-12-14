@@ -12,6 +12,9 @@ export type Capabilities = {
   calendarLink: boolean
   /** importing notes from Granola (disabled in Escriba) */
   granola?: boolean
+  mcp?: boolean
+  autoExport?: boolean
+  companion?: boolean
   /** names of the people in a call, read through Accessibility, and that permission */
   callNames: boolean
   /**

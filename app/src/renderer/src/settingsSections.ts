@@ -12,9 +12,12 @@ export const sections = {
   beta: { label: () => t('Beta'), icon: FlaskConical },
 }
 
+// Esta edición no usa el motor de voces de Yogurt. Ignorá enlaces anteriores a esa pantalla.
+export const visibleSections: ReadonlyArray<(typeof settingsSections)[number]> = settingsSections.filter(id => id !== 'beta')
+
 export function sectionFor(focus?: string) {
   if (focus === 'calendar') return 'connections'
   if (focus === 'recordings' || focus === 'import') return 'storage'
   if (focus === 'notes-model') return 'recording'
-  return settingsSections.find(id => id === focus) ?? 'general'
+  return visibleSections.find(id => id === focus) ?? 'general'
 }

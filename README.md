@@ -1,12 +1,14 @@
-# Escriba Desktop
+# Escriba Medical
 
 Transcripción privada de conversaciones 1:1 con IA local (**Qwen3-ASR 1.7B** + **Gemma 4**), bóveda cifrada **SQLCipher 4** y sincronización **cifrada de extremo a extremo poscuántica (HPKE + X-Wing)** a través de un relay ciego.
 
 Basado en un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT), aislando el código propio de Escriba en `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
 
-> **Estado (`v0.2.1`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
+> **Estado (`v0.2.2`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
 
 ## Descargas y documentación
+
+- [Sitio y tutoriales de Escriba Medical](https://fischmati.github.io/escriba-medical/)
 
 - **Releases oficiales (macOS y Windows):** [FischMati/escriba-descargas](https://github.com/FischMati/escriba-descargas/releases/latest)
 - **Guía técnica del repositorio:** [docs/ESCRIBA.md](docs/ESCRIBA.md)

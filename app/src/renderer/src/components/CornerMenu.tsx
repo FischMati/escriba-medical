@@ -4,7 +4,7 @@ import { Menu } from '@base-ui/react/menu'
 import { Tooltip } from '@base-ui/react/tooltip'
 import { Logo as CornerMark } from './Logo'
 import { ActionTooltipPopup } from './ActionTooltipPopup'
-import { Keyboard, Megaphone, MessageCircle, RotateCw, SidebarSettings as Settings, Trash2 } from './Icons'
+import { Keyboard, Megaphone, ListChecks, RotateCw, SidebarSettings as Settings, Trash2 } from './Icons'
 import type { UpdateStatus } from '../../../shared/types'
 import { dirOf, language, t } from '../../../shared/i18n'
 import { keys } from '../keys'
@@ -92,10 +92,10 @@ export function CornerMenu({ visible, section, recording, go, shortcuts }: { vis
     else if (next !== 'settings' || section !== '/settings') go('/' + next)
   }
   const labels = {
-    news: t("What's new"), github: t('Star us on GitHub'), discord: t('Join Discord'),
-    shortcuts: t('Keyboard shortcuts'), feedback: t('Send feedback'), settings: t('Settings'), trash: t('Trash'),
+    news: t("What's new"), github: t('Star us on GitHub'), tutorials: 'Tutoriales',
+    shortcuts: t('Keyboard shortcuts'), settings: t('Settings'), trash: t('Trash'),
   }
-  const glyphs = { news: Megaphone, shortcuts: Keyboard, feedback: MessageCircle, settings: Settings, trash: Trash2 }
+  const glyphs = { news: Megaphone, shortcuts: Keyboard, tutorials: ListChecks, settings: Settings, trash: Trash2 }
   const shortcutKeys = { shortcuts: '⌘/', settings: '⌘,', trash: '⌘3' }
   const rowDot = <span className="corner-row-dot" aria-hidden="true" />
   return <DirectionProvider direction={dirOf(language())}>
@@ -110,6 +110,7 @@ export function CornerMenu({ visible, section, recording, go, shortcuts }: { vis
             aria-label={t('Help and settings')} aria-description={showRestart ? t('Update ready') : undefined}
             render={<Tooltip.Trigger delay={180} />}>
             <span aria-hidden="true"><CornerMark size={18} className="corner-brand" /></span>
+            <span className="medical-menu-label">Escriba Medical</span>
             {showRestart && <span className="corner-badge" data-testid="corner-notice-dot" aria-hidden="true" />}
           </Menu.Trigger>
           <ActionTooltipPopup label={t('Help and settings')} align="start" />
@@ -122,7 +123,7 @@ export function CornerMenu({ visible, section, recording, go, shortcuts }: { vis
               }}
               finalFocus={destination.current ? false : undefined}>
               {cornerRows.map(id => {
-                const Icon = id === 'github' || id === 'discord' ? null : glyphs[id]
+                const Icon = id === 'github' ? null : glyphs[id]
                 const icon = Icon ? <Icon size={15} aria-hidden="true" /> : <span className={'corner-mark ' + id} aria-hidden="true" />
                 if (id === 'settings' || id === 'trash' || id === 'shortcuts') {
                   return <Menu.Item key={id} label={labels[id]} data-testid={id === 'settings' ? 'settings-open' : id === 'trash' ? 'nav-trash' : 'corner-shortcuts'}

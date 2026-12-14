@@ -4,28 +4,24 @@ import { ContactsModal } from './ContactsModal'
 import { LicenseAndVaultModal } from './LicenseModal'
 import { SessionDivisionModal } from './SessionDivisionModal'
 import { VaultGate } from './VaultGate'
+import { MedicalContext, type Panel } from './MedicalTools'
 import './theme.css'
+import './workspace.css'
 
-/**
- * Compuerta y contenedor aislado de Escriba sobre el árbol React de Yogurt.
- * - Antes del desbloqueo: muestra `<VaultGate />` sin montar `<App />` (cero llamadas IPC a DB cerrada).
- * - Tras desbloquear: monta Yogurt + barra discreta de utilidades Escriba (Contactos E2EE, División, Plantillas/Licencia, Bloquear).
- */
 export function EscribaShell({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<EscribaVaultStatus | null>(null)
   const [holdRecovery, setHoldRecovery] = useState(false)
-  const [panel, setPanel] = useState<'contacts' | 'division' | 'license' | null>(null)
+  const [panel, setPanel] = useState<Panel | null>(null)
   const [syncStatus, setSyncStatus] = useState<EscribaSyncStatus | null>(null)
   const [license, setLicense] = useState<EscribaLicenseStatus | null>(null)
-  const [activeNoteId, setActiveNoteId] = useState<string | null>(null)
-
   // Sincroniza data-theme con la preferencia de Escriba (oscuro por defecto) y cambios de nativeTheme.
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
     const apply = (mode: 'dark' | 'light' | 'system') => {
       document.documentElement.dataset.theme = mode === 'system' ? (mq.matches ? 'dark' : 'light') : mode
     }
-    void window.yogurt?.settings?.get?.()
+    void window.yogurt?.settings
+      ?.get?.()
       .then((s) => apply(s.theme ?? 'dark'))
       .catch(() => apply('dark'))
     const onChange = () => {
@@ -60,6 +56,8 @@ export function EscribaShell({ children }: { children: ReactNode }) {
       if (alive) {
         setHoldRecovery(false)
         setPanel(null)
+        setSyncStatus(null)
+        setLicense(null)
         setStatus(st)
       }
     })
@@ -70,18 +68,30 @@ export function EscribaShell({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  // Sincronización, licencia y seguimiento de ruta activa una vez desbloqueada la bóveda.
+  // Sincronización y licencia una vez desbloqueada la bóveda.
   useEffect(() => {
     if (!status?.ready || status.gateBypassed || !window.escriba) return
     let alive = true
-    void window.escriba.sync.status().then((st) => { if (alive) setSyncStatus(st) }).catch(() => {})
-    void window.escriba.license.status().then((st) => { if (alive) setLicense(st) }).catch(() => {})
-    const offSync = window.escriba.sync.onStatus((st) => { if (alive) setSyncStatus(st) })
-    const readRoute = (r: string) => {
-      setActiveNoteId(r.startsWith('/note/') ? r.slice(6) : null)
-    }
-    void window.yogurt?.nav?.current?.().then((r) => { if (alive && typeof r === 'string') readRoute(r) }).catch(() => {})
-    const offNav = window.yogurt?.nav?.onGo?.((r) => { if (alive) readRoute(r) })
+    void window.escriba.sync
+      .status()
+      .then((st) => {
+        if (alive) setSyncStatus(st)
+      })
+      .catch(() => {})
+    void window.escriba.license
+      .status()
+      .then((st) => {
+        if (alive) setLicense(st)
+      })
+      .catch(() => {})
+    const offSync = window.escriba.sync.onStatus((st) => {
+      if (alive) setSyncStatus(st)
+    })
+    // Cerrá el diálogo si la navegación reemplaza la sesión que lo abrió.
+    const offNav = window.yogurt.nav.onGo((route) => {
+      if (alive)
+        setPanel((panel) => (panel && 'id' in panel && panel.id && route !== '/note/' + panel.id ? null : panel))
+    })
     return () => {
       alive = false
       offSync()
@@ -124,83 +134,30 @@ export function EscribaShell({ children }: { children: ReactNode }) {
     )
   }
 
-  const showChrome = !status.gateBypassed
-  const dotClass = syncStatus?.disabled
-    ? ''
-    : syncStatus?.online
-      ? 'online'
-      : syncStatus?.error
-        ? 'error'
-        : 'warn'
-
+  if (status.gateBypassed) return children
+  const close = () => setPanel(null)
   return (
-    <>
-      {showChrome && license && (!license.allowsUse || (license.state === 'trial' && (license.daysLeft ?? 99) <= 5)) && (
-        <div className="escriba-license-banner" role="status">
-          <span>
-            {!license.allowsUse
-              ? 'Tu prueba/licencia venció. Podés leer tus sesiones y activar una licencia.'
-              : `Prueba gratuita de Escriba: quedan ${license.daysLeft} días.`}
-          </span>
-          <button type="button" className="escriba-btn escriba-btn-primary escriba-btn-sm" onClick={() => setPanel('license')}>
-            Licencia
-          </button>
-        </div>
-      )}
-
+    <MedicalContext.Provider value={{ open: setPanel, sync: syncStatus, license }}>
       {children}
-
-      {showChrome && (
-        <div className="escriba-toolbar" data-testid="escriba-toolbar">
-          <button type="button" className="escriba-pill-btn" onClick={() => setPanel('contacts')}>
-            <span className={`escriba-dot ${dotClass}`} />
-            Contactos
-          </button>
-          {activeNoteId && (
-            <button type="button" className="escriba-pill-btn" onClick={() => setPanel('division')}>
-              Dividir
-            </button>
-          )}
-          <button type="button" className="escriba-pill-btn" onClick={() => setPanel('license')}>
-            Cuenta
-          </button>
-          <button
-            type="button"
-            className="escriba-pill-btn"
-            data-testid="escriba-lock-btn"
-            onClick={() => void window.escriba.vault.lock()}
-          >
-            Bloquear
-          </button>
-        </div>
-      )}
-
-      {panel === 'contacts' && (
+      {panel?.kind === 'contacts' && (
         <ContactsModal
-          activeMeetingId={activeNoteId}
+          activeMeetingId={panel.id}
           syncStatus={syncStatus}
-          onClose={() => setPanel(null)}
+          onClose={close}
           onSyncNow={() => void window.escriba.sync.now()}
         />
       )}
-
-      {panel === 'division' && activeNoteId && (
+      {panel?.kind === 'division' && (
         <SessionDivisionModal
-          meetingId={activeNoteId}
-          onClose={() => setPanel(null)}
+          meetingId={panel.id}
+          onClose={close}
           onSplitDone={(childId) => {
-            setPanel(null)
-            window.yogurt?.nav?.go?.(`/note/${childId}`)
+            close()
+            window.yogurt.nav.go(`/note/${childId}`)
           }}
         />
       )}
-
-      {panel === 'license' && (
-        <LicenseAndVaultModal
-          onClose={() => setPanel(null)}
-          onLicenseChange={(st) => setLicense(st)}
-        />
-      )}
-    </>
+      {panel?.kind === 'license' && <LicenseAndVaultModal onClose={close} onLicenseChange={setLicense} />}
+    </MedicalContext.Provider>
   )
 }

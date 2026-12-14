@@ -1,14 +1,15 @@
+import { MedicalContext } from '../escriba/MedicalTools'
 import { MeetingReminderSetting } from '../components/MeetingReminderSetting'
 import { ModelsSettings } from '../components/ModelsSettings'
 import type { SettingsSection } from '../../../shared/routes'
 import { TRASH_DAYS } from '../../../shared/trash'
-import { sectionFor, sections } from '../settingsSections'
+import { sectionFor, sections, visibleSections } from '../settingsSections'
 import { BETA_FEATURES } from '../../../shared/beta'
 import { ImportSettings } from '../components/GranolaImport'
 import { AboutYogurt } from '../components/AboutYogurt'
 import { retryToast, toasts } from '../components/TrashToast'
 import { LoadingContent } from '../components/LoadingContent'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, Check, ChevronDown, Copy, Download, FileText, Folder, Lock, Upload } from '../components/Icons'
 import type { RecordingIndicator, AppVisibility, CalendarStatus, AutoExportState, McpStatus, PermissionKind, PermissionStatus, SetupState, Theme, UpdateStatus } from '../../../shared/types'
 import { notesDownloadText, notesUpgradeSize } from '../notesSetup'
@@ -87,6 +88,7 @@ function useSettingSave(actionId: string, refresh: () => void) {
 }
 
 export function Settings({ revision = 0, indexing = false, focus, shortcuts }: { revision?: number; indexing?: boolean; focus?: string; shortcuts?(): void }) {
+  const medical = useContext(MedicalContext)
   const section = sectionFor(focus)
   const [perms, setPerms] = useState<PermissionStatus>()
   const [calendar, setCalendar] = useState<CalendarStatus>()
@@ -378,9 +380,17 @@ export function Settings({ revision = 0, indexing = false, focus, shortcuts }: {
         </>)}
         {page('connections', () => <>
           {window.yogurt.capabilities.calendar && <CalendarSettings connect={focus === 'calendar'} access={perms?.calendar} onAccessChanged={reload} />}
-          <AiApps />
+          {medical && <button className="settings-row settings-group" data-testid="medical-sync-settings"
+            onClick={() => medical.open({ kind: 'contacts', id: null })}>
+            <span className="settings-row-copy">
+              <span className="settings-label">Contactos y sincronización</span>
+              <span className="settings-description">Administrá invitaciones, contactos y envíos cifrados.</span>
+            </span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>}
+          {window.yogurt.capabilities.mcp && <AiApps />}
 
-          {onMac() && <PhoneSettings />}
+          {onMac() && window.yogurt.capabilities.companion && <PhoneSettings />}
         </>)}
         {page('storage', () => <>
           <div className="settings-group"><LoadingContent pending={!prefs} testId="settings-loading" onReady={() => setStorageReady(true)}>
@@ -395,7 +405,7 @@ export function Settings({ revision = 0, indexing = false, focus, shortcuts }: {
           <p className="settings-privacy">{t("Meetings you remove stay in the Trash for {count} days, then they're deleted for good.", { count: TRASH_DAYS })}</p>
           <p className="settings-privacy"><Lock size={12} aria-hidden="true" />{t('Yogurt stores your meetings, notes and audio on this computer.')}</p>
         </>)}
-        {page('beta', () => <>
+        {visibleSections.includes('beta') && page('beta', () => <>
           <p data-testid="settings-beta-intro" className="settings-description settings-beta-intro">{t('Try things we’re still working on. They may change or have rough edges.')}</p>
           <div className="settings-group"><LoadingContent pending={!prefs} testId="settings-loading">
             {BETA_FEATURES.map(({ key, title, description }) => {
@@ -577,7 +587,7 @@ function Backup({ onImported }: { onImported(): void }) {
           )}
         </div>
       </div>
-      <AutoExport />
+      {window.yogurt.capabilities.autoExport && <AutoExport />}
     </>
   )
 }

@@ -117,7 +117,7 @@ export function VaultGate({
       <div className="escriba-gate-card">
         <div className="escriba-gate-brand">
           <LogoMark />
-          <span>Escriba</span>
+          <span>Escriba Medical</span>
         </div>
 
         {recovery ? (
@@ -152,9 +152,9 @@ export function VaultGate({
           </div>
         ) : mode === 'create' ? (
           <form onSubmit={handleCreate} className="escriba-stack">
-            <h1>Creá tu bóveda privada</h1>
+            <h1>Creá tu bóveda</h1>
             <p className="escriba-muted">
-              Tus transcripciones, notas y grabaciones quedan cifradas en tu equipo con tu contraseña.
+              Las sesiones se guardan cifradas en este equipo.
             </p>
             <label className="escriba-field">
               <span>Tu nombre</span>
@@ -162,7 +162,7 @@ export function VaultGate({
                 autoFocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Ej.: Laura Ruiz"
+                placeholder="Nombre o alias"
                 data-testid="escriba-create-name"
               />
             </label>
@@ -178,11 +178,11 @@ export function VaultGate({
               />
               <ul className="escriba-reqs" id={reqsId}>
                 <li className={pass.length >= 10 ? 'met' : ''}>Al menos 10 caracteres</li>
-                <li className={passphraseStrength(pass) >= 2 ? 'met' : ''}>Recomendado: frase larga difícil de adivinar</li>
+                <li className={passphraseStrength(pass) >= 2 ? 'met' : ''}>Usá una frase difícil de adivinar</li>
               </ul>
             </label>
             <label className="escriba-field">
-              <span>Repetir contraseña</span>
+              <span>Repetí la contraseña</span>
               <input
                 type="password"
                 value={pass2}
@@ -207,7 +207,7 @@ export function VaultGate({
             <h1>Desbloquear bóveda</h1>
             {status.hasLegacy && (
               <div className="escriba-notice" role="status">
-                Encontramos tu bóveda anterior de Escriba. Ingresá tu contraseña para continuar con todas tus sesiones intactas.
+                Ingresá tu contraseña de Escriba para abrir tu bóveda anterior.
               </div>
             )}
             <label className="escriba-field">

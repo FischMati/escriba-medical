@@ -1,6 +1,6 @@
-# Escriba Desktop (`v0.2.x`)
+# Escriba Medical (`v0.2.x`)
 
-**Escriba Desktop** es la aplicación de escritorio activa de **Escriba**: transcripción privada de conversaciones 1:1 con IA local (**Qwen3-ASR 1.7B** + **Gemma 4**), bóveda cifrada **SQLCipher 4**, audio cifrado por bloques y sincronización **E2EE poscuántica (HPKE + X-Wing)** a través de un relay ciego.
+**Escriba Medical** es la aplicación de escritorio activa de **Escriba**: transcripción privada de conversaciones 1:1 con IA local (**Qwen3-ASR 1.7B** + **Gemma 4**), bóveda cifrada **SQLCipher 4**, audio cifrado por bloques y sincronización **E2EE poscuántica (HPKE + X-Wing)** a través de un relay ciego.
 
 Esta base es un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT, base `40361166`) diseñado para absorber actualizaciones upstream con mínimos conflictos aislando la lógica propia bajo `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
 
@@ -28,7 +28,7 @@ Esta base es un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) 
 
 ## Continuidad desde `v0.1.x` (Tauri)
 
-- **Bóveda y modelos:** al abrir `v0.2.1` sobre un equipo con `v0.1.x`, adopta `com.fischmati.escriba/vault.db` de forma no destructiva (priorizando `%LOCALAPPDATA%` sobre `%APPDATA%` en Windows, `app/src/escriba/legacyPaths.ts`), importa sesiones a `yogurt.db` cifrada y enlaza/copia los modelos Qwen3-ASR ya descargados.
+- **Bóveda y modelos:** al abrir `v0.2.2` sobre un equipo con `v0.1.x`, adopta `com.fischmati.escriba/vault.db` de forma no destructiva (priorizando `%LOCALAPPDATA%` sobre `%APPDATA%` en Windows, `app/src/escriba/legacyPaths.ts`), importa sesiones a `yogurt.db` cifrada y enlaza/copia los modelos Qwen3-ASR ya descargados.
 - **Actualizador dual (`FischMati/escriba-descargas`):** `app/scripts/escriba-prepare-update.mjs` firma `latest.json` con la clave Minisign de `v0.1.x` (para actualizar instalaciones Tauri directo a Electron) además de publicar `latest.yml` y `latest-mac.yml` (`electron-updater`).
 
 ---

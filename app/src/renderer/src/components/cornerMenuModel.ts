@@ -2,12 +2,11 @@ import { projectRepository, projectWebsite } from '../../../shared/project'
 import type { UpdateStatus } from '../../../shared/types'
 
 /** Top to bottom. The corner button sits below the last item. */
-export const cornerRows = ['news', 'github', 'discord', 'shortcuts', 'feedback', 'settings', 'trash'] as const
+export const cornerRows = ['settings', 'trash', 'shortcuts', 'tutorials', 'news', 'github'] as const
 export const cornerLinks = {
-  news: projectWebsite + '/updates',
+  news: 'https://github.com/FischMati/escriba-descargas/releases',
   github: projectRepository,
-  discord: projectWebsite + '/discord',
-  feedback: projectRepository + '/issues/new',
+  tutorials: projectWebsite + '/tutoriales/',
 }
 
 export function restartState(status: UpdateStatus | undefined, recording: boolean) {

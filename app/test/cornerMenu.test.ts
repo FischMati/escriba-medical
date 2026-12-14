@@ -43,11 +43,11 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-it('uses the approved seven rows and appends the downloaded version nearest the corner button', () => {
+it('uses the Medical menu and appends the downloaded version nearest the corner button', () => {
   mount(); notify(ready); render()
-  expect(cornerRows).toEqual(['news','github','discord','shortcuts','feedback','settings','trash'])
+  expect(cornerRows).toEqual(['settings','trash','shortcuts','tutorials','news','github'])
   const items = nodes(tree).filter(n => n.type === Menu.Item || n.type === Menu.LinkItem)
-  expect(items.slice(0,-1).map(n => n.props.label)).toEqual(["What's new",'Star us on GitHub','Join Discord','Keyboard shortcuts','Send feedback','Settings','Trash'])
+  expect(items.slice(0,-1).map(n => n.props.label)).toEqual(['Settings','Trash','Keyboard shortcuts','Tutoriales',"What's new",'Star us on GitHub'])
   expect(items.at(-1)?.props['data-testid']).toBe('update-restart')
   expect(JSON.stringify(tree)).toContain('Restart to update · 0.3.10')
   const links = items.filter(n => n.type === Menu.LinkItem)
@@ -56,10 +56,10 @@ it('uses the approved seven rows and appends the downloaded version nearest the 
     expect(trailing.map(node => isValidElement<{ className: string }>(node) ? node.props.className : node))
       .toEqual(link.props.href === cornerLinks.news ? ['corner-row-dot'] : [])
   }
-  expect(nodes(tree).filter(n => n.type === 'kbd').map(n => n.props.children)).toEqual(['⌘/', '⌘,', '⌘3'])
+  expect(nodes(tree).filter(n => n.type === 'kbd').map(n => n.props.children)).toEqual(['⌘,', '⌘3', '⌘/'])
   expect(links.map(n => n.props.href)).toEqual([
-    'https://yogurt.so/updates', 'https://github.com/FrigadeHQ/yogurt', 'https://yogurt.so/discord',
-    'https://github.com/FrigadeHQ/yogurt/issues/new',
+    'https://fischmati.github.io/escriba-medical/tutoriales/', 'https://github.com/FischMati/escriba-descargas/releases',
+    'https://github.com/FischMati/escriba-medical',
   ])
   expect(props('settings-open')!['aria-current']).toBe('page')
   const focus = vi.fn()
@@ -128,7 +128,7 @@ it.each(['false','reject'])('keeps a failed restart visible and retryable (%s)',
   else restart.mockRejectedValueOnce(new Error('unavailable'))
   props('update-restart')!.onClick(); props('update-restart')!.onClick(); render()
   expect(props('update-restart')!.disabled).toBe(true); expect(restart).toHaveBeenCalledOnce()
-  await vi.waitFor(() => { render(); expect(JSON.stringify(tree)).toContain("Yogurt couldn't restart. Try again.") })
+  await vi.waitFor(() => { render(); expect(JSON.stringify(tree)).toContain("Escriba Medical couldn't restart. Try again.") })
   expect(root().open).toBe(true)
   props('update-restart')!.onClick()
   await vi.waitFor(() => { render(); expect(root().open).toBe(false) })

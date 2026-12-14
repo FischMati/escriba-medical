@@ -7,11 +7,11 @@ import { setLanguage, t } from '../../src/shared/i18n'
 afterEach(() => setLanguage('en'))
 
 describe('Fase 4: Rebranding Escriba, español por defecto, limpieza y empaquetado', () => {
-  it('reemplaza menciones visibles de Yogurt por Escriba sin tocar los archivos de locales upstream', () => {
-    expect(brandText('Abrir Yogurt')).toBe('Abrir Escriba')
+  it('reemplaza menciones visibles de Yogurt por Escriba Medical sin cambiar el identificador de instalación', () => {
+    expect(brandText('Abrir Yogurt')).toBe('Abrir Escriba Medical')
     setLanguage('es')
-    expect(t('Open Yogurt')).toBe('Abrir Escriba')
-    expect(t('Ask Yogurt')).toBe('Preguntar a Escriba')
+    expect(t('Open Yogurt')).toBe('Abrir Escriba Medical')
+    expect(t('Ask Yogurt')).toBe('Preguntar')
     expect(t('In Microphone, find Yogurt and turn it on.')).toContain('Escriba')
     expect(t('In Microphone, find Yogurt and turn it on.')).not.toContain('Yogurt')
   })
@@ -27,12 +27,14 @@ describe('Fase 4: Rebranding Escriba, español por defecto, limpieza y empaqueta
 
   it('electron-builder.yml y package.json configuran Escriba sin sherpa-onnx y protegen datos del usuario', () => {
     const pkg = JSON.parse(readFileSync(join(__dirname, '../../package.json'), 'utf8'))
-    expect(pkg.productName).toBe('Escriba')
+    expect(pkg.productName).toBe('Escriba Medical')
     expect(pkg.dependencies['sherpa-onnx-node']).toBeUndefined()
 
     const builder = readFileSync(join(__dirname, '../../electron-builder.yml'), 'utf8')
+    const paths = readFileSync(join(__dirname, '../../src/main/paths.ts'), 'utf8')
+    expect(paths).toContain("getPath('appData'), 'Escriba'")
     expect(builder).toContain('appId: com.fischmati.escriba')
-    expect(builder).toContain('productName: Escriba')
+    expect(builder).toContain('productName: Escriba Medical')
     expect(builder).toContain('deleteAppDataOnUninstall: false')
     expect(builder).toContain('artifactName: Escriba-mac-${arch}.${ext}')
     expect(builder).toContain('artifactName: Escriba_${version}_x64-setup.${ext}')

@@ -1,4 +1,4 @@
-name: Escriba Desktop Release
+name: Escriba Medical Release
 
 on:
   push:
@@ -44,16 +44,16 @@ jobs:
             pnpm exec electron-builder --mac dmg zip --arm64 --publish never
           else
             pnpm exec electron-builder --mac dir --arm64 --publish never -c.mac.identity=null
-            codesign --force --deep --sign - dist/mac-arm64/Escriba.app
-            codesign --verify --deep --strict dist/mac-arm64/Escriba.app
-            pnpm exec electron-builder --mac dmg zip --arm64 --prepackaged dist/mac-arm64/Escriba.app --publish never -c.mac.identity=null -c.dmg.sign=false
+            codesign --force --deep --sign - "dist/mac-arm64/Escriba Medical.app"
+            codesign --verify --deep --strict "dist/mac-arm64/Escriba Medical.app"
+            pnpm exec electron-builder --mac dmg zip --arm64 --prepackaged "dist/mac-arm64/Escriba Medical.app" --publish never -c.mac.identity=null -c.dmg.sign=false
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: escriba-mac-arm64
           path: |
-            app/dist/Escriba-mac-arm64.dmg
-            app/dist/Escriba-mac-arm64.zip
+            app/dist/Escriba-mac-arm64.dmg*
+            app/dist/Escriba-mac-arm64.zip*
             app/dist/latest-mac.yml
 
   build-win:

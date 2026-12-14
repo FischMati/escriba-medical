@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { language, t } from '../../../shared/i18n'
-import { settingsRoute, settingsSections, type SettingsSection } from '../../../shared/routes'
+import { settingsRoute, type SettingsSection } from '../../../shared/routes'
 import { command, keys, onMac } from '../keys'
-import { sectionFor, sections } from '../settingsSections'
+import { sectionFor, sections, visibleSections } from '../settingsSections'
 import { ArrowLeft, Search, X } from './Icons'
 
 type Hit = { section: SettingsSection; label: string; words: string; target: HTMLElement }
@@ -76,7 +76,7 @@ export function SettingsSidebar({ focus, go, back, onFilter }: {
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [query, onFilter])
-  const groups = settingsSections.map(id => ({
+  const groups = visibleSections.map(id => ({
     id, items: searching ? index.filter(hit => hit.section === id && hit.words.includes(term)) : [],
   })).filter(({ id, items }) => !searching || items.length || normalize(sections[id].label()).includes(term))
   const pick = (hit: Hit) => {

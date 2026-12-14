@@ -13,6 +13,9 @@ test('Vault Gate bloquea arranque antes de abrir SQLCipher, cifra yogurt.db y pe
     env: {
       ...process.env,
       YOGURT_FAKE: '1',
+      YOGURT_FAKE_SPEECH: '1',
+      YOGURT_FAKE_LLM_MS: '10',
+      YOGURT_SYSTEM_LANGUAGES: 'es',
       YOGURT_USER_DATA: userData,
       ESCRIBA_TEST_VAULT_GATE: '1',
       ESCRIBA_TEST_DEVICE_SECRET: 'e2e-vault-gate-secret',
@@ -26,7 +29,7 @@ test('Vault Gate bloquea arranque antes de abrir SQLCipher, cifra yogurt.db y pe
     // Antes de desbloquear, yogurt.db NO debe haberse abierto ni creado todavía.
     expect(existsSync(join(userData, 'yogurt.db'))).toBe(false)
 
-    await page.getByTestId('escriba-create-name').fill('Farid')
+    await page.getByTestId('escriba-create-name').fill('Demo')
     await page.getByTestId('escriba-create-pass').fill('frase-clinica-segura-2026')
     await page.getByTestId('escriba-create-pass2').fill('frase-clinica-segura-2026')
     await page.getByTestId('escriba-create-submit').click()
@@ -44,9 +47,9 @@ test('Vault Gate bloquea arranque antes de abrir SQLCipher, cifra yogurt.db y pe
     const header = readFileSync(dbPath).subarray(0, 16).toString('latin1')
     expect(header).not.toBe('SQLite format 3\0')
 
-    // Barra flotante Escriba: Contactos E2EE y modal de Plantillas/Licencia/Bóveda.
+    // Controles de la bóveda integrados en la navegación.
     await expect(page.getByTestId('escriba-toolbar')).toBeVisible()
-    await page.getByTestId('escriba-toolbar').getByRole('button', { name: 'Contactos' }).click()
+    await page.getByTestId('medical-contacts').click()
     await expect(page.getByTestId('escriba-contacts-modal')).toBeVisible()
     await page.getByTestId('escriba-contacts-modal').getByRole('button', { name: 'Cerrar' }).click()
 
@@ -56,7 +59,53 @@ test('Vault Gate bloquea arranque antes de abrir SQLCipher, cifra yogurt.db y pe
     await expect(page.getByTestId('escriba-settings-modal')).not.toContainText('Plantilla')
     await page.getByTestId('escriba-settings-modal').getByRole('button', { name: 'Cerrar' }).click()
 
-    // Bloquear mediante botón en barra vuelve a la compuerta de bóveda.
+    await page.getByTestId('new-note').click()
+    await expect(page.getByTestId('note-transcript-toggle')).toHaveAttribute('aria-selected', 'true')
+    await page.getByTestId('note-notes-tab').click()
+    await page.getByTestId('note-pause').click()
+    await expect(page.getByTestId('note-state')).toHaveAttribute('data-paused', 'true')
+    await expect(page.getByTestId('note-notes-tab')).toHaveAttribute('aria-selected', 'true')
+    await page.getByTestId('note-pause').click()
+    await page.getByTestId('share-button').click()
+    await page.getByTestId('medical-share').click()
+    const dialog = page.getByTestId('escriba-contacts-modal')
+    await expect(dialog).toContainText('esta sesión')
+    await expect(dialog.locator('details')).not.toHaveAttribute('open', '')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await page.getByTestId('note-menu-button').click()
+    await page.getByTestId('medical-divide').click()
+    await expect(page.getByTestId('escriba-division-modal')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('transcript-bubble').first()).toBeAttached({ timeout: 10_000 })
+    await page.getByTestId('note-stop').click()
+    await expect(page.getByTestId('note-state')).not.toHaveAttribute('data-state', 'recording')
+    await page.getByTestId('note-summary-tab').click()
+    await page.getByTestId('note-transcript-toggle').click()
+    for (const track of ['me', 'them']) {
+      const player = page.getByTestId('player-audio-' + track)
+      await expect.poll(() => player.evaluate((a: HTMLAudioElement) => a.readyState)).toBeGreaterThan(0)
+    }
+    const audio = page.getByTestId('player-audio-me')
+    await page.locator('audio').evaluateAll(els => els.forEach(el => { if (el instanceof HTMLAudioElement) el.muted = true }))
+    await page.getByTestId('player-toggle').click()
+    await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => a.currentTime)).toBeGreaterThan(0)
+    await page.getByTestId('player-toggle').click()
+    const noteTitle = await page.getByTestId('note-title').boundingBox()
+    expect(noteTitle!.y).toBeGreaterThanOrEqual(52)
+    await page.getByTestId('note-summary-tab').click()
+    await expect(page.getByTestId('note-resume')).toHaveAccessibleName('Reanudar grabación')
+    await page.getByTestId('note-resume').click()
+    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+    await expect(page.getByTestId('note-transcript-toggle')).toHaveAttribute('aria-selected', 'true')
+    await page.getByTestId('note-stop').click()
+    await expect(page.getByTestId('note-resume')).toHaveAccessibleName('Reanudar grabación')
+    await page.getByTestId('nav-home').click()
+    await page.getByTestId('medical-contacts').click()
+    await expect(dialog).not.toContainText('esta sesión')
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+
     await page.getByTestId('escriba-lock-btn').click()
     await expect(page.getByTestId('escriba-vault-gate')).toBeVisible()
   } finally {

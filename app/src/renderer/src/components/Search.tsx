@@ -1,5 +1,5 @@
-import { settingsRoute, settingsSections } from '../../../shared/routes'
-import { sections } from '../settingsSections'
+import { settingsRoute } from '../../../shared/routes'
+import { sections, visibleSections } from '../settingsSections'
 import { useDialogFocus } from '../useDialogFocus'
 import { InlineError } from './InlineError'
 import { Dialog } from '@animate-ui/react/primitives/base-ui/dialog'
@@ -138,7 +138,7 @@ export function Search({ onSearchAll, initial, recent, inSettings = false, folde
   const filtered = !!shown.date || shown.people.length > 0
   const navigate = (route: string) => { onNavigate(route) }
   const settingsAction = async (run: () => Promise<void>) => { await run(); onSettingsChange() }
-  const sectionCommands = inSettings ? settingsSections.map(id => ({
+  const sectionCommands = inSettings ? visibleSections.map(id => ({
     id: 'settings-' + id, label: sections[id].label(),
     group: t('Go to'), Icon: sections[id].icon, run: () => navigate(settingsRoute(id)),
   })) : []

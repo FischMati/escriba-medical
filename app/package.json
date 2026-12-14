@@ -1,6 +1,6 @@
 {
   "name": "@yogurt/app",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "main": "out/main/index.js",
@@ -56,9 +56,9 @@
     "yauzl": "3.4.0",
     "yazl": "3.3.1"
   },
-  "productName": "Escriba",
+  "productName": "Escriba Medical",
   "desktopName": "escriba.desktop",
   "description": "Transcripción local y notas con bóveda cifrada y sincronización E2EE (basado en FrigadeHQ/yogurt).",
-  "author": "Escriba (basado en Frigade/yogurt)",
+  "author": "Escriba Medical (basado en Frigade/yogurt)",
   "license": "MIT"
 }

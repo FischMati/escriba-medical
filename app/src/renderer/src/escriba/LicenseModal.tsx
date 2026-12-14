@@ -1,3 +1,4 @@
+import { MedicalDialog } from './MedicalDialog'
 import { useEffect, useState } from 'react'
 import type { EscribaLicenseStatus } from '../../../escriba/preload'
 
@@ -54,7 +55,7 @@ export function LicenseAndVaultModal({
       await window.escriba.vault.changePassphrase(curPass, newPass)
       setCurPass('')
       setNewPass('')
-      setNotice('Contraseña de la bóveda actualizada (tus sesiones y clave maestra se mantienen intactas).')
+      setNotice('Cambiaste la contraseña de tu bóveda.')
     } catch (err) {
       setError(cleanError(err))
     } finally {
@@ -63,80 +64,106 @@ export function LicenseAndVaultModal({
   }
 
   return (
-    <div className="escriba-modal-backdrop" onClick={onClose}>
-      <div className="escriba-modal escriba-stack" data-testid="escriba-settings-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="escriba-row between">
-          <h2>Cuenta y bóveda</h2>
-          <button type="button" className="escriba-btn escriba-btn-ghost escriba-btn-sm" onClick={onClose}>Cerrar</button>
+    <MedicalDialog title="Cuenta y bóveda" testId="escriba-settings-modal" onClose={onClose}>
+      {error && (
+        <div className="escriba-alert" role="alert">
+          {error}
         </div>
+      )}
+      {notice && (
+        <div className="escriba-notice" role="status">
+          {notice}
+        </div>
+      )}
 
-        {error && <div className="escriba-alert" role="alert">{error}</div>}
-        {notice && <div className="escriba-notice" role="status">{notice}</div>}
-
-        <div className="escriba-list-item escriba-stack">
-          <div className="escriba-row between">
-            <h3>Licencia</h3>
-            {license && (
-              <span className={`escriba-chip ${license.state === 'valid' ? 'ok' : license.state === 'trial' ? 'warn' : 'err'}`}>
-                {license.state === 'valid'
-                  ? `Activa (${license.name ?? license.plan ?? 'Escriba'})`
-                  : license.state === 'trial'
-                    ? `Prueba gratuita: ${license.daysLeft ?? 0} días`
-                    : 'Prueba / licencia vencida'}
-              </span>
-            )}
-          </div>
-          {license?.notice && <p className="escriba-error-inline">{license.notice}</p>}
-          <form onSubmit={activateLicense} className="escriba-row">
-            <input
-              style={{ flex: 1, padding: '7px 10px', borderRadius: 6, border: '1px solid var(--escriba-linea-fuerte)', background: 'var(--escriba-papel)', color: 'var(--escriba-tinta)', fontSize: 12 }}
-              className="escriba-mono"
-              value={keyInput}
-              onChange={(e) => setKeyInput(e.target.value)}
-              placeholder="ESCRIBA-..."
-            />
-            <button type="submit" className="escriba-btn escriba-btn-primary escriba-btn-sm" disabled={busy || !keyInput.trim()}>
-              Activar
-            </button>
-            {license?.state === 'valid' && (
-              <button
-                type="button"
-                className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                onClick={async () => {
+      <div className="medical-section escriba-stack">
+        <div className="escriba-row between">
+          <h3>Licencia</h3>
+          {license && (
+            <span
+              className={`escriba-chip ${license.state === 'valid' ? 'ok' : license.state === 'trial' ? 'warn' : 'err'}`}
+            >
+              {license.state === 'valid'
+                ? `Activa (${license.name ?? license.plan ?? 'Escriba Medical'})`
+                : license.state === 'trial'
+                  ? `Prueba gratuita · ${license.daysLeft ?? 0} días`
+                  : 'Acceso de solo lectura'}
+            </span>
+          )}
+        </div>
+        {license?.notice && <p className="escriba-error-inline">{license.notice}</p>}
+        <form onSubmit={activateLicense} className="escriba-row medical-inputs">
+          <input
+            className="escriba-mono"
+            value={keyInput}
+            onChange={(e) => setKeyInput(e.target.value)}
+            aria-label="Clave de licencia"
+            placeholder="Clave de licencia"
+          />
+          <button
+            type="submit"
+            className="escriba-btn escriba-btn-primary escriba-btn-sm"
+            disabled={busy || !keyInput.trim()}
+          >
+            Activar
+          </button>
+          {license?.state === 'valid' && (
+            <button
+              type="button"
+              className="escriba-btn escriba-btn-ghost escriba-btn-sm"
+              onClick={async () => {
+                if (busy) return
+                setBusy(true)
+                setError('')
+                setNotice('')
+                try {
                   const st = await window.escriba.license.remove()
                   setLicense(st)
                   onLicenseChange(st)
-                }}
-              >
-                Quitar
-              </button>
-            )}
-          </form>
-        </div>
-
-        <form onSubmit={changePass} className="escriba-list-item escriba-stack">
-          <h3>Cambiar contraseña de la bóveda</h3>
-          <div className="escriba-row">
-            <input
-              type="password"
-              style={{ flex: 1, padding: '7px 10px', borderRadius: 6, border: '1px solid var(--escriba-linea-fuerte)', background: 'var(--escriba-papel)', color: 'var(--escriba-tinta)', fontSize: 12 }}
-              value={curPass}
-              onChange={(e) => setCurPass(e.target.value)}
-              placeholder="Contraseña actual"
-            />
-            <input
-              type="password"
-              style={{ flex: 1, padding: '7px 10px', borderRadius: 6, border: '1px solid var(--escriba-linea-fuerte)', background: 'var(--escriba-papel)', color: 'var(--escriba-tinta)', fontSize: 12 }}
-              value={newPass}
-              onChange={(e) => setNewPass(e.target.value)}
-              placeholder="Nueva contraseña (mín. 10)"
-            />
-            <button type="submit" className="escriba-btn escriba-btn-ghost escriba-btn-sm" disabled={busy || !curPass || newPass.length < 10}>
-              Cambiar
+                } catch (err) {
+                  setError(cleanError(err))
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              Quitar
             </button>
-          </div>
+          )}
         </form>
       </div>
-    </div>
+
+      <form onSubmit={changePass} className="medical-section escriba-stack">
+        <h3>Contraseña de la bóveda</h3>
+        <div className="medical-passwords">
+          <label className="escriba-field">
+            Contraseña actual
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={curPass}
+              onChange={(e) => setCurPass(e.target.value)}
+            />
+          </label>
+          <label className="escriba-field">
+            Nueva contraseña
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={newPass}
+              onChange={(e) => setNewPass(e.target.value)}
+              placeholder="Al menos 10 caracteres"
+            />
+          </label>
+          <button
+            type="submit"
+            className="escriba-btn escriba-btn-ghost escriba-btn-sm"
+            disabled={busy || !curPass || newPass.length < 10}
+          >
+            Cambiar contraseña
+          </button>
+        </div>
+      </form>
+    </MedicalDialog>
   )
 }

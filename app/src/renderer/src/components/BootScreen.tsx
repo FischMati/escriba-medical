@@ -10,7 +10,7 @@ export function BootScreen() {
   const id = useId().replace(/:/g, '')
   const delay = Math.max(0, BOOT.showAfterMs - performance.now())
   return (
-    <div data-testid="boot-screen" className="boot-screen" style={{ animationDelay: `${delay}ms` }} role="status" aria-label="Escriba">
+    <div data-testid="boot-screen" className="boot-screen" style={{ animationDelay: `${delay}ms` }} role="status" aria-label="Escriba Medical">
       <svg width={52} height={52} viewBox="0 0 100 100" aria-hidden="true" className="boot-mark">
         <defs>
           <clipPath id={`${id}-mark`}><path d={MARK_TILE} clipRule="evenodd" /></clipPath>
@@ -38,7 +38,7 @@ export function MacLaunch({ active }: { active: boolean }) {
     return () => clearTimeout(timer)
   }, [active, showMark])
   return <div className="mac-launch" data-active={active || undefined} aria-hidden={!active || undefined}
-    data-testid={active ? 'boot-screen' : undefined} role="status" aria-label="Escriba">
+    data-testid={active ? 'boot-screen' : undefined} role="status" aria-label="Escriba Medical">
     {showMark && <svg width={52} height={52} viewBox="0 0 100 100" aria-hidden="true" className="mac-launch-mark boot-mark">
       <path d={MARK_TILE} fill="currentColor" fillRule="evenodd" />
     </svg>}

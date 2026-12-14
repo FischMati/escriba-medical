@@ -1,3 +1,4 @@
+import { MedicalDialog } from './MedicalDialog'
 import { useCallback, useEffect, useState } from 'react'
 import type { EscribaDivisionInfo } from '../../../escriba/preload'
 
@@ -96,88 +97,114 @@ export function SessionDivisionModal({
   }
 
   return (
-    <div className="escriba-modal-backdrop" onClick={onClose}>
-      <div className="escriba-modal escriba-stack" data-testid="escriba-division-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="escriba-row between">
-          <h2>Dividir sesión</h2>
-          <button type="button" className="escriba-btn escriba-btn-ghost escriba-btn-sm" onClick={onClose}>Cerrar</button>
+    <MedicalDialog title="Dividir sesión" testId="escriba-division-modal" onClose={onClose}>
+      <p className="escriba-muted">Las notas quedan en la primera sesión. Elegí dónde empieza la segunda.</p>
+
+      {info?.pendingSplitRequest && (
+        <div className="escriba-notice" role="status">
+          Solicitud pendiente en #{info.pendingSplitRequest.seq} ({info.pendingSplitRequest.status}).
         </div>
+      )}
 
-        <p className="escriba-muted">
-          Elegí el fragmento donde empieza la segunda sesión. Las notas anteriores quedan en la primera sesión y el corte queda firmado criptográficamente (Ed25519).
-        </p>
+      {error && (
+        <div className="escriba-alert" role="alert">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="escriba-notice" role="status">
+          {notice}
+        </div>
+      )}
 
-        {info?.pendingSplitRequest && (
-          <div className="escriba-notice" role="status">
-            Solicitud pendiente en #{info.pendingSplitRequest.seq} ({info.pendingSplitRequest.status}).
-          </div>
-        )}
-
-        {error && <div className="escriba-alert" role="alert">{error}</div>}
-        {notice && <div className="escriba-notice" role="status">{notice}</div>}
-
-        {!info ? (
-          <p className="escriba-muted">Cargando transcripción…</p>
-        ) : info.segments.length < 2 ? (
-          <p className="escriba-muted">Hacen falta al menos 2 fragmentos para dividir la sesión.</p>
-        ) : (
-          <div className="escriba-stack" style={{ maxHeight: '46vh', overflowY: 'auto' }}>
-            {info.segments.map((seg, idx) => {
-              const gap = suggested.get(seg.seq)
-              const isSelected = selectedSeq === seg.seq
-              return (
-                <div key={seg.seq} className="escriba-stack" style={{ gap: 6 }}>
-                  {gap !== undefined && (
-                    <div className="escriba-notice escriba-row between">
-                      <span>Pausa de {fmtGap(gap)}. ¿Es otra sesión?</span>
-                      <div className="escriba-row">
-                        <button type="button" className="escriba-btn escriba-btn-primary escriba-btn-sm" onClick={() => setSelectedSeq(seg.seq)}>
-                          Elegir este corte
-                        </button>
-                        <button type="button" className="escriba-btn escriba-btn-ghost escriba-btn-sm" onClick={() => void dismiss(seg.seq)}>
-                          Ignorar
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  <div
-                    className="escriba-list-item escriba-row between"
-                    style={isSelected ? { borderColor: 'var(--escriba-sello)', background: 'var(--escriba-sello-tenue)' } : undefined}
-                  >
-                    <div style={{ flex: 1 }}>
-                      <span className="escriba-mono escriba-muted" style={{ marginRight: 8 }}>[{fmtTs(seg.startMs)}]</span>
-                      <span>{seg.text}</span>
-                    </div>
-                    {idx > 0 && (
+      {!info ? (
+        !error && <p className="escriba-muted">Cargando transcripción…</p>
+      ) : info.segments.length < 2 ? (
+        <p className="escriba-muted">Se necesitan dos fragmentos de transcripción para dividir la sesión.</p>
+      ) : (
+        <div className="escriba-stack" style={{ maxHeight: '46vh', overflowY: 'auto' }}>
+          {info.segments.map((seg, idx) => {
+            const gap = suggested.get(seg.seq)
+            const isSelected = selectedSeq === seg.seq
+            return (
+              <div key={seg.seq} className="escriba-stack" style={{ gap: 6 }}>
+                {gap !== undefined && (
+                  <div className="escriba-notice escriba-row between">
+                    <span>Pausa de {fmtGap(gap)}. ¿Es otra sesión?</span>
+                    <div className="escriba-row">
                       <button
                         type="button"
-                        className={`escriba-btn escriba-btn-sm ${isSelected ? 'escriba-btn-primary' : 'escriba-btn-ghost'}`}
+                        className="escriba-btn escriba-btn-primary escriba-btn-sm"
                         onClick={() => setSelectedSeq(seg.seq)}
                       >
-                        {isSelected ? 'Corte elegido' : 'Cortar acá'}
+                        Elegir este corte
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        className="escriba-btn escriba-btn-ghost escriba-btn-sm"
+                        onClick={() => void dismiss(seg.seq)}
+                      >
+                        Ignorar
+                      </button>
+                    </div>
                   </div>
+                )}
+                <div
+                  className="escriba-list-item escriba-row between"
+                  style={
+                    isSelected
+                      ? { borderColor: 'var(--escriba-sello)', background: 'var(--escriba-sello-tenue)' }
+                      : undefined
+                  }
+                >
+                  <div style={{ flex: 1 }}>
+                    <span className="escriba-mono escriba-muted" style={{ marginRight: 8 }}>
+                      [{fmtTs(seg.startMs)}]
+                    </span>
+                    <span>{seg.text}</span>
+                  </div>
+                  {idx > 0 && (
+                    <button
+                      type="button"
+                      aria-pressed={isSelected}
+                      className={`escriba-btn escriba-btn-sm ${isSelected ? 'escriba-btn-primary' : 'escriba-btn-ghost'}`}
+                      onClick={() => setSelectedSeq(seg.seq)}
+                    >
+                      {isSelected ? 'Corte elegido' : 'Cortar acá'}
+                    </button>
+                  )}
                 </div>
-              )
-            })}
-          </div>
-        )}
+              </div>
+            )
+          })}
+        </div>
+      )}
 
-        {selectedSeq !== null && (
-          <div className="escriba-row between">
-            <span className="escriba-muted">La nueva sesión empezará en el fragmento #{selectedSeq}.</span>
-            <div className="escriba-row">
-              <button type="button" className="escriba-btn escriba-btn-ghost escriba-btn-sm" disabled={busy} onClick={() => setSelectedSeq(null)}>
-                Cancelar
-              </button>
-              <button type="button" className="escriba-btn escriba-btn-primary escriba-btn-sm" disabled={busy} onClick={() => void confirmSplit()}>
-                {busy ? 'Dividiendo…' : info?.mine ? 'Confirmar división' : 'Solicitar división'}
-              </button>
-            </div>
+      {selectedSeq !== null && (
+        <div className="escriba-row between">
+          <span className="escriba-muted">
+            La segunda sesión empieza en {fmtTs(info?.segments.find((s) => s.seq === selectedSeq)?.startMs ?? 0)}.
+          </span>
+          <div className="escriba-row">
+            <button
+              type="button"
+              className="escriba-btn escriba-btn-ghost escriba-btn-sm"
+              disabled={busy}
+              onClick={() => setSelectedSeq(null)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="escriba-btn escriba-btn-primary escriba-btn-sm"
+              disabled={busy}
+              onClick={() => void confirmSplit()}
+            >
+              {busy ? 'Dividiendo…' : info?.mine ? 'Confirmar división' : 'Solicitar división'}
+            </button>
           </div>
-        )}
-      </div>
-    </div>
+        </div>
+      )}
+    </MedicalDialog>
   )
 }
