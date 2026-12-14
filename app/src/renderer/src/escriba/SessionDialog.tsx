@@ -1,0 +1,251 @@
+import { useCallback, useContext, useEffect, useState } from 'react'
+import type { Meeting } from '../../../shared/types'
+import type { EscribaContact, ReviewTurn, SharedSession } from '../../../escriba/preload'
+import { AudioLines, ChevronRight, Lock, Users } from '../components/Icons'
+import { People } from '../components/People'
+import { MedicalContext } from './MedicalTools'
+import { MedicalDialog } from './MedicalDialog'
+import { contactDetail, Recipients, scope } from './SessionStart'
+
+const uncertain = (label: string) => /^(?:Voz \d+|Persona \d+|Voces superpuestas|Por revisar|Sin identificar|Micrófono|Varias voces)$/iu.test(label)
+const cleanError = (err: unknown) => String(err).replace(/^Error: (?:Error invoking remote method '[^']+': (?:Error: )?)?/, '')
+
+function useSession(id: string, state?: string) {
+  const [session, setSession] = useState<SharedSession | null>(null)
+  const [contacts, setContacts] = useState<EscribaContact[]>([])
+  const [error, setError] = useState('')
+  const [version, setVersion] = useState(0)
+  const refresh = useCallback(() => setVersion(i => i + 1), [])
+  useEffect(() => {
+    let active = true
+    void Promise.all([window.escriba.session.details(id), window.escriba.contacts.list()]).then(([s, c]) => {
+      if (!active) return
+      setSession(s)
+      setContacts(c.filter(x => x.status === 'active'))
+      setError(s ? '' : 'La sesión ya no está disponible.')
+    }).catch(e => { if (active) setError(cleanError(e)) })
+    return () => { active = false }
+  }, [id, state, version])
+  useEffect(() => {
+    const off = window.escriba.sync.onChanged(refresh)
+    const onMeeting = state === 'recording' ? () => {} : window.yogurt.meetings.onChange(refresh)
+    window.addEventListener('medical:session', refresh)
+    return () => { off(); onMeeting(); window.removeEventListener('medical:session', refresh) }
+  }, [refresh, state])
+  return { session, contacts, error }
+}
+
+export function SessionLink({ id, state }: { id: string; state: string }) {
+  const medical = useContext(MedicalContext)
+  const { session, contacts, error } = useSession(id, state)
+  const linked = session?.contacts ?? []
+  const ids = session?.planned ? [session.planned] : linked
+  const names = ids.map(cid => contacts.find(c => c.id === cid)?.displayName || 'Contacto no disponible').join(', ')
+  const label = error ? 'Revisar conexión' : !session ? 'Sincronización' : session.planned
+    ? (state === 'recording' ? 'Al terminar · ' : 'Pendiente · ') + names
+    : linked.length ? 'Con ' + names : 'Sincronizar'
+  const pending = session?.titlePending || medical?.sync?.disabled || medical?.sync?.error || medical?.sync?.pending
+  return <><button className="note-chip medical-session-link" data-testid="session-sync" title={label} aria-haspopup="dialog"
+    onClick={() => medical?.open({ kind: 'session', id })}>
+    {ids.length ? <Users size={14} /> : <Lock size={14} />}
+    <span>{label}</span>
+    {ids.length > 0 && !!pending && <span className="medical-status" aria-label="Revisar sincronización" />}
+  </button>
+    {!!session?.voices.length && <button className="note-chip medical-session-link" data-testid="session-voices"
+      title="Corregir voces" aria-label="Corregir voces" aria-haspopup="dialog" onClick={() => medical?.open({ kind: 'session', id, voices: true })}>
+      <AudioLines size={14} /><span>Voces</span>
+    </button>}
+  </>
+}
+
+const changed = () => window.dispatchEvent(new Event('medical:session'))
+
+export function SessionDialog({ id, voices, close }: { id: string; voices?: boolean; close: () => void }) {
+  const { session, contacts, error } = useSession(id)
+  const [meeting, setMeeting] = useState<Meeting>()
+  const [selected, select] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [failure, setFailure] = useState('')
+  const [review, setReview] = useState(!!voices)
+  const sync = useContext(MedicalContext)?.sync
+  useEffect(() => {
+    const load = () => void window.yogurt.meetings.get(id).then(setMeeting).catch(e => setFailure(cleanError(e)))
+    load()
+    return window.yogurt.meetings.onChange(load)
+  }, [id])
+  const recording = meeting?.state === 'recording'
+  const linked = session?.contacts ?? []
+  const current = contacts.filter(c => linked.includes(c.id) || session?.planned === c.id)
+  const candidates = contacts.filter(c => !linked.includes(c.id))
+  const target = candidates.find(c => c.id === selected)
+  async function run(action: () => Promise<unknown>, message: string) {
+    if (busy) return
+    setFailure('')
+    setNotice('')
+    setBusy(true)
+    try {
+      await action()
+      setNotice(message)
+      select(null)
+      changed()
+    } catch (e) { setFailure(cleanError(e)) }
+    finally { setBusy(false) }
+  }
+  if (review && session) return <VoiceReview id={id} session={session} close={close} back={() => setReview(false)} />
+  return <MedicalDialog title="Sincronización de la sesión" testId="medical-session" onClose={close}>
+    {(failure || error) && <p className="escriba-alert" role="alert">{failure || error}</p>}
+    {notice && <p className="escriba-notice" role="status">{notice}</p>}
+    {!session && !error && <p role="status">Cargando sesión…</p>}
+    {session && meeting && <>
+      {!!(linked.length || session.planned) && <div className="medical-choice">
+        <h3>{session.planned ? 'Envío al terminar la transcripción' : 'Contactos de esta sesión'}</h3>
+        {current.map(c => <div key={c.id} className="directory-line">
+          <span className="directory-initial">{c.displayName.slice(0, 1).toUpperCase()}</span>
+          <span><strong>{c.displayName}</strong><small>{contactDetail(c)}</small></span>
+        </div>)}
+        {current.length < (session.planned ? 1 : linked.length) && <p>Hay un contacto que ya no está disponible.</p>}
+        {session.planned && <>
+          <p className="escriba-muted">{scope}</p>
+          <button className="medical-link" disabled={busy} onClick={() => void run(() => window.escriba.session.plan(id, null), 'Se canceló el envío.')}>Cancelar envío</button>
+        </>}
+        {session.titlePending && <p className="escriba-muted">El título espera confirmación del equipo que grabó. Ambos necesitan la versión 0.2.5 o posterior.</p>}
+        <div className="escriba-row between">
+          <span className="escriba-muted">{sync?.disabled ? 'Sincronización desactivada' : sync?.error ? 'Sin conexión'
+            : sync?.pending ? 'Envíos pendientes' : sync?.online ? 'Conectado al servidor' : 'Conectando…'}</span>
+          <button className="escriba-btn escriba-btn-ghost escriba-btn-sm" disabled={busy || sync?.disabled}
+            onClick={() => void run(() => window.escriba.sync.now(), '')}>Sincronizar ahora</button>
+        </div>
+      </div>}
+      {session.mine && !session.planned && !(recording && linked.length) && meeting.state !== 'prepared' &&
+        <details open={!linked.length} className="medical-access">
+          <summary>{linked.length ? 'Sincronizar con otro contacto' : 'Elegí quién recibirá esta sesión'}</summary>
+          <div className="medical-choice">
+            {candidates.length > 0 && <Recipients contacts={candidates} selected={selected} select={select} allowPrivate={false} />}
+            <button className="medical-link" onClick={() => { close(); window.yogurt.nav.go('/contacts') }}>Vincular un contacto nuevo<ChevronRight size={14} /></button>
+            {target && <>
+              <div className="medical-scope">
+                <p>{target.displayName} recibirá toda la sesión{recording ? ' al terminar la transcripción' : ''}.</p>
+                <p>{scope}</p>
+                {sync?.disabled && <p>El envío quedará pendiente hasta que actives la sincronización.</p>}
+              </div>
+              <button className="escriba-btn escriba-btn-primary" data-testid="session-confirm" disabled={busy} onClick={() =>
+                void run(() => recording ? window.escriba.session.plan(id, target.id) : window.escriba.contacts.shareMeeting(id, [target.id]),
+                  recording ? 'Se enviará cuando esté lista la transcripción.' : 'Contacto vinculado a la sesión.')}>
+                {recording ? 'Sincronizar al terminar' : 'Sincronizar sesión'}
+              </button>
+            </>}
+          </div>
+        </details>}
+      {!!session.voices.length && <button className="medical-review-link" onClick={() => setReview(true)}>
+        <AudioLines size={17} /><span>Corregir voces</span><ChevronRight size={15} />
+      </button>}
+      <details className="medical-section medical-attendees">
+        <summary>Nombres para el resumen</summary>
+        <p className="escriba-muted">Estos nombres ayudan a redactar el resumen. No dan acceso a la sesión ni identifican voces.</p>
+        <People m={meeting} />
+      </details>
+    </>}
+  </MedicalDialog>
+}
+
+function VoiceReview({ id, session, back, close }: { id: string; session: SharedSession; back: () => void; close: () => void }) {
+  const [rows, setRows] = useState<ReviewTurn[]>([])
+  const [loaded, setLoaded] = useState<number>()
+  const [mode, setMode] = useState<'pending' | 'estimated' | 'all' | 'groups'>('pending')
+  const [edits, setEdits] = useState<Record<number, string>>({})
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [page, setPage] = useState(0)
+  const [failure, setFailure] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [reload, setReload] = useState(0)
+  useEffect(() => {
+    let active = true
+    void window.escriba.session.review(id).then(result => {
+      if (!active) return
+      if (!result) { setFailure('Esta sesión ya no está disponible.'); return }
+      setRows(result.rows)
+      setLoaded(result.revision)
+      if (!reload && result.rows.every(r => !uncertain(r.label))) setMode('groups')
+    }).catch(e => { if (active) setFailure(cleanError(e)) })
+    return () => { active = false }
+  }, [id, reload])
+  const pending = rows.filter(r => uncertain(r.label))
+  const estimated = rows.filter(r => r.estimated)
+  const names = session.voices.filter(v => !uncertain(v.label)).map(v => v.label)
+  const turns = mode === 'pending' ? pending : mode === 'estimated' ? estimated : rows
+  const changedNames = Object.fromEntries(Object.entries(draft).filter(([k,v]) => v.trim() && v.trim() !== k))
+  const different = Object.fromEntries(Object.entries(edits).filter(([,v]) => v.trim()))
+  const count = Object.keys(mode === 'groups' ? changedNames : different).length
+  const stale = loaded !== undefined && loaded !== session.revision
+  const save = async () => {
+    if (busy || stale || !count || loaded === undefined) return
+    setBusy(true)
+    setFailure('')
+    try {
+      if (mode === 'groups') await window.escriba.session.voices(id, loaded, changedNames)
+      else await window.escriba.session.turns(id, loaded, different)
+      setDraft({}); setEdits({}); setPage(0); setSaved(true); setLoaded(undefined); setReload(v => v + 1)
+      changed()
+    } catch (e) { setFailure(cleanError(e)) }
+    finally { setBusy(false) }
+  }
+  return <MedicalDialog title="Corregir voces" testId="medical-voices" onClose={close}>
+    <div className="escriba-row between">
+      <button className="medical-link" onClick={back}>Volver a la sesión</button>
+      <select aria-label="Qué revisar" className="medical-filter" value={mode} disabled={!!count} onChange={e => {
+        setMode(e.target.value as typeof mode); setPage(0); setSaved(false)
+      }}>
+        <option value="pending">Por revisar ({pending.length})</option>
+        <option value="estimated">Estimaciones ({estimated.length})</option>
+        <option value="all">Todos los fragmentos</option>
+        <option value="groups">Nombres de voces</option>
+      </select>
+    </div>
+    {failure && <p role="alert" className="escriba-alert">{failure}</p>}
+    {stale && <p role="alert">Las voces cambiaron en otro equipo. Volvé a abrir la sesión para revisar los cambios.</p>}
+    {saved && <p role="status">{session.contacts.length ? 'Voces guardadas. Revisá la sincronización.' : 'Voces guardadas.'}</p>}
+    {mode === 'estimated' && <p className="escriba-muted">Estas voces se estimaron a partir de los grupos de voz y el diálogo. Elegí el nombre para confirmarlo o corregirlo.</p>}
+    {mode === 'groups' ? <div className="escriba-stack">
+      <p className="escriba-muted">El nombre se aplica a todos los turnos de esa voz. Para corregir un solo turno, elegí Todos los fragmentos.</p>
+      {session.voices.filter(v => !/^(Por revisar|Sin identificar|Voces superpuestas)$/.test(v.label)).map(v =>
+        <label key={v.label} className="escriba-field"><span>{v.label} · {v.count} {v.count === 1 ? 'turno' : 'turnos'}</span>
+          <input maxLength={60} placeholder={v.label} value={draft[v.label] ?? ''} onChange={e => { setSaved(false); setDraft({ ...draft, [v.label]: e.target.value }) }} />
+        </label>)}
+    </div> : <>
+      {!turns.length && loaded !== undefined && <p>No quedan fragmentos en esta vista.</p>}
+      {!!turns.length && <div className="medical-turns" key={page}>
+        {turns.slice(page * 5, page * 5 + 5).map(r => {
+          const pos = rows.indexOf(r)
+          const before = rows[pos - 1], after = rows[pos + 1]
+          const seconds = Math.floor(r.startMs / 1000)
+          const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+          return <div className="medical-turn" key={r.seq}>
+            <small>{time} · {r.label}{r.estimated && ' · Estimación'}</small>
+            <p>{r.text}</p>
+            {(before || after) && <details className="turn-context">
+              <summary>Ver contexto</summary>
+              {before && <p><strong>Antes · {before.label}</strong> {before.text}</p>}
+              {after && <p><strong>Después · {after.label}</strong> {after.text}</p>}
+            </details>}
+            <div className="escriba-row">
+              {names.slice(0, 4).map(name => <button key={name} aria-pressed={edits[r.seq] === name}
+                onClick={() => { setSaved(false); setEdits({ ...edits, [r.seq]: edits[r.seq] === name ? '' : name }) }}>{name}</button>)}
+              <input aria-label={'Nombre en ' + time} placeholder="Nombre" maxLength={60} value={edits[r.seq] ?? ''}
+                onChange={e => { setSaved(false); setEdits({ ...edits, [r.seq]: e.target.value }) }} />
+            </div>
+          </div>
+        })}
+      </div>}
+      {turns.length > 5 && <div className="escriba-row between">
+        <button className="medical-link" disabled={!page} onClick={() => setPage(page - 1)}>Anterior</button>
+        <span>{page + 1} de {Math.ceil(turns.length / 5)}</span>
+        <button className="medical-link" disabled={page * 5 + 5 >= turns.length} onClick={() => setPage(page + 1)}>Siguiente</button>
+      </div>}
+    </>}
+    <button className="escriba-btn escriba-btn-primary" disabled={busy || !count || stale || loaded === undefined} onClick={() => void save()}>
+      {session.contacts.length ? 'Guardar y sincronizar voces' : 'Guardar voces'}
+    </button>
+  </MedicalDialog>
+}

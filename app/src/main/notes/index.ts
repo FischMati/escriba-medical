@@ -43,6 +43,7 @@ export function hookNotes(p: {
   send: (v: NoteView) => void
   /** the meeting's own row changed (it is done) */
   changed: (id: string) => void
+  titled?: (id: string) => void
   summarized?: (id: string) => void
   namesWaitMs?: number
   /** a long meeting's parts summarised while it was recorded (readAhead.ts) */
@@ -212,6 +213,7 @@ export function hookNotes(p: {
       // renamed or people changed while it was asked for: discard the obsolete answer.
       if (!t || signal.aborted || !current()) return
       p.store.updateMeeting(id, { title: t, titleSource: 'auto' })
+      p.titled?.(id)
       p.changed(id)
     }, 'enhance', id).catch(() => {})
   }

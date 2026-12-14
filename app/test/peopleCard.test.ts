@@ -66,7 +66,7 @@ it('keeps the row available for retry after a failed removal', async () => {
   expect(buttons().every(b => b.props.disabled)).toBe(true)
   await pending
   expect(buttons().some(b => b.props.disabled)).toBe(false)
-  expect(vi.mocked(toasts.add).mock.lastCall![0]).toEqual({ title: "Yogurt couldn't make that change. Try again." })
+  expect(vi.mocked(toasts.add).mock.lastCall![0]).toEqual({ title: "Escriba Medical couldn't make that change. Try again." })
 })
 it('retains keyboard entry for adding attendees and Escape dismissal', async () => {
   const { render, changeAttendee, close } = setup()

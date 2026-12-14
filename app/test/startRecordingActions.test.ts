@@ -12,6 +12,7 @@ import type { AgendaEvent, WidgetView } from '../src/shared/types'
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], refs: [] as { current: unknown }[], state: 0, ref: 0,
   effects: [] as (() => (() => void) | void)[], layout: [] as (() => (() => void) | void)[] }))
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
+  useContext: () => null,
   useState: (initial: unknown) => {
     const index = hooks.state++
     if (!(index in hooks.values)) hooks.values[index] = typeof initial === 'function' ? initial() : initial
@@ -241,7 +242,7 @@ it('reports a removed event, refreshes choices, and never reports a failed or ra
   expect(uploaded).not.toHaveBeenCalled()
   start.mockRejectedValueOnce(new Error('fixture start failure'))
   await click(find(render(), 'start-recording'))
-  expect(toasts.add).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Yogurt couldn't start the notes. Try again in a moment." }))
+  expect(toasts.add).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Escriba Medical couldn't start the notes. Try again in a moment." }))
   expect(find(render(), 'start-recording').props.disabled).toBe(false)
   expect(gone).toHaveBeenCalledOnce()
 })

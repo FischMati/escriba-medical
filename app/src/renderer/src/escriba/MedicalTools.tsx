@@ -3,17 +3,18 @@ import { Lock, UserRound, Users } from '../components/Icons'
 import type { EscribaLicenseStatus, EscribaSyncStatus } from '../../../escriba/preload'
 
 export type Panel =
-  { kind: 'license' } | { kind: 'antigravity'; id: string } | { kind: 'contacts'; id: string | null } | { kind: 'division'; id: string }
+  { kind: 'license' } | { kind: 'antigravity'; id: string } | { kind: 'session'; id: string; voices?: boolean } | { kind: 'division'; id: string }
 export const MedicalContext = createContext<{
   open: (panel: Panel) => void
+  choose: (initial?: string) => Promise<string | null | undefined>
   sync: EscribaSyncStatus | null
   license: EscribaLicenseStatus | null
 } | null>(null)
 
-export function ContactsLink({ noteId }: { noteId: string | null }) {
+export function ContactsLink({ active, navigate }: { active: boolean; navigate: (route: string) => void }) {
   const tools = useContext(MedicalContext)
   if (!tools) return null
-  const { open, sync } = tools
+  const { sync } = tools
   const label =
     !sync || sync.disabled ? '' : sync.error ? 'Sin conexión' : sync.pending ? sync.pending + ' pendientes' : ''
   return (
@@ -21,8 +22,8 @@ export function ContactsLink({ noteId }: { noteId: string | null }) {
       className="workspace-nav"
       data-sidebar="menu-button"
       data-testid="medical-contacts"
-      aria-haspopup="dialog"
-      onClick={() => open({ kind: 'contacts', id: noteId })}
+      aria-current={active ? 'page' : undefined}
+      onClick={() => navigate('/contacts')}
     >
       <Users size={16} aria-hidden="true" />
       <span>Contactos</span>

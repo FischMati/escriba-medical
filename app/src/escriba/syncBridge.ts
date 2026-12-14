@@ -1,3 +1,4 @@
+import { SessionPlans } from './sessionPlans'
 import { ipcMain } from 'electron'
 import { speakerName } from '../main/speakerName'
 import type { LegacyMeetingExport, LegacySegmentExport } from './bridge'
@@ -29,6 +30,8 @@ export type ReconcileOptions = {
   affectedIds?: ReadonlySet<string>
   /** IDs de reuniones con evento explícito `meetingUpdated` (único caso que puede recortar una sesión propia). */
   ownSplitIds?: ReadonlySet<string>
+  ownerTitles?: ReadonlyMap<string, string>
+  plans?: SessionPlans
 }
 
 // La pista de audio pertenece al dispositivo que grabó. Una corrección de voz
@@ -108,6 +111,10 @@ export async function reconcileVaultIntoStore(
     if (projectSpeakers(store, m)) updated = true
 
     if (m.isMine) {
+      if (opts?.ownerTitles?.has(m.id) && (existing.titleSource !== 'user' || opts.ownerTitles.get(m.id) === existing.title) && m.title !== existing.title) {
+        store.updateMeeting(m.id, { title: m.title, titleSource: 'user' })
+        updated = true
+      }
       // Para sesiones propias, yogurt.db es la fuente local (incluye ecos `hidden: true` y
       // segmentos recién grabados/reanudados aún pendientes de espejar). Solo aplicamos un
       // recorte si `syncTick` notificó explícitamente `meetingUpdated` para este ID.
@@ -128,8 +135,9 @@ export async function reconcileVaultIntoStore(
       continue
     }
 
-    if (m.title && m.title !== existing.title) {
-      store.updateMeeting(m.id, { title: m.title })
+    const sharedTitle = opts?.plans?.reconcile(m.id, m.title) ?? m.title
+    if (sharedTitle && sharedTitle !== existing.title) {
+      store.updateMeeting(m.id, { title: sharedTitle })
       updated = true
     }
 
@@ -203,12 +211,14 @@ export async function reconcileVaultIntoStore(
  * invitaciones, sync E2EE y división de sesiones) sin alterar el schema de `yogurt.db`.
  */
 export function registerEscribaIpc(deps: EscribaIpcDeps): {
+  proposeTitle: (id: string, title: string) => void
   stop: () => void
   syncNow: () => Promise<SyncStatusDto>
   syncMeetingUpdate: (meetingId: string, debounceMs?: number) => void
 } {
   const getBridge = deps.bridgeLoader ?? loadEscribaBridge
 
+  const plans = new SessionPlans(deps.store, getBridge)
   let lastSyncStatus: SyncStatusDto = { ...DEFAULT_SYNC_STATUS }
   let ticking: Promise<SyncStatusDto> | null = null
   let queued = false
@@ -244,14 +254,19 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
   const projectIncomingVaultUpdates = async (events: Array<{ kind: string; [k: string]: unknown }>): Promise<void> => {
     if (!deps.isVaultActive()) return
     const affectedIds = new Set<string>()
+    const ownerTitles = new Map<string, string>()
     const ownSplitIds = new Set<string>()
     for (const ev of events) {
       if (typeof ev.meetingId === 'string') {
         affectedIds.add(ev.meetingId)
+        if (ev.kind === 'titleUpdated' && typeof ev.previous === 'string' && !ownerTitles.has(ev.meetingId)) {
+          ownerTitles.set(ev.meetingId, ev.previous)
+          queued = true
+        }
         if (ev.kind === 'meetingUpdated') ownSplitIds.add(ev.meetingId)
       }
     }
-    const updated = await reconcileVaultIntoStore(deps.store, deps.meetingsDir(), getBridge(), { affectedIds, ownSplitIds })
+    const updated = await reconcileVaultIntoStore(deps.store, deps.meetingsDir(), getBridge(), { affectedIds, ownSplitIds, ownerTitles, plans })
     if (updated) {
       deps.onMeetingsChanged()
       for (const id of affectedIds) deps.broadcast('transcript:speakers', id)
@@ -261,7 +276,13 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
   const tick = async (): Promise<SyncStatusDto> => {
     if (!deps.isVaultActive()) return lastSyncStatus
     try {
+      // Un error al preparar una sesión no debe bloquear las demás.
+      let planFailed = false
+      try {
+        if (plans.flush(mirrorMeetingFromStore)) deps.onMeetingsChanged()
+      } catch { planFailed = true }
       const res = await getBridge().syncTick()
+      if (planFailed && !res.status.error) res.status.error = 'Hay una sesión pendiente. Revisá el contacto y volvé a sincronizar.'
       lastSyncStatus = res.status
       deps.broadcast('escriba:sync:status', res.status)
       if (res.events.length > 0) {
@@ -305,6 +326,15 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     const m = deps.store.meeting(meetingId)
     if (!m || m.trashedAt != null || m.state === 'recording') return
     try {
+      if (plans.finish(meetingId, mirrorMeetingFromStore)) {
+        deps.onMeetingsChanged()
+        void syncNow()
+        return
+      }
+      if (plans.pending(meetingId)) {
+        void syncNow()
+        return
+      }
       const notes = deps.store.notes(meetingId)
       const changed = getBridge().syncUpdateSharedMeeting(
         m.id,
@@ -384,7 +414,54 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
   })
   ipcMain.handle('escriba:contacts:delete', (_e, args: { id: string }) => {
     if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada')
-    return getBridge().contactDelete(String(args?.id ?? ''))
+    const id = String(args?.id ?? '')
+    const result = getBridge().contactDelete(id)
+    plans.forget(id)
+    return result
+  })
+  ipcMain.handle('escriba:session:plan', (_e, { id, contact }) => {
+    if (!deps.isVaultActive() || typeof id !== 'string' || (contact !== null && typeof contact !== 'string')) {
+      throw new Error('No se pudo guardar el contacto.')
+    }
+    plans.plan(id, contact)
+    deps.onMeetingsChanged()
+  })
+  ipcMain.handle('escriba:session:review', (_e, id: string) => {
+    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada.')
+    const local = deps.store.meeting(id)
+    if (!local || local.trashedAt != null || local.state === 'recording') return null
+    const m = getBridge().vaultExportLegacySessions().find(x => x.id === id)
+    if (!m) return null
+    const estimates = plans.estimates(id)
+    const rows = m.segments.filter(s => !s.hidden && !s.turns?.length).map(s => ({
+      seq: s.seq, text: s.text, startMs: s.startMs, label: labels(s)[0][1],
+      estimated: estimates.has(s.seq) && estimates.get(s.seq) === s.speaker,
+    }))
+    return { revision: m.speakerRevision, rows }
+  })
+  ipcMain.handle('escriba:session:turns', (_e, { id, revision, edits }) => {
+    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada.')
+    const local = deps.store.meeting(id)
+    const bridge = getBridge()
+    const m = bridge.vaultExportLegacySessions().find(x => x.id === id)
+    if (!m || !local || local.trashedAt != null || local.state === 'recording' || m.speakerRevision !== revision) {
+      throw new Error('Las voces cambiaron. Volvé a abrir la sesión.')
+    }
+    const changes: Record<number, [number, string][]> = {}
+    for (const [key, raw] of Object.entries(edits)) {
+      const s = m.segments.find(x => String(x.seq) === key)
+      const name = typeof raw === 'string' ? speakerName(raw) : ''
+      if (!name || name === 'me' || !s || s.hidden || s.turns?.length) throw new Error('Revisá el fragmento y el nombre.')
+      changes[s.seq] = [[0, name]]
+    }
+    if (!Object.keys(changes).length) return
+    bridge.syncEditSpeakers(id, revision, JSON.stringify(changes))
+    for (const seq of Object.keys(changes)) plans.reviewed(id, Number(seq))
+    const next = bridge.vaultExportLegacySessions().find(x => x.id === id)
+    if (next) projectSpeakers(deps.store, next)
+    deps.broadcast('transcript:speakers', id)
+    deps.onMeetingsChanged()
+    void syncNow()
   })
   ipcMain.handle('escriba:session:details', (_e, id: string) => {
     if (!deps.isVaultActive() || typeof id !== 'string') return null
@@ -392,8 +469,10 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     if (!local || local.trashedAt != null) return null
     const bridge = getBridge()
     const info = bridge.divisionInfo(id)
-    const m = info ? bridge.vaultExportLegacySessions().find(x => x.id === id) : null
+    const m = info && local.state !== 'recording' ? bridge.vaultExportLegacySessions().find(x => x.id === id) : null
     return {
+      planned: plans.planned(id),
+      titlePending: !!plans.pending(id),
       mine: info?.mine ?? true,
       contacts: info?.participants.map(c => c.id) ?? [],
       revision: m?.speakerRevision ?? 0,
@@ -522,6 +601,9 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
   }
 
   return {
+    proposeTitle: (id, title) => {
+      if (deps.isVaultActive()) plans.propose(id, title)
+    },
     stop: () => {
       clearInterval(timer)
       for (const h of pendingUpdates.values()) clearTimeout(h)

@@ -703,3 +703,26 @@ fn correcciones_de_voces_se_sincronizan_automaticamente_entre_participantes() {
     assert_eq!(owner.verify_transcript(&id).unwrap(), 3);
     assert_eq!(guest.verify_transcript(&id).unwrap(), 3);
 }
+
+#[test]
+fn solo_el_autor_firma_el_titulo_propuesto_y_gana_una_edicion_concurrente() {
+    let a = new_vault("A");
+    let b = new_vault("B");
+    let (to_b, to_a) = pair(&a, &b);
+    let id = a.create_meeting("Inicial", "es", &[to_b.id]).unwrap().id;
+    deliver(&a, &b);
+    assert!(a.request_meeting_title(&id, to_b.id, "Inicial", "Otro").is_err());
+    assert!(b.request_meeting_title(&id, to_b.id, "Inicial", "Otro").is_err());
+    b.request_meeting_title(&id, to_a.id, "Inicial", "Cambio").unwrap();
+    assert_eq!(b.meeting(&id).unwrap().title, "Inicial");
+    assert!(matches!(deliver(&b, &a)[0], Incoming::TitleUpdated { .. }));
+    deliver(&a, &b);
+    assert_eq!(b.meeting(&id).unwrap().title, "Cambio");
+    assert_eq!(a.meeting(&id).unwrap().title, "Cambio");
+    b.request_meeting_title(&id, to_a.id, "Cambio", "Tardío").unwrap();
+    a.rename_meeting(&id, "Más reciente").unwrap();
+    deliver(&b, &a);
+    deliver(&a, &b);
+    assert_eq!(b.meeting(&id).unwrap().title, "Más reciente");
+    assert_eq!(a.meeting(&id).unwrap().title, "Más reciente");
+}

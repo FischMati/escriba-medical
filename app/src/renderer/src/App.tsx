@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { rememberScrollPositions } from './useScrollMemory'
 import { Onboarding } from './screens/Onboarding'
 import { Note } from './screens/Note'
+import { ContactsPage } from './escriba/ContactsPage'
 import { Home } from './screens/Home'
 import { Settings } from './screens/Settings'
 import { SettingsSidebar } from './components/SettingsSidebar'
@@ -245,6 +246,7 @@ function YogurtApp() {
     folderSuggestion={suggestedFolder ? { folder: suggestedFolder, dismiss: () => dismissFolderSuggestion(noteId) } : undefined} />
     : chatId !== undefined ? <ChatPage id={chatId} go={go} openSource={openSource} />
     : route === '/search' ? <MeetingSearch state={meetingSearch} change={setMeetingSearch} position={searchScroll} folders={folders} back={() => go(searchOrigin.current)} open={open} />
+    : route === '/contacts' ? <ContactsPage />
     : trash ? <Trash open={open} /> : folderScreen || <Home open={open} openSearch={openSearch} openFolder={(id) => go(`/folder/${id}`)} agendaJump={agendaJump} searching={!!searching} />
   const mac = window.yogurt.platform === 'darwin'
   const startupError = !setup && setupFailed

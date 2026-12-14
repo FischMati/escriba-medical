@@ -78,6 +78,7 @@ pub enum Incoming {
     MeetingShared { meeting: Meeting, from: Contact },
     MeetingUpdated { meeting_id: Uuid },
     SpeakersUpdated { meeting_id: Uuid },
+    TitleUpdated { meeting_id: Uuid, previous: String },
     Segments { meeting_id: Uuid, count: usize },
     SummaryShared { meeting_id: Uuid, from: Contact },
 }
@@ -732,6 +733,23 @@ impl UnlockedVault {
         Ok(())
     }
 
+    /// El destinatario solo puede proponer el título. La bóveda que grabó
+    /// compara el anterior y firma la actualización normal de la sesión.
+    pub fn request_meeting_title(&self, id: &Uuid, contact_id: Uuid, previous: &str, title: &str) -> Result<()> {
+        let m = self.meeting(id)?;
+        let author = self.contact(&contact_id)?;
+        let title = clean_name(title);
+        if self.is_mine(&m) || author.identity.sign_pk != m.owner
+            || author.status != ContactStatus::Active || m.shared_with != [contact_id]
+            || title.is_empty() || m.title != previous || m.title == title
+        {
+            return Err(Error::Forbidden("Revisá el título y el contacto de la sesión."));
+        }
+        self.queue(&author, Body::RequestMeetingTitle {
+            meeting_id: *id, previous: m.title, title,
+        })
+    }
+
     pub fn rename_meeting(&self, id: &Uuid, title: &str) -> Result<Meeting> {
         let tx = self.conn.unchecked_transaction()?;
         let mut m = self.meeting(id)?;
@@ -1312,6 +1330,29 @@ impl UnlockedVault {
                 self.reconcile_split_request(id, contact.id, generation, first)?;
                 self.queue(&contact, Body::MeetingSplitApplied { child })?;
                 Ok(Incoming::MeetingUpdated { meeting_id: id })
+            }
+            Body::RequestMeetingTitle { meeting_id, previous, title } => {
+                let mut m = self.meeting(&meeting_id)?;
+                if !self.is_mine(&m) || !m.shared_with.contains(&contact.id)
+                    || contact.status != ContactStatus::Active
+                {
+                    return Err(Error::Forbidden("La sesión no está vinculada a este contacto."));
+                }
+                let title = clean_name(&title);
+                // Nunca propagar palabras de un participante a terceros, ni
+                // pisar una edición concurrente de quien grabó.
+                if m.shared_with == [contact.id] && m.title == previous && !title.is_empty() && title != previous {
+                    m.title = title;
+                    self.save_meeting_and_notify(&mut m)?;
+                    return Ok(Incoming::TitleUpdated { meeting_id, previous });
+                }
+                // También confirmamos el título vigente si el pedido llegó tarde.
+                self.queue(&contact, Body::MeetingUpdate {
+                    revision: m.revision, meeting_id, title: m.title,
+                    started_at: m.started_at, ended_at: m.ended_at, status: m.status,
+                    long_resumes: Vec::new(),
+                })?;
+                Ok(Incoming::DeliveryConfirmed)
             }
             Body::MeetingUpdate {
                 revision,

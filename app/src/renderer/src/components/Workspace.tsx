@@ -84,7 +84,7 @@ export function Workspace({ route, meeting, folders, go, back, forward, search, 
   ]
   const folder = route.startsWith('/folder/') ? folders?.find((s) => route === `/folder/${s.id}`) : undefined
   const current = links.find((link) => link.route === section) ?? (route.startsWith('/folder/') ? { label: folder?.name ?? t('Folder') } : undefined)
-  const label = note ? (meeting && route === `/note/${meeting.id}` ? meeting.title : t('Meeting')) : route.startsWith('/settings') ? t('Settings') : route === '/trash' ? t('Trash') : route === '/search' ? t('Search meetings') : current?.label ?? t('Meetings')
+  const label = note ? (meeting && route === `/note/${meeting.id}` ? meeting.title : t('Meeting')) : route.startsWith('/settings') ? t('Settings') : route === '/contacts' ? 'Contactos' : route === '/trash' ? t('Trash') : route === '/search' ? t('Search meetings') : current?.label ?? t('Meetings')
   const nav = (link: typeof links[number]) => <button key={link.route} data-testid={link.route === '' ? 'nav-home' : 'nav-chat'}
     data-sidebar="menu-button" aria-label={link.label} className="workspace-nav" aria-current={section === link.route || link.route === '' && route === '/meetings' ? 'page' : undefined} onClick={() => navigate(link.route)}>
     <link.Icon size={16} aria-hidden="true" /><span>{link.label}</span>
@@ -112,7 +112,7 @@ export function Workspace({ route, meeting, folders, go, back, forward, search, 
             <div className="workspace-sidebar-body">
               <button className="workspace-search no-drag" data-testid="search-open" aria-label={t('Search')} title={`${t('Search')} (${keys('⌘K')})`} onClick={search}><Search className="flex-none" size={16} aria-hidden="true" /><span>{t('Search')}</span><kbd>{keys('⌘K')}</kbd></button>
               <nav aria-label={t('Workspace')}>{links.map(nav)}
-                <ContactsLink noteId={note && meeting && route === '/note/' + meeting.id ? meeting.id : null} />
+                <ContactsLink active={route === '/contacts'} navigate={navigate} />
               </nav>
               <FoldersNav folders={folders} route={route} go={navigate} />
             </div>

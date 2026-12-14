@@ -70,7 +70,10 @@ export type EscribaDivisionInfo = {
   segments: EscribaDivisionSegment[]
 }
 
+export type ReviewTurn = { seq: number; text: string; startMs: number; label: string; estimated: boolean }
 export type SharedSession = {
+  planned: string | null
+  titlePending: boolean
   mine: boolean
   contacts: string[]
   revision: number
@@ -83,6 +86,9 @@ export type McpAction = 'status' | 'install' | 'remove' | 'allow' | 'revoke'
 export type EscribaApi = {
   medicalMcp: (action: McpAction, id?: string, reviewed?: string) => Promise<McpStatus>
   session: {
+    plan: (id: string, contact: string | null) => Promise<void>
+    review: (id: string) => Promise<{ revision: number; rows: ReviewTurn[] } | null>
+    turns: (id: string, revision: number, edits: Record<number, string>) => Promise<void>
     details: (id: string) => Promise<SharedSession | null>
     voices: (id: string, revision: number, names: Record<string, string>) => Promise<void>
   }
@@ -132,6 +138,9 @@ export type EscribaApi = {
 export const escribaPreloadApi: EscribaApi = {
   medicalMcp: (action, id, reviewed) => ipcRenderer.invoke('escriba:medical-mcp', action, id, reviewed),
   session: {
+    plan: (id, contact) => ipcRenderer.invoke('escriba:session:plan', { id, contact }),
+    review: id => ipcRenderer.invoke('escriba:session:review', id),
+    turns: (id, revision, edits) => ipcRenderer.invoke('escriba:session:turns', { id, revision, edits }),
     details: (id) => ipcRenderer.invoke('escriba:session:details', id),
     voices: (id, revision, names) => ipcRenderer.invoke('escriba:session:voices', { id, revision, names }),
   },

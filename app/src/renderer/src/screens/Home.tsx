@@ -1,3 +1,4 @@
+import { useSessionStart } from '../escriba/SessionStart'
 import { InlineError, ReadError } from '../components/InlineError'
 import { transcriptionLabel } from '../../../shared/transcription'
 import { LoadingContent } from '../components/LoadingContent'
@@ -30,14 +31,15 @@ const loadedCounts = new Map<string, number>()
 
 /** The workspace, backed by the existing meeting and calendar bridge. */
 export function Home({ open, openSearch, openFolder, agendaJump, searching }: { open: (id: string) => void; openSearch: () => void; openFolder?: (id: string) => void; agendaJump?: { at: number }; searching?: boolean }) {
+  const beginSession = useSessionStart()
   const past = usePastNotes()
   const day = useDay()
   const recording = past.cards?.find((c) => c.state === 'recording')
   const [calendarRevision, setCalendarRevision] = useState(0)
   const start = async (eventId: string | null) => {
     toasts.close('home-message')
-    const r = await window.yogurt.meetings.start(eventId).catch(() => ({ error: 'failed' as const }))
-    if (!('error' in r)) return
+    const r = await beginSession(eventId).catch(() => ({ error: 'failed' as const }))
+    if (!r || !('error' in r)) return
     if (r.error === 'gone') setCalendarRevision((revision) => revision + 1)
     toasts.add({ id: 'home-message', data: { testId: 'home-message' }, title: r.error === 'gone' ? t('That meeting is no longer on your calendar.') : t("Yogurt couldn't start the notes. Try again in a moment.") })
   }

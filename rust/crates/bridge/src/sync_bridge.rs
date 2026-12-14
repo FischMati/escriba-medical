@@ -117,6 +117,7 @@ pub enum SyncEventDto {
     MeetingShared { meeting_id: String, title: String, from: String },
     MeetingUpdated { meeting_id: String },
     SpeakersUpdated { meeting_id: String },
+    TitleUpdated { meeting_id: String, previous: String },
     Segments { meeting_id: String, count: usize },
     SummaryShared { meeting_id: String, from: String },
 }
@@ -478,6 +479,12 @@ pub fn sync_update_shared_meeting(
     })
 }
 
+pub fn request_title(id: &str, contact: &str, previous: &str, title: &str) -> Result<(), String> {
+    let id = Uuid::parse_str(id).map_err(|_| "Sesión inválida".to_string())?;
+    let contact = Uuid::parse_str(contact).map_err(|_| "Contacto inválido".to_string())?;
+    with_vault(|s| s.vault.request_meeting_title(&id, contact, previous, title).map_err(|e| e.to_string()))
+}
+
 /// Corrige turnos sin tocar el texto firmado, las voces no seleccionadas ni el audio.
 pub fn edit_speakers(
     meeting_id: &str,
@@ -662,7 +669,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
             .collect();
         let id = Identity::from_secret_bytes(&s.vault.identity().to_secret_bytes())
             .map_err(|e| e.to_string())?;
-        let ob = s.vault.outbox().map_err(|e| e.to_string())?;
+        let ob = s.vault.sync_outbox().map_err(|e| e.to_string())?;
         Ok((ob, Some(id), st, split_evs))
     })?;
 
@@ -762,6 +769,9 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
                             title: meeting.title,
                             from: from.display_name,
                         });
+                    }
+                    Incoming::TitleUpdated { meeting_id, previous } => {
+                        events.push(SyncEventDto::TitleUpdated { meeting_id: meeting_id.to_string(), previous });
                     }
                     Incoming::SpeakersUpdated { meeting_id } => {
                         events.push(SyncEventDto::SpeakersUpdated {

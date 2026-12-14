@@ -120,8 +120,8 @@ export function ShareMenu({ id, shown, status, hasEnhanced, beforeUse }: { id: s
           className="menu-entry absolute end-0 top-full z-[80] mt-2 w-60 rounded-xl border border-line bg-float p-1.5 text-ink shadow-[var(--shadow)]">
           {medical && <>
             <button ref={el => { items.current[0] = el }} role="menuitem" data-testid="medical-share" className={row}
-              onClick={() => run(() => medical.open({ kind: 'contacts', id }))}>
-              <Users size={15} className="text-muted" aria-hidden="true" />Con un contacto
+              onClick={() => run(() => medical.open({ kind: 'session', id }))}>
+              <Users size={15} className="text-muted" aria-hidden="true" />Sincronizar sesión
             </button>
             <button ref={el => { items.current[1] = el }} role="menuitem" data-testid="medical-antigravity" className={row}
               onClick={() => run(() => medical.open({ kind: 'antigravity', id }))}>

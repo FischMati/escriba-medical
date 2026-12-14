@@ -4,11 +4,15 @@ Transcripción privada de conversaciones 1:1 con IA local (**Qwen3-ASR 1.7B** + 
 
 Basado en un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT), aislando el código propio de Escriba en `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
 
-> **Estado (`v0.2.4`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
+> **Estado (`v0.2.5`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
 
 ## Sesiones compartidas
 
-En **Compartir → Con un contacto**, revisá quién recibe la sesión. Cuando ambos equipos tengan la versión 0.2.4, cualquiera de los dos puede usar **Corregir voces**. Cada cambio afecta todos los turnos que tengan esa etiqueta. Quien grabó puede editar el título compartido. La app mantiene el texto firmado y sincroniza las correcciones por separado.
+Desde **Contactos** podés crear una invitación, aceptar un código y comparar el número de seguridad. Al elegir **Grabar**, podés guardar la sesión en privado o elegir un contacto. Al terminar la transcripción se envían el título, el texto, las voces y el resumen. El audio y tus notas personales quedan en tu equipo. Podés cancelar el envío durante la grabación.
+
+Debajo del título de la sesión, elegí **Sincronizar** o el nombre del contacto. En **Corregir voces** podés revisar cada fragmento o cambiar un nombre para todos sus turnos. Las correcciones se guardan por separado para conservar el texto firmado. **Nombres para el resumen** solo indica quiénes participaron.
+
+Con la versión 0.2.5 en ambos equipos, cualquiera puede editar el título de una sesión compartida entre dos personas. El equipo que grabó confirma el cambio al sincronizar. Si ya había cambiado el título, se conserva esa edición.
 
 Si no hay envíos pendientes, el servidor recibió los cambios. El otro equipo necesita abrir la bóveda y sincronizar para verlos.
 

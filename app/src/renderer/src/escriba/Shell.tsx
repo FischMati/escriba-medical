@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { EscribaLicenseStatus, EscribaSyncStatus, EscribaVaultStatus } from '../../../escriba/preload'
 import { AgentDialog } from './AgentAccess'
-import { ContactsModal } from './ContactsModal'
+import { SessionDialog } from './SessionDialog'
+import { StartDialog, type Choice } from './SessionStart'
 import { LicenseAndVaultModal } from './LicenseModal'
 import { SessionDivisionModal } from './SessionDivisionModal'
 import { VaultGate } from './VaultGate'
@@ -12,6 +13,7 @@ import './workspace.css'
 export function EscribaShell({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<EscribaVaultStatus | null>(null)
   const [holdRecovery, setHoldRecovery] = useState(false)
+  const [choice, setChoice] = useState<Choice | null>(null)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [syncStatus, setSyncStatus] = useState<EscribaSyncStatus | null>(null)
   const [license, setLicense] = useState<EscribaLicenseStatus | null>(null)
@@ -137,17 +139,19 @@ export function EscribaShell({ children }: { children: ReactNode }) {
 
   if (status.gateBypassed) return children
   const close = () => setPanel(null)
+  const finish = (id?: string | null) => {
+    choice?.resolve(id)
+    setChoice(null)
+  }
+  const choose = (initial?: string) => new Promise<string | null | undefined>(resolve => {
+    choice?.resolve(undefined)
+    setChoice({ initial, resolve })
+  })
   return (
-    <MedicalContext.Provider value={{ open: setPanel, sync: syncStatus, license }}>
+    <MedicalContext.Provider value={{ open: setPanel, choose, sync: syncStatus, license }}>
       {children}
-      {panel?.kind === 'contacts' && (
-        <ContactsModal
-          activeMeetingId={panel.id}
-          syncStatus={syncStatus}
-          onClose={close}
-          onSyncNow={() => void window.escriba.sync.now()}
-        />
-      )}
+      {choice && <StartDialog choice={choice} finish={finish} />}
+      {panel?.kind === 'session' && <SessionDialog id={panel.id} voices={panel.voices} close={close} />}
       {panel?.kind === 'antigravity' && <AgentDialog id={panel.id} onClose={close} />}
       {panel?.kind === 'division' && (
         <SessionDivisionModal

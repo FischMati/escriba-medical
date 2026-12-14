@@ -189,7 +189,7 @@ function Card({ m, me, motionProps, chip, onClose }: { m: Meeting; me: string; m
           </ul>}
         {attendeePrivacy(focused, text) && <p data-testid="people-private" className="mt-2 flex items-start gap-2 text-xs leading-relaxed text-muted">
           <Lock size={12} aria-hidden="true" className="mt-0.5 shrink-0" />
-          <span>{t('Nothing is sent. This is only for your notes.')}</span>
+          <span>{window.escriba ? 'Agregar un nombre no invita a esa persona. El nombre puede aparecer en el resumen.' : t('Nothing is sent. This is only for your notes.')}</span>
         </p>}
         </div>
       </>}

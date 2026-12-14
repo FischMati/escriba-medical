@@ -121,6 +121,7 @@ import { companionWanted } from './companion/gate'
 import { createEscribaSetup, escribaCatalog, type EscribaSetup } from '../escriba/qwen3Setup'
 import { createQwen3Asr } from '../escriba/qwen3Asr'
 import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaGranolaEnabled, escribaMcpEnabled, registerDisabledAutoExportIpc, registerDisabledGranolaIpc, registerDisabledMcpIpc } from '../escriba/disabledSurfaces'
+import { loadEscribaBridge } from '../escriba/bridge'
 import { createVaultGate } from '../escriba/vaultGate'
 import { importLegacySessionsIntoStore } from '../escriba/legacyMigration'
 import { createEncryptedAudioHandler, decryptedTrackIterable, decryptMeetingAudioForAppend, encryptedTrackFile, encryptFinishedMeetingsInDir, encryptMeetingAudio } from '../escriba/encryptedAudio'
@@ -1010,6 +1011,7 @@ app.whenReady().then(async () => {
   })
   const notes = hookNotes({
     voiced: (id) => voices.forSummary(id),
+    titled: id => syncSharedMeetingUpdate(id),
     summarized: id => { folderSuggestions.schedule(id); void removeRecording(id, true); syncSharedMeetingUpdate(id) },
     // Windows and Linux: a note waiting while the model loads says so (a Mac shows what it always did)
     showLoading: platform !== 'darwin',
@@ -1100,6 +1102,7 @@ app.whenReady().then(async () => {
     if (current) { goTo(`/note/${current.id}`); return { id: current.id } }
     const existing = store.meeting(id)
     // shortcut: imports keep one WAV; add a safe native-recording merge before offering Resume.
+    if (existing && vaultGate.isVaultActive() && loadEscribaBridge().divisionInfo(id)?.mine === false) return { error: 'gone' }
     if (!existing || existing.source === 'audio-file' || uploads.owns(id) || existing.trashedAt != null || (existing.state !== 'stopped' && existing.state !== 'done')) return { error: 'gone' }
     if (transcriptionBusy(existing.transcriptionState) || resumingId || stopSavePending(id) || finishing || !notes.retryDrafts(id)) return { error: 'failed' }
     resumingId = id
@@ -1447,7 +1450,11 @@ app.whenReady().then(async () => {
   // the person's own title for a note
   ipcMain.handle('meetings:rename', (_e, id: unknown, title: unknown) => {
     if (isId(id) && typeof title === 'string') {
-      renameMeeting(id, title)
+      const linked = vaultGate.isVaultActive() && loadEscribaBridge().divisionInfo(id)?.participants.length
+      const clean = Array.from(title.replace(/\s+/g, ' ').trim()).slice(0, linked ? 80 : 200).join('')
+      if (!clean || clean === store.meeting(id)?.title) return
+      escribaIpc.proposeTitle(id, clean)
+      renameMeeting(id, clean)
       syncSharedMeetingUpdate(id)
     }
   })

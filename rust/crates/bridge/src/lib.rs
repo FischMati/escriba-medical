@@ -475,6 +475,11 @@ pub fn sync_update_shared_meeting(
 }
 
 #[napi]
+pub fn sync_request_title(id: String, contact: String, previous: String, title: String) -> Result<()> {
+    sync_bridge::request_title(&id, &contact, &previous, &title).map_err(err)
+}
+
+#[napi]
 pub fn sync_edit_speakers(meeting_id: String, revision: u32, changes_json: String) -> Result<()> {
     let changes = serde_json::from_str(&changes_json).map_err(err)?;
     sync_bridge::edit_speakers(&meeting_id, revision, changes).map_err(err)

@@ -1,3 +1,4 @@
+import { useSessionStart } from '../escriba/SessionStart'
 import { PreCallStatus, PreparedRecording, usePreCall } from '../components/PreparedRecording'
 import { InlineError, ReadError } from '../components/InlineError'
 import { TranscriptionControl, transcriptionNotice } from '../components/Transcription'
@@ -39,6 +40,7 @@ import { moveToTrash, toasts } from '../components/TrashToast'
 import { useSummaryPresentation } from '../summaryPresentation'
 import { useSmoothText } from '../useSmoothText'
 import { NoteAutosave, registerAutosave } from '../noteAutosave'
+import { SessionLink } from '../escriba/SessionDialog'
 import { People } from '../components/People'
 import { NoteDate } from '../components/NoteDate'
 import { MicMenu } from '../components/MicMenu'
@@ -90,7 +92,13 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const [resumeFailed, setResumeFailed] = useState(false)
   const controls = useRecordingControls(id, m?.state === 'recording' && !stopRequested, !!m?.paused)
   const { pausing, pauseFailed } = controls
+  const beginSession = useSessionStart()
   const medical = useContext(MedicalContext)
+  const [received, setReceived] = useState(false)
+  useEffect(() => {
+    if (!medical) return
+    void window.escriba.session.details(id).then(s => setReceived(s?.mine === false)).catch(() => {})
+  }, [id, !!medical])
   const [notes, setNotes] = useState<NoteView>()
   const [hasTranscript, setHasTranscript] = useState(false)
   const [setup, setSetup] = useState<SetupState>()
@@ -293,7 +301,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const resumeUntil = Math.max(m?.eventEndedAt ?? 0, m?.endedAt == null ? 0 : m.endedAt + 10 * 60_000)
   const recent = useBoundaryTime(resumeUntil) < resumeUntil
   const finished = !!m && (m.state === 'stopped' || m.state === 'done') && !finishing && !m.stopSavePending && m.trashedAt == null
-  const resumable = finished && resumesNote(m) && !transcriptionBusy(m.transcriptionState)
+  const resumable = !received && finished && resumesNote(m) && !transcriptionBusy(m.transcriptionState)
   const headerAction = finished && summaryPending ? 'stop' : resumable && recent ? 'resume' : false
   const actionPresence = usePopoverPresence(headerAction, !reducedMotion, 150)
   const readFailed = meetingReadFailed || notesReadFailed
@@ -349,7 +357,8 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     setStarting(true); setStartFailed(false)
     try {
       if (!await saveAll()) return
-      const result = await window.yogurt.meetings.startPrepared(id)
+      const result = await beginSession(null, undefined, undefined, id)
+      if (!result) return
       setStartFailed('error' in result)
       if (!('error' in result)) { setPrimary('transcript'); setView('mine') }
     } catch { setStartFailed(true) }
@@ -416,7 +425,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
           <div className="note-meta-row">
             <div className="note-metadata" data-testid="note-metadata">
               <NoteDate m={m} />
-              <People m={m} />
+              {medical ? !trashed && <SessionLink id={id} state={m.state} /> : <People m={m} />}
               <FolderChip meetingId={id} onNew={() => setNamingFolder(true)} suggestion={folderSuggestion} />
             </div>
             <div data-testid={recording ? 'rec-bar' : 'note-bar'} className="note-header-actions">
@@ -581,7 +590,7 @@ function Title({ id, title, editing, onEdit }: { id: string; title: string; edit
   }
   const done = () => {
     onEdit(false)
-    if (!cancelled.current && draft.trim() && draft.trim() !== title) void window.yogurt.meetings.rename(id, draft)
+    if (!cancelled.current && draft.trim() && draft.trim() !== title) void window.yogurt.meetings.rename(id, draft).catch(() => toasts.add({ title: 'No se pudo guardar el título. Revisá si hay un cambio pendiente.' }))
   }
   return (
     <input data-testid="note-title-input" aria-label={t('Title')} autoFocus value={draft} maxLength={200}

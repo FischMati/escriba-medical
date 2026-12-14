@@ -55,6 +55,11 @@ pub enum Body {
         #[serde(default)]
         include_speakers: bool,
     },
+    RequestMeetingTitle {
+        meeting_id: Uuid,
+        previous: String,
+        title: String,
+    },
     MeetingUpdate {
         #[serde(default)]
         revision: u64,

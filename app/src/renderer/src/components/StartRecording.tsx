@@ -1,3 +1,4 @@
+import { useSessionStart } from '../escriba/SessionStart'
 import { openAudioUpload } from './AudioUpload'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -15,6 +16,7 @@ let lastRecording: boolean | undefined
 
 /** Start or resume from a library destination; main resolves the event's note. */
 export function StartRecording({ folderId, onUploaded, onGone, emptyActions, testId = 'start-recording' }: { folderId?: string; emptyActions?: HTMLElement | null; onUploaded?: (id: string) => void; onGone?: () => void; testId?: string }) {
+  const beginSession = useSessionStart()
   const [actions, setActions] = useState<HTMLElement | null>(null)
   const [recording, setRecording] = useState(lastRecording)
   const [starting, setStarting] = useState(false)
@@ -60,7 +62,8 @@ export function StartRecording({ folderId, onUploaded, onGone, emptyActions, tes
     if (starting || recording !== false) return
     setStarting(true); setOpen(false); toasts.close('start-recording-message')
     try {
-      const result = await window.yogurt.meetings.start(eventId, folderId)
+      const result = await beginSession(eventId, folderId, undefined, undefined, !!eventId && events.some(e => e.id === eventId && (resumesNote(e.note) || e.note?.source === 'audio-file')))
+      if (!result) return
       if ('error' in result) {
         if (result.error === 'gone') { setEvents([]); void load(); onGone?.() }
         toasts.add({ id: 'start-recording-message', data: { testId: 'start-recording-message' }, title: result.error === 'gone' ? t('That meeting is no longer on your calendar.') : t("Yogurt couldn't start the notes. Try again in a moment.") })

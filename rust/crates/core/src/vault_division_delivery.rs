@@ -46,6 +46,7 @@ impl UnlockedVault {
         let meeting = match body {
             Body::MeetingSplit { split } => split.source,
             Body::MeetingUpdate { meeting_id, .. }
+            | Body::RequestMeetingTitle { meeting_id, .. }
             | Body::Segments { meeting_id, .. }
             | Body::SpeakersUpdate { meeting_id, .. } => *meeting_id,
             Body::SummaryShare { summary } => summary.meeting_id,

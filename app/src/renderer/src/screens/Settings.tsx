@@ -382,7 +382,7 @@ export function Settings({ revision = 0, indexing = false, focus, shortcuts }: {
         {page('connections', () => <>
           {window.yogurt.capabilities.calendar && <CalendarSettings connect={focus === 'calendar'} access={perms?.calendar} onAccessChanged={reload} />}
           {medical && <button className="settings-row settings-group" data-testid="medical-sync-settings"
-            onClick={() => medical.open({ kind: 'contacts', id: null })}>
+            onClick={() => window.yogurt.nav.go('/contacts')}>
             <span className="settings-row-copy">
               <span className="settings-label">Contactos y sincronización</span>
               <span className="settings-description">Administrá invitaciones, contactos y envíos cifrados.</span>
