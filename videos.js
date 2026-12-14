@@ -150,4 +150,18 @@ export default {
       [21.16, "Se actualizó el título. La transcripción y tus notas siguen iguales."],
     ],
   },
+  "editar-titulo-android": {
+    media: "11-editar-titulo-android",
+    context: "Vista previa de la interfaz de Android 0.2.8 con datos ficticios y una sugerencia simulada. Para optimizar títulos en tu teléfono, descargá el modelo de texto en Ajustes.",
+    seconds: 33,
+    steps: [
+      [0, "En Sesiones, abrí una conversación terminada."],
+      [4, "Tocá Optimizar título, incluso si ya escribiste uno."],
+      [9, "Para mantener el título actual, tocá Descartar."],
+      [14, "Volvé a tocar Optimizar título."],
+      [18, "Tocá el campo de texto para corregir la propuesta."],
+      [23, "Si la sesión está compartida, el título puede sincronizarse. Revisalo antes de tocar Usar título."],
+      [29, "Comprobá que el nuevo título figure en la sesión."],
+    ],
+  },
 };
