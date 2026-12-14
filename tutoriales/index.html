@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="es-AR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Tutoriales · Escriba Medical</title>
+    <meta
+      name="description"
+      content="Seis videos con instrucciones en español para crear una bóveda, grabar y compartir una sesión y configurar Escriba Medical en tu equipo."
+    />
+    <meta name="theme-color" content="#f8f9f5" />
+    <link rel="icon" href="../assets/escriba.svg" />
+    <link rel="stylesheet" href="../site.css" />
+    <script type="module" src="../tutoriales.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#contenido">Saltar al contenido</a>
+    <header>
+      <nav class="wrap" aria-label="Principal">
+        <a class="brand" href="../"
+          ><img
+            src="../assets/escriba.svg"
+            width="38"
+            height="38"
+            alt=""
+          />Escriba Medical</a
+        >
+        <a href="../#privacidad" class="wide">Privacidad</a
+        ><a href="./" aria-current="page">Tutoriales</a>
+        <a href="../#descargas" class="nav-cta"
+          >Descargas
+          <svg aria-hidden="true">
+            <use href="../assets/iconos.svg#descargar" /></svg
+        ></a>
+      </nav>
+    </header>
+    <main class="wrap classroom" id="contenido">
+      <div class="lesson-top">
+        <p class="label" id="lesson-count">Tutorial 1 de 6</p>
+        <h1 tabindex="-1" id="lesson-title">Crear y recuperar la bóveda</h1>
+      </div>
+      <div class="player">
+        <video
+          id="lesson-video"
+          playsinline
+          controls
+          preload="metadata"
+          width="1088"
+          height="752"
+          poster="../media/tutoriales/01-primeros-pasos.webp"
+          src="../media/tutoriales/01-primeros-pasos.mp4"
+          aria-labelledby="lesson-title"
+          aria-describedby="lesson-description"
+        >
+          <a href="../media/tutoriales/01-primeros-pasos.mp4"
+            >Descargar el video</a
+          >
+        </video>
+        <p id="lesson-description">
+          Video sin audio, con instrucciones en pantalla. Usamos datos ficticios
+          en la versión 0.2.3 para Mac.
+        </p>
+      </div>
+      <nav class="catalog" aria-label="Elegir tutorial">
+        <h2>Todos los tutoriales</h2>
+        <ol id="capitulos">
+          <li>
+            <a href="?v=primeros-pasos" aria-current="page"
+              >Crear y recuperar la bóveda</a
+            >
+          </li>
+          <li><a href="?v=grabar">Grabar, resumir y preguntar</a></li>
+          <li><a href="?v=compartir">Compartir una sesión</a></li>
+          <li><a href="?v=licencia">Activar una licencia</a></li>
+          <li><a href="?v=ajustes">Ajustes y seguridad</a></li>
+          <li><a href="?v=apariencia">Cambiar la apariencia</a></li>
+        </ol>
+      </nav>
+      <section class="steps" aria-label="Instrucciones">
+        <h2>Paso a paso</h2>
+        <p id="context"></p>
+        <ol id="lesson-steps"></ol>
+        <div class="next-prev">
+          <a id="prev-lesson" href="?v=primeros-pasos" hidden
+            ><svg aria-hidden="true">
+              <use href="../assets/iconos.svg#anterior" /></svg
+            >Anterior</a
+          >
+          <a id="next-lesson" href="?v=grabar"
+            >Siguiente
+            <svg aria-hidden="true">
+              <use href="../assets/iconos.svg#siguiente" /></svg
+          ></a>
+        </div>
+      </section>
+      <noscript
+        ><p>
+          Si tenés JavaScript desactivado, podés ver los videos directamente.
+        </p>
+        <a href="../media/tutoriales/02-grabar-resumir-preguntar.mp4">Grabar</a>
+        ·
+        <a href="../media/tutoriales/03-compartir-con-otra-persona.mp4"
+          >Compartir</a
+        >
+        · <a href="../media/tutoriales/04-licencia.mp4">Licencia</a> ·
+        <a href="../media/tutoriales/05-ajustes-y-seguridad.mp4">Ajustes</a> ·
+        <a href="../media/tutoriales/06-modo-oscuro.mp4"
+          >Apariencia</a
+        ></noscript
+      >
+    </main>
+    <footer class="wrap">
+      <a class="brand" href="../"
+        ><img
+          src="../assets/escriba.svg"
+          width="30"
+          height="30"
+          alt=""
+        />Escriba Medical</a
+      ><a href="../#descargas">Descargar la app</a>
+    </footer>
+  </body>
+</html>

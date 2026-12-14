@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="es-AR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Escriba Medical · Transcripción local para Mac y Windows</title>
+    <meta
+      name="description"
+      content="Grabá una conversación, revisá el texto y consultá el resumen en tu computadora. Escriba Medical guarda las sesiones en una bóveda cifrada. Versión de prueba."
+    />
+    <meta name="theme-color" content="#f8f9f5" />
+    <link rel="icon" href="assets/escriba.svg" />
+    <link rel="canonical" href="https://fischmati.github.io/escriba-medical/" />
+    <link rel="stylesheet" href="site.css" />
+    <link
+      rel="preload"
+      href="assets/fonts/source-serif-4-latin-400-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <script type="module" src="portada.js"></script>
+  </head>
+  <body id="inicio">
+    <a href="#contenido" class="skip">Saltar al contenido</a>
+    <header>
+      <nav class="wrap" aria-label="Principal">
+        <a class="brand" href="./"
+          ><img src="assets/escriba.svg" alt="" width="38" height="38" />Escriba
+          Medical</a
+        >
+        <a href="#privacidad" class="wide">Privacidad</a
+        ><a href="tutoriales/">Tutoriales</a>
+        <a href="#descargas" class="nav-cta"
+          >Descargas
+          <svg aria-hidden="true">
+            <use href="assets/iconos.svg#descargar" /></svg
+        ></a>
+      </nav>
+    </header>
+    <main id="contenido">
+      <section class="hero wrap">
+        <div class="headline">
+          <p class="label">Para Mac y Windows</p>
+          <h1>De la conversación <em>a tus notas.</em></h1>
+          <p class="intro">
+            Escriba Medical transcribe y resume cada sesión en tu computadora.
+            Podés volver al audio y hacer preguntas sobre lo que se dijo.
+          </p>
+          <div class="actions">
+            <a class="button" href="#descargas"
+              ><svg aria-hidden="true">
+                <use href="assets/iconos.svg#descargar" /></svg
+              >Descargar</a
+            >
+            <a class="watch" href="tutoriales/?v=grabar"
+              ><svg aria-hidden="true">
+                <use href="assets/iconos.svg#reproducir" /></svg
+              >Ver cómo funciona</a
+            >
+          </div>
+          <p class="trial">30 días de prueba · Versión preliminar</p>
+        </div>
+        <figure class="preview">
+          <button class="expand" aria-label="Ampliar captura de la sesión">
+            <img
+              class="screen"
+              src="assets/transcripcion.webp"
+              width="2176"
+              height="1360"
+              alt="Transcripción de una sesión de ejemplo con Lucía, con marcas de tiempo y reproductor de audio."
+              fetchpriority="high"
+            /><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5" />
+            </svg>
+          </button>
+          <figcaption>
+            <div
+              class="switch"
+              role="group"
+              aria-label="Vista de la sesión de ejemplo"
+            >
+              <button aria-pressed="true" data-view="transcripcion">
+                Transcripción
+              </button>
+              <button aria-pressed="false" data-view="resumen">Resumen</button>
+              <button aria-pressed="false" data-view="preguntar">
+                Preguntar
+              </button>
+            </div>
+            <span class="example">Sesión ficticia</span>
+          </figcaption>
+        </figure>
+      </section>
+      <section id="privacidad" class="privacy">
+        <div class="wrap two">
+          <div>
+            <p class="label">
+              <svg aria-hidden="true">
+                <use href="assets/iconos.svg#candado" /></svg
+              >Privacidad
+            </p>
+            <h2>Qué se guarda y qué se comparte</h2>
+          </div>
+          <div>
+            <p>
+              El audio y el texto quedan en una bóveda cifrada en tu equipo.
+              Para compartir una sesión, elegís un contacto y la enviás con
+              cifrado de extremo a extremo.
+            </p>
+            <p class="caution">
+              <strong>Usá datos ficticios.</strong> El cifrado todavía no pasó
+              por una auditoría externa. No uses datos clínicos ni información
+              sensible real.
+            </p>
+          </div>
+        </div>
+      </section>
+      <section id="descargas" class="wrap two padded">
+        <div>
+          <p class="label">Versión 0.2.3</p>
+          <h2>Descargá Escriba Medical</h2>
+          <p class="support">
+            La primera vez necesitás internet para descargar los modelos de
+            transcripción y resumen. Reservá al menos 8&nbsp;GB para los
+            modelos, además del espacio para la app y tus grabaciones.
+          </p>
+        </div>
+        <div>
+          <p class="before">
+            Probá la app solo con datos ficticios. Los instaladores todavía no
+            tienen firma de distribución. La versión para Mac tampoco está
+            notarizada.
+          </p>
+          <ul class="platforms">
+            <li id="para-mac">
+              <svg aria-hidden="true"><use href="assets/iconos.svg#mac" /></svg>
+              <div>
+                <strong>Mac</strong
+                ><span>Apple Silicon · macOS 14.4 o posterior</span>
+                <span
+                  >En Mac, descargá el DMG para actualizar manualmente.</span
+                >
+              </div>
+              <a
+                class="download"
+                aria-label="Descargar el DMG para Mac"
+                href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.3/Escriba-mac-arm64.dmg"
+                >DMG
+                <svg aria-hidden="true">
+                  <use href="assets/iconos.svg#descargar" /></svg
+              ></a>
+            </li>
+            <li id="para-windows">
+              <svg aria-hidden="true">
+                <use href="assets/iconos.svg#windows" />
+              </svg>
+              <div>
+                <strong>Windows</strong
+                ><span>Windows 10 u 11 · 64 bits (x64)</span>
+              </div>
+              <a
+                class="download"
+                aria-label="Descargar el EXE para Windows"
+                href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.3/Escriba_0.2.3_x64-setup.exe"
+                >EXE
+                <svg aria-hidden="true">
+                  <use href="assets/iconos.svg#descargar" /></svg
+              ></a>
+            </li>
+          </ul>
+          <p class="checks">
+            <a
+              href="https://github.com/FischMati/escriba-descargas/releases/tag/v0.2.3"
+              >Novedades de la versión</a
+            >
+            <a
+              href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.3/SHA256SUMS.txt"
+              >Verificar archivos (SHA-256)</a
+            >
+          </p>
+          <details id="movil">
+            <summary>Versiones anteriores para celular</summary>
+            <p class="before">
+              Los tutoriales muestran la app de escritorio. Estas versiones
+              móviles conservan la interfaz anterior de Escriba.
+            </p>
+            <ul class="platforms">
+              <li id="para-android">
+                <svg aria-hidden="true">
+                  <use href="assets/iconos.svg#android" />
+                </svg>
+                <div>
+                  <strong>Android</strong
+                  ><span>0.1.15 · Android 8 o posterior · ARM64</span>
+                </div>
+                <a
+                  class="download"
+                  aria-label="Descargar el APK para Android"
+                  href="https://escriba-72v.pages.dev/descargas/Escriba-Android-arm64.apk"
+                  >APK
+                  <svg aria-hidden="true">
+                    <use href="assets/iconos.svg#descargar" /></svg
+                ></a>
+              </li>
+              <li id="para-ios">
+                <svg aria-hidden="true">
+                  <use href="assets/iconos.svg#iphone" />
+                </svg>
+                <div>
+                  <strong>iPhone</strong
+                  ><span
+                    >0.1.0 · iOS 15 o posterior · Requiere firma con Xcode</span
+                  >
+                </div>
+                <a
+                  class="download"
+                  aria-label="Descargar el ZIP sin firma para iPhone"
+                  href="https://escriba-72v.pages.dev/descargas/Escriba-iOS-sin-firma.zip"
+                  >ZIP
+                  <svg aria-hidden="true">
+                    <use href="assets/iconos.svg#descargar" /></svg
+                ></a>
+              </li>
+            </ul>
+          </details>
+        </div>
+      </section>
+      <section class="wrap two padded guides" id="tutoriales">
+        <div>
+          <p class="label">Tutoriales</p>
+          <h2>Empezá con una sesión de prueba</h2>
+          <a class="watch" href="tutoriales/"
+            >Ver los seis videos <span aria-hidden="true">→</span></a
+          >
+        </div>
+        <div>
+          <a class="featured" href="tutoriales/?v=grabar"
+            ><img
+              src="media/tutoriales/02-grabar-resumir-preguntar.webp"
+              width="1088"
+              height="680"
+              alt=""
+              loading="lazy"
+            /><span
+              ><svg aria-hidden="true">
+                <use href="assets/iconos.svg#reproducir" /></svg
+              >Grabar, resumir y preguntar</span
+            ></a
+          >
+          <div class="related">
+            <a href="tutoriales/?v=primeros-pasos">Crear la bóveda</a
+            ><a href="tutoriales/?v=compartir">Compartir una sesión</a>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="brand" href="#inicio"
+        ><img src="assets/escriba.svg" width="30" height="30" alt="" />Escriba
+        Medical</a
+      ><a href="https://github.com/FischMati/escriba-medical"
+        >Código fuente ↗</a
+      >
+    </footer>
+    <dialog id="zoom" aria-label="Captura de la sesión">
+      <button aria-label="Cerrar captura">
+        <svg aria-hidden="true">
+          <use href="assets/iconos.svg#cerrar" />
+        </svg></button
+      ><img src="assets/transcripcion.webp" alt="" />
+    </dialog>
+  </body>
+</html>

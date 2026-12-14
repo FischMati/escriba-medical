@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="descargar" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></symbol>
+  <symbol id="reproducir" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z" fill="currentColor" stroke="none" /></symbol>
+  <symbol id="conversacion" viewBox="0 0 24 24"><path d="M3 4h13v10H8l-4 3v-3H3zM18 8h3v11h-3v2l-4-2h-4v-3" /></symbol>
+  <symbol id="candado" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></symbol>
+  <symbol id="computadora" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8m-4-4v4" /></symbol>
+  <symbol id="windows" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 3h9v8H2zm11 0h9v8h-9zM2 13h9v8H2zm11 0h9v8h-9z" /></symbol>
+  <symbol id="mac" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="17" rx="3" /><path d="m13 3-2 10h3l-1 7M6 8v2m11-2v2M6 14c3 3 8 3 12-1" /></symbol>
+  <symbol id="celular" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3" /><path d="M10 5h4m-3 14h2" /></symbol>
+  <symbol id="android" viewBox="0 0 24 24"><path d="m7 6-2-3m12 3 2-3M3 15a9 9 0 0 1 18 0z" fill="none" /><path d="M8 11h.1m7.9 0h.1" stroke-width="2.5" /></symbol>
+  <symbol id="iphone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3" /><path d="M10 4h4m-3 15h2" /></symbol>
+  <symbol id="desplegar" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+  <symbol id="cerrar" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19" /></symbol>
+  <symbol id="anterior" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7" /></symbol>
+  <symbol id="siguiente" viewBox="0 0 24 24"><path d="m10 5 7 7-7 7" /></symbol>
+</svg>
