@@ -6,7 +6,7 @@
     <title>Escriba Medical · Transcripción local para Mac y Windows</title>
     <meta
       name="description"
-      content="Grabá una conversación, revisá el texto y consultá el resumen en tu computadora. Escriba Medical guarda las sesiones en una bóveda cifrada. Versión de prueba."
+      content="Grabá y resumí una sesión en tu computadora. Elegí si querés guardarla en privado o sincronizarla con otra persona. Versión de prueba."
     />
     <meta name="theme-color" content="#f8f9f5" />
     <link rel="icon" href="assets/escriba.svg" />
@@ -45,7 +45,8 @@
           <h1>De la conversación <em>a tus notas.</em></h1>
           <p class="intro">
             Escriba Medical transcribe y resume cada sesión en tu computadora.
-            Podés volver al audio y hacer preguntas sobre lo que se dijo.
+            Antes de grabar, elegí si querés guardarla en privado o sincronizarla
+            con otra persona.
           </p>
           <div class="actions">
             <a class="button" href="#descargas"
@@ -84,6 +85,7 @@
                 Transcripción
               </button>
               <button aria-pressed="false" data-view="resumen">Resumen</button>
+              <button aria-pressed="false" data-view="sincronizar">Sincronizar</button>
               <button aria-pressed="false" data-view="preguntar">
                 Preguntar
               </button>
@@ -104,9 +106,14 @@
           </div>
           <div>
             <p>
-              Escriba guarda el audio y el texto en una bóveda cifrada en tu
-              equipo. Si compartís una sesión con un contacto, el título y las
-              correcciones de voz se sincronizan con cifrado de extremo a extremo.
+              Cada sesión queda en tu bóveda cifrada. Si elegís un contacto
+              al grabar, cuando termina la transcripción se sincronizan el
+              título, el texto, las voces y el resumen con cifrado de extremo
+              a extremo. El audio y tus notas personales quedan en tu equipo.
+            </p>
+            <p>
+              Podés cancelar el envío mientras grabás.
+              <a href="tutoriales/?v=compartir">Ver cómo sincronizar una sesión</a>
             </p>
             <p>
               El conector opcional de Antigravity solo permite leer los temas y
@@ -123,7 +130,7 @@
       </section>
       <section id="descargas" class="wrap two padded">
         <div>
-          <p class="label">Versión 0.2.4</p>
+          <p class="label">Versión 0.2.5</p>
           <h2>Descargá Escriba Medical</h2>
           <p class="support">
             La primera vez necesitás internet para descargar los modelos de
@@ -150,7 +157,7 @@
               <a
                 class="download"
                 aria-label="Descargar el DMG para Mac"
-                href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.4/Escriba-mac-arm64.dmg"
+                href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.5/Escriba-mac-arm64.dmg"
                 >DMG
                 <svg aria-hidden="true">
                   <use href="assets/iconos.svg#descargar" /></svg
@@ -167,7 +174,7 @@
               <a
                 class="download"
                 aria-label="Descargar el EXE para Windows"
-                href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.4/Escriba_0.2.4_x64-setup.exe"
+                href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.5/Escriba_0.2.5_x64-setup.exe"
                 >EXE
                 <svg aria-hidden="true">
                   <use href="assets/iconos.svg#descargar" /></svg
@@ -176,11 +183,11 @@
           </ul>
           <p class="checks">
             <a
-              href="https://github.com/FischMati/escriba-descargas/releases/tag/v0.2.4"
+              href="https://github.com/FischMati/escriba-descargas/releases/tag/v0.2.5"
               >Novedades de la versión</a
             >
             <a
-              href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.4/SHA256SUMS.txt"
+              href="https://github.com/FischMati/escriba-descargas/releases/download/v0.2.5/SHA256SUMS.txt"
               >Verificar archivos (SHA-256)</a
             >
           </p>
@@ -244,7 +251,7 @@
             ><img
               src="media/tutoriales/02-grabar-resumir-preguntar.webp"
               width="1088"
-              height="680"
+              height="752"
               alt=""
               loading="lazy"
             /><span
@@ -255,10 +262,10 @@
           >
           <div class="related">
             <a href="tutoriales/?v=primeros-pasos">Crear la bóveda</a
-            ><a href="tutoriales/?v=compartir">Compartir una sesión</a>
+            ><a href="tutoriales/?v=compartir">Sincronizar al grabar</a>
           </div>
           <div class="related">
-            <a href="tutoriales/?v=voces">Corregir voces</a
+            <a href="tutoriales/?v=voces">Corregir voces y títulos</a
             ><a href="tutoriales/?v=antigravity">Conectar Antigravity</a>
           </div>
         </div>

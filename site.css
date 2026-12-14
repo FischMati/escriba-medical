@@ -288,6 +288,7 @@ header a:hover,
 }
 .preview figcaption {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
@@ -295,7 +296,8 @@ header a:hover,
 }
 .switch {
   display: flex;
-  gap: clamp(16px, 2vw, 36px);
+  flex-wrap: wrap;
+  gap: 0 clamp(13px, 1.6vw, 28px);
   font-size: 16px;
   color: var(--soft);
 }
@@ -367,8 +369,12 @@ body:has(#zoom[open]) {
 .privacy .wrap {
   padding: clamp(48px, 5.6vw, 88px) 0;
 }
+.privacy a,
 .privacy .label {
   color: #b2e7d3;
+}
+.privacy p + p:not(.caution) {
+  margin-top: 16px;
 }
 .caution {
   font-size: 17px;
@@ -892,5 +898,13 @@ video {
   }
   .next-prev {
     font-size: 15px;
+  }
+}
+
+@media (max-width: 415px) {
+  .switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px 16px;
   }
 }

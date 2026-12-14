@@ -3,6 +3,8 @@ const views = {
     "Transcripción de una sesión de ejemplo con Lucía, con marcas de tiempo y reproductor de audio.",
   resumen:
     "Resumen de ejemplo con la fecha del encuentro, los materiales y las tareas pendientes.",
+  sincronizar:
+    "Nueva grabación. Podés guardar la sesión en privado o sincronizarla con un contacto verificado.",
   preguntar:
     "Pregunta de ejemplo sobre el próximo encuentro. La respuesta indica el martes a las diez en la sala dos.",
 };
