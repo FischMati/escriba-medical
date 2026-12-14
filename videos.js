@@ -109,4 +109,70 @@ export default {
       ],
     ],
   },
+  voces: {
+    "media": "07-corregir-voces",
+    "context": "Usamos dos bóvedas de prueba. Actualizá ambos equipos a la versión 0.2.4. Quien grabó la sesión puede cambiar el título compartido.",
+    "seconds": 20,
+    "steps": [
+      [
+        0,
+        "En una sesión compartida, elegí Compartir y luego Con un contacto."
+      ],
+      [
+        3.82,
+        "Revisá con quién está vinculada la sesión y abrí Corregir voces."
+      ],
+      [
+        7.15,
+        "Cada nombre se aplica a todos los turnos de esa etiqueta."
+      ],
+      [
+        9.85,
+        "Si las voces están bien asignadas, elegí Guardar y sincronizar voces."
+      ],
+      [
+        12.75,
+        "Las dos personas pueden corregir las voces. El texto se conserva."
+      ],
+      [
+        16.22,
+        "El título que edita quien grabó también se actualiza en tu equipo."
+      ]
+    ]
+  },
+  antigravity: {
+    "media": "08-antigravity",
+    "context": "La vista protegida usa una lista cerrada de temas y frases. Antigravity puede enviar esa vista a su proveedor y conservarla. Usá datos ficticios.",
+    "seconds": 29,
+    "steps": [
+      [
+        0,
+        "Abrí Ajustes y elegí Conexiones."
+      ],
+      [
+        4.99,
+        "Instalá el conector. Todavía no compartiste ninguna sesión."
+      ],
+      [
+        8.51,
+        "Si no aparece en Antigravity, reiniciá Antigravity."
+      ],
+      [
+        12.06,
+        "En la sesión, abrí Compartir y elegí Antigravity."
+      ],
+      [
+        16.11,
+        "Leé la vista previa. Si permite identificar a alguien, cerrala."
+      ],
+      [
+        20.1,
+        "Solo si querés compartir esa vista, elegí Permitir lectura."
+      ],
+      [
+        22.99,
+        "Para impedir nuevas lecturas, quitá el acceso o bloqueá la bóveda."
+      ]
+    ]
+  },
 };
