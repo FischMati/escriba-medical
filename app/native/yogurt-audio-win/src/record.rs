@@ -1,7 +1,8 @@
 //! record: both tracks until stop (or end of input). All audio work happens on one thread, so tracks, pause and
 //! rebuilds never race (the Mac helper's work queue).
 use std::path::Path;
-use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::mpsc::RecvTimeoutError;
+use crate::bounded;
 use std::time::{Duration, Instant};
 
 use crate::mix::Mix;
@@ -36,14 +37,16 @@ struct Recorder {
     mic_uid: Option<String>,
     mic_rebuild: Option<Instant>,
     sys_rebuild: Option<Instant>,
-    tx: std::sync::mpsc::Sender<Ev>,
+    tx: bounded::Sender<Ev>,
     clock: Clock,
 }
 
 pub fn run(dir: &Path, o: Options) -> i32 {
     win::com();
     let clock = Clock::new();
-    let (tx, rx) = channel::<Ev>();
+    // Unos 27 s con tres fuentes de paquetes de 10 ms. Si se llena, terminar
+    // el tramo guardado y dejar que la aplicación reanude con otro archivo.
+    let (tx, rx) = bounded::channel::<Ev>(8192);
     let mut r = Recorder {
         me: Track::new("me", dir, o.part, o.start_ms),
         them: Track::new("them", dir, o.part, o.start_ms),
@@ -140,6 +143,7 @@ pub fn run(dir: &Path, o: Options) -> i32 {
                 }
             }
             Ok(Ev::Eof) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) if tx.overflowed() => break,
             Err(RecvTimeoutError::Timeout) => {}
         }
         if out::broken() {
@@ -162,6 +166,10 @@ pub fn run(dir: &Path, o: Options) -> i32 {
         }
     }
     r.finish();
+    if tx.overflowed() {
+        log("La salida de audio se bloqueó. Se guardó el tramo disponible.");
+        return 1;
+    }
     0
 }
 

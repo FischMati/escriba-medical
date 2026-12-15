@@ -15,6 +15,7 @@ export const watchArgs = (ids: string[], pids: number[] = []): string[] =>
 export const helperWatch = (binary: () => string): Watch => (ids, onLine, pids) => {
   const child = spawn(binary(), watchArgs(ids, pids), { stdio: ['pipe', 'pipe', 'pipe'] })
   running.add(child)
+  child.stdin.on('error', () => {})
   // recording and transcription come first
   if (child.pid) { try { os.setPriority(child.pid, 10) } catch { /* it may have exited already */ } }
   createInterface({ input: child.stdout }).on('line', (l) => {
@@ -22,7 +23,7 @@ export const helperWatch = (binary: () => string): Watch => (ids, onLine, pids) 
   })
   child.stderr.on('data', () => {})
   child.on('error', (e) => console.error('call names: the call watch failed', e))
-  child.on('exit', () => running.delete(child))
+  child.once('close', () => running.delete(child))
   return {
     stop() {
       child.stdin.end()

@@ -56,7 +56,11 @@ fn image_path(pid: u32) -> Option<String> {
 
 /** Processes with an active (not paused, not idle) session on any microphone */
 unsafe fn capturing() -> windows::core::Result<Vec<u32>> {
-    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    // El lector procesa todos los pedidos en el mismo hilo.
+    thread_local! {
+        static COM: windows::core::HRESULT = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    }
+    COM.with(|status| status.ok())?;
     let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
     let list = devices.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
     let mut pids = Vec::new();

@@ -15,6 +15,8 @@
 //   {"t":"speech-off"}   for --speech: Apple's speech is Mac only, Whisper gives the live words
 // mute ID and unmute ID reply with {"t":"mic-muted","id":ID,"muted":bool,"ms":meeting time}.
 // stdin: pause, resume, stop (end of input also stops), mic ID or mic auto (switch without stopping). Problems go to stderr.
+#[cfg(any(windows, test))]
+mod bounded;
 mod gap;
 mod mix;
 mod join;
@@ -52,7 +54,20 @@ fn main() {
         // Apple's on-device speech is Mac only: nothing to offer here
         "speech-locales" => println!("{{\"available\":false,\"supported\":[],\"installed\":[]}}"),
         "speech-install" => println!("{{\"installed\":false}}"),
-        "mic-devices" => mic_devices(),
+        "mic-devices" => {
+            #[cfg(windows)]
+            win::com();
+            if args.get(2).map(String::as_str) == Some("--listen") {
+                use std::io::Write;
+                for cmd in std::io::stdin().lines().map_while(Result::ok) {
+                    if cmd != "read" { break; }
+                    mic_devices();
+                    if std::io::stdout().flush().is_err() { break; }
+                }
+            } else {
+                mic_devices();
+            }
+        }
         "writer-probe" => writer_probe(&args),
         "decode" if args.len() >= 3 => decode(&args[2]),
         "record" | "join" | "inspect" | "compact" if args.len() >= 4 => {
@@ -116,7 +131,6 @@ fn record(args: &[String], dir: &Path) {
 fn mic_devices() {
     #[cfg(windows)]
     {
-        win::com();
         let list: Vec<String> = win::mic_devices()
             .iter()
             .map(|(uid, name, d)| format!("{{\"default\":{},\"name\":{},\"uid\":{}}}", d, out::s(name), out::s(uid)))

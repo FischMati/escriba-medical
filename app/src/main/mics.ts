@@ -20,9 +20,13 @@ export function hookMics(d: { helper: Helper; settingsFile: string; send: (chann
     c.on('warn', (code) => { if (code === 'mic-gone' && activeCapture() === c) d.send('audio:mics-changed', { fellBack: true }) })
     c.on('ended', () => { if (activeCapture() === c || !activeCapture()) live = null })
   })
+  let request: Promise<unknown> | undefined
   ipcMain.handle('audio:mics', async () => {
     let devices: ReturnType<typeof parseMicDevices> = []
-    try { devices = parseMicDevices(await d.helper(['mic-devices'])) } catch (e) { console.warn("couldn't list the microphones", e) }
+    try {
+      request ??= d.helper(['mic-devices']).finally(() => { request = undefined })
+      devices = parseMicDevices(await request)
+    } catch (e) { console.warn("couldn't list the microphones", e) }
     return micsView(devices, loadSettings(d.settingsFile).mic, activeCapture() ? live : null)
   })
   ipcMain.handle('audio:set-mic', (_e, id: unknown) => {

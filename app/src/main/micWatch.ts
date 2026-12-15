@@ -84,7 +84,10 @@ export function createMicWatch(d: { start: () => MicWatchProc; poll: () => Promi
       if (value) return value
       if (proc && !polling) {
         let timer: NodeJS.Timeout | undefined
-        await new Promise<void>((r) => { heard.push(r); timer = setTimeout(r, FIRST_LINE_MS) })
+        await new Promise<void>((resume) => {
+          heard.push(resume)
+          timer = setTimeout(() => { heard = heard.filter(f => f !== resume); resume() }, FIRST_LINE_MS)
+        })
         clearTimeout(timer)
         if (stopped) return []
         if (value) return value

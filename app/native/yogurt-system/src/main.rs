@@ -49,6 +49,13 @@ fn fail(msg: &str) -> ! {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        #[cfg(windows)]
+        Some("mic-apps") if args.get(1).map(String::as_str) == Some("--listen") => {
+            for cmd in std::io::stdin().lines().map_while(Result::ok) {
+                if cmd != "read" { break; }
+                out(parse::apps_json(&os::mic_apps()));
+            }
+        }
         Some("mic-apps") => out(parse::apps_json(&os::mic_apps())),
         Some("running-apps") => out(json!(os::running_apps(&args[1..]))),
         Some("browser-title") => {

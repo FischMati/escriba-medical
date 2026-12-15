@@ -122,7 +122,7 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
     const bridge = getBridge()
     const gpu = opts.gpu ? opts.gpu() : true
     const key = `${paths.model}|${paths.mmproj}|${gpu ? '1' : '0'}`
-    if (loadedKey === key && bridge.qwen3AsrStatus().loaded) {
+    if (loadedKey === key && (inFlight > 0 || bridge.qwen3AsrStatus().loaded)) {
       return bridge
     }
     if (!loading) {

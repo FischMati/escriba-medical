@@ -740,7 +740,16 @@ case "call-watch":
   while rest.count >= 2, rest[0] == "--pid", let pid = pid_t(rest[1]) { pids.append(pid); rest.removeFirst(2) }
   watchCalls(every: max(100, every), ids: rest, pids: pids)
 case "mic-devices":
-  out(["devices": inputDevices()])
+  if args.dropFirst().first == "--listen" {
+    while let command = readLine(), command == "read" {
+      autoreleasepool {
+        out(["devices": inputDevices()])
+        fflush(stdout)
+      }
+    }
+  } else {
+    out(["devices": inputDevices()])
+  }
 default:
   fail("usage: yogurt-mac display-notch | computer-name | calendar-status | calendar-auth | events FROM TO | mic-apps | mic-watch | running-apps ID... | browser-title ID | permissions | media-auth | mic-auth | audio-auth | media-pause | media-resume ID... | mic-devices | ax-auth | call-watch MS [--pid N]... ID...")
 }

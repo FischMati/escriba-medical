@@ -69,6 +69,7 @@ import { deleteMeeting } from './deleteMeeting'
 import { emptyTrash, moveToTrash, purgeTrash } from './trash'
 import { isId, text, rewriteNote } from './ipcArgs'
 import { hookMics } from './mics'
+import { createMicReader } from './micReader'
 import { activeCapture, audioHelperPath, hookCapture, joinParts, onCaptureStart, onRecordingEvent, prepareAppend, recordingFinished, recordingPaused, recordingSettled, rejoinInterrupted, setMicMuted, setRecordingPaused, settleRecording, tell, type WarnCode } from './capture'
 import { createWidget } from './widget'
 import { liveSilentMs, hookTranscription, transcribing, transcribeRecorded, onWhisperGpuOff, meetingLanguage, settleTranscription, speechLocaleFor, spokenChanged, transcriptionBacklogMs, stopTranscriptionServer, releaseIdleSpeech, transcriptFinished, transcriptOpen, transcriptPartials } from './asr'
@@ -408,6 +409,7 @@ let indexerRef: { schedule(): Promise<unknown> } | undefined
 function startDetection(refreshCalendarLinks: () => void) {
   if (isFake()) setHelper(fakeHelper)
   // Start the native watcher on the first authorized read, including after a quiet launch or re-enabling detection.
+  const windowsMic = process.platform === 'win32' && !isFake() ? createMicReader(helperPath, 'mic-apps', 10_000) : undefined
   let micWatch: ReturnType<typeof createMicWatch> | undefined
   const makeSignals = () => createSignals({ helper: runHelper, events: (from, to) => readCalendar(from, to, undefined, undefined, {
     fullRange: true,
@@ -419,10 +421,10 @@ function startDetection(refreshCalendarLinks: () => void) {
     micApps: process.platform === 'darwin' && !isFake() ? () => {
       micWatch ??= createMicWatch({ start: spawnMicWatch(helperPath), poll: () => runHelper(['mic-apps']), recording: () => !!activeMeeting() })
       return micWatch.read()
-    } : undefined,
+    } : windowsMic?.read,
   })
   let signals = makeSignals()
-  app.on('will-quit', () => micWatch?.stop())
+  app.on('will-quit', () => { micWatch?.stop(); windowsMic?.stop() })
   refreshCalendarConsumers = () => signals.invalidateCalendar()
   let lastReading: { micApps: MicApp[]; runningApps?: string[] } | undefined
   // yogurt-system (Windows, Linux) reads no single process yet; the Mac helper does
@@ -518,6 +520,7 @@ function startDetection(refreshCalendarLinks: () => void) {
     preCall.cancel()
     watcher.setDetectionEnabled(on)
     if (on) return
+    windowsMic?.stop()
     micWatch?.stop()
     micWatch = undefined
     signals = makeSignals()
@@ -1039,7 +1042,11 @@ app.whenReady().then(async () => {
     },
     transcribe: async (id, tracks, options) => {
       await callNames.finished(id)
-      return transcribeRecorded(id, tracks, undefined, { ...options, nameOf: callNames.savedNames(id) })
+      try {
+        return await transcribeRecorded(id, tracks, undefined, { ...options, nameOf: callNames.savedNames(id) })
+      } finally {
+        await qwen3Asr.unloadIfIdle(transcribing).catch(e => console.error('ESCRIBA ASR', e))
+      }
     },
     draft:id=>win?.webContents.send('transcript:draft',id),
     changed: (id,replaced) => {
@@ -1050,7 +1057,6 @@ app.whenReady().then(async () => {
     // a recording transcribed from its saved audio (an upload, a meeting transcribed after the call or by hand) is
     // finished too: its voices are told apart then, and its summary waits for them as after a meeting (notes/index.ts)
     transcribed: (id) => {
-      void qwen3Asr.unloadIfIdle(transcribing)
       if (vaultGate.isVaultActive()) void encryptMeetingAudio(meetingDir(id), audioKinds).catch((e) => console.error('post-transcribe audio encrypt failed', id, e))
       syncSharedMeetingUpdate(id)
     },
@@ -1226,7 +1232,11 @@ app.whenReady().then(async () => {
     return (['me', 'them'] as const).filter((t) => !!encryptedTrackFile(meetingDir(id), t, audioKinds))
   })
   // the mic picker under the note's bar: the mics, the chosen one, and switching while recording
-  hookMics({ helper: micListHelper(process.platform) === 'system' || isFake() ? runHelper : audioHelper.run, settingsFile, send: (channel, payload) => win?.webContents.send(channel, payload) })
+  const listWithSystem = micListHelper(process.platform) === 'system'
+  const picker = !isFake() && (process.platform === 'darwin' || process.platform === 'win32')
+    ? createMicReader(listWithSystem ? helperPath : audioHelperPath, 'mic-devices', 5000) : undefined
+  app.on('will-quit', () => picker?.stop())
+  hookMics({ helper: picker?.read ?? (listWithSystem || isFake() ? runHelper : audioHelper.run), settingsFile, send: (channel, payload) => win?.webContents.send(channel, payload) })
   hookShare({ store, window: () => win, includeRecordingCredit: () => includesRecordingCredit(loadSettings(settingsFile)) })
   const foldersChanged = () => { win?.webContents.send('folders:changed'); folderSuggestions.refresh() }
   hookFolders({ store, changed: foldersChanged })
@@ -1359,6 +1369,7 @@ app.whenReady().then(async () => {
   onMeetingStopSaved(() => void transcribeWaiting())
   app.on('will-quit', killAllWatches)
   app.on('will-quit', killAllHelpers)
+  app.on('will-quit', audioHelper.killAll)
   let flushToken = 0
   const flushRenderer = (): Promise<boolean> => {
     const window = win

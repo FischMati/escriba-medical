@@ -38,19 +38,24 @@ export async function feedRecording(p: {
   const max = p.maxBacklogMs ?? MAX_BACKLOG_MS
   const wait = p.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   const feeds = (Object.entries(p.tracks) as Array<[Track, AsyncIterable<Float32Array>]>).map(([track, src]) => ({ track, it: pieces(src), ms: 0, done: false }))
-  while (feeds.some((f) => !f.done)) {
-    if (p.stopped?.()) break
-    // the track that is furthest behind goes next
-    const f = feeds.filter((x) => !x.done).reduce((a, b) => (b.ms < a.ms ? b : a))
-    const r = await f.it.next()
-    if (r.done) { f.done = true; continue }
-    while (p.backlogMs() > max && !p.stopped?.()) await wait(250)
-    if (p.stopped?.()) break
-    const skip = Math.min(r.value.length, Math.max(0, Math.ceil(((p.fromMs?.[f.track] ?? 0) - f.ms) * 16)))
-    if (skip < r.value.length) p.push(f.track, f.ms + skip / 16, r.value.subarray(skip))
-    f.ms += r.value.length / 16
+  try {
+    while (feeds.some((f) => !f.done)) {
+      if (p.stopped?.()) break
+      // the track that is furthest behind goes next
+      const f = feeds.filter((x) => !x.done).reduce((a, b) => (b.ms < a.ms ? b : a))
+      const r = await f.it.next()
+      if (r.done) { f.done = true; continue }
+      while (p.backlogMs() > max && !p.stopped?.()) await wait(250)
+      if (p.stopped?.()) break
+      const skip = Math.min(r.value.length, Math.max(0, Math.ceil(((p.fromMs?.[f.track] ?? 0) - f.ms) * 16)))
+      if (skip < r.value.length) p.push(f.track, f.ms + skip / 16, r.value.subarray(skip))
+      f.ms += r.value.length / 16
+    }
+  } finally {
+    // El cierre de cada lector libera su decodificador y el temporal descifrado.
+    const closed = await Promise.allSettled(feeds.map(f => f.it.return(undefined)))
+    for (const result of closed) if (result.status === 'rejected') throw result.reason
   }
-  for (const f of feeds) await f.it.return(undefined)
   return Math.max(0, ...feeds.map((f) => f.ms))
 }
 
@@ -59,6 +64,8 @@ export async function* helperDecode(binary: string, file: string): AsyncGenerato
   const child = spawn(binary, ['decode', file], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
   let err = ''
   child.stderr.on('data', (d: Buffer) => { err = (err + d.toString()).slice(-500) })
+  let startError: Error | undefined
+  child.once('error', e => { startError = e })
   const closed = new Promise<number | null>((r) => child.on('close', (code) => r(code)))
   let rest: Buffer = Buffer.alloc(0)
   let finished = false
@@ -72,8 +79,11 @@ export async function* helperDecode(binary: string, file: string): AsyncGenerato
     }
     const code = await closed
     finished = true
+    if (startError) throw startError
     if (code !== 0) throw new Error(`decoding ${file} failed (${code}): ${err.trim()}`)
-  } finally { if (!finished) child.kill() }
+  } finally {
+    if (!finished) { child.kill('SIGKILL'); await closed }
+  }
 }
 
 /** Fake mode records wav: read as it is */

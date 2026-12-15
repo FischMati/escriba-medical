@@ -104,6 +104,14 @@ fn kill_pid(pid: u32) {
     }
 }
 
+// El hilo principal de Electron consulta estos datos de forma síncrona. Nunca
+// debe esperar al bloqueo que protege la E/S con el proceso de transcripción.
+static READY: Mutex<Option<Qwen3Ready>> = Mutex::new(None);
+
+fn publish_ready(ready: Option<Qwen3Ready>) {
+    *READY.lock().unwrap_or_else(|e| e.into_inner()) = ready;
+}
+
 fn state() -> &'static Mutex<Option<LoadedQwen3>> {
     static STATE: OnceLock<Mutex<Option<LoadedQwen3>>> = OnceLock::new();
     STATE.get_or_init(|| Mutex::new(None))
@@ -214,6 +222,7 @@ pub fn load_blocking(
         return Ok(cur.ready.clone());
     }
     if let Some(prev) = guard.take() {
+        publish_ready(None);
         shutdown_worker(prev);
     }
 
@@ -229,6 +238,7 @@ pub fn load_blocking(
 
     let ready = loaded.ready.clone();
     *guard = Some(loaded);
+    publish_ready(Some(ready.clone()));
     Ok(ready)
 }
 
@@ -294,6 +304,7 @@ pub fn transcribe_blocking(
     if result.is_err() {
         // Descartar worker caído/colgado para que el próximo intento lo relance limpio.
         if let Some(dead) = guard.take() {
+            publish_ready(None);
             drop(dead);
         }
     }
@@ -306,6 +317,7 @@ pub fn unload_blocking() -> bool {
         return false;
     };
     if let Some(prev) = guard.take() {
+        publish_ready(None);
         shutdown_worker(prev);
         return true;
     }
@@ -313,20 +325,13 @@ pub fn unload_blocking() -> bool {
 }
 
 pub fn status_snapshot() -> Qwen3StatusSnapshot {
-    let Ok(guard) = state().lock() else {
-        return Qwen3StatusSnapshot {
-            loaded: false,
-            sandboxed: None,
-            pid: None,
-            model: None,
-        };
-    };
-    match guard.as_ref() {
-        Some(cur) => Qwen3StatusSnapshot {
+    let snapshot = READY.lock().unwrap_or_else(|e| e.into_inner());
+    match snapshot.as_ref() {
+        Some(ready) => Qwen3StatusSnapshot {
             loaded: true,
-            sandboxed: Some(cur.ready.sandboxed),
-            pid: cur.ready.pid,
-            model: Some(cur.ready.model.clone()),
+            sandboxed: Some(ready.sandboxed),
+            pid: ready.pid,
+            model: Some(ready.model.clone()),
         },
         None => Qwen3StatusSnapshot {
             loaded: false,
@@ -340,6 +345,17 @@ pub fn status_snapshot() -> Qwen3StatusSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_does_not_wait_for_worker_io() {
+        let guard = state().lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || { let _ = tx.send(status_snapshot()); });
+        let result = rx.recv_timeout(Duration::from_secs(2));
+        drop(guard);
+        reader.join().unwrap();
+        assert!(result.is_ok());
+    }
 
     #[test]
     fn short_pcm_returns_empty_without_worker() {
