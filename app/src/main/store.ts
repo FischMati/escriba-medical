@@ -414,7 +414,7 @@ export class Store {
   }
   close() { this.db.close() }
 
-  private writeAtomically<T>(write: () => T): T {
+  writeAtomically<T>(write: () => T): T {
     this.db.exec('SAVEPOINT meeting_write')
     try {
       const result = write()
@@ -443,7 +443,7 @@ export class Store {
   updateMeeting(id: string, patch: Partial<Omit<Meeting, 'id'>>) {
     if (patch.ownEmail) this.rememberOwnEmail(patch.ownEmail)
     if (patch.attendees) rememberPeople(this.db, patch.attendees)
-    const col: Record<string, string> = { title: 'title', startedAt: 'started_at', endedAt: 'ended_at', eventId: 'event_id', eventStartedAt: 'event_started_at', eventEndedAt: 'event_ended_at', eventTitle: 'event_title', eventCalendarName: 'event_calendar_name', eventCalendarSource: 'event_calendar_source', ownEmail: 'own_email', app: 'app', attendees: 'attendees', keepAttendees: 'keep_attendees', state: 'state', language: 'language', titleSource: 'title_source', durationMs: 'duration_ms', transcriptionPending: 'transcription_pending', transcriptionDeferred: 'transcription_deferred', summaryManual: 'summary_manual', transcriptionState: 'transcription_state', transcriptionAgain: 'transcription_again', sourceId: 'source_id' }
+    const col: Record<string, string> = { title: 'title', startedAt: 'started_at', endedAt: 'ended_at', eventId: 'event_id', eventStartedAt: 'event_started_at', eventEndedAt: 'event_ended_at', eventTitle: 'event_title', eventCalendarName: 'event_calendar_name', eventCalendarSource: 'event_calendar_source', ownEmail: 'own_email', app: 'app', attendees: 'attendees', keepAttendees: 'keep_attendees', state: 'state', language: 'language', titleSource: 'title_source', durationMs: 'duration_ms', transcriptionPending: 'transcription_pending', transcriptionDeferred: 'transcription_deferred', summaryManual: 'summary_manual', transcriptionState: 'transcription_state', transcriptionAgain: 'transcription_again', sourceId: 'source_id', source: 'source' }
     const keys = Object.keys(patch).filter((k) => k in col && (patch as Row)[k] !== undefined)
     if (!keys.length) return
     const vals = keys.map(k => {
@@ -590,15 +590,13 @@ export class Store {
   }
   addSegments(segs: Omit<Segment, 'id'>[]) {
     const ins = this.db.prepare('INSERT INTO segments (meeting_id, track, start_ms, end_ms, text, speaker, hidden, echo_confident) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    this.db.exec('BEGIN')
-    try {
+    this.writeAtomically(() => {
       for (const s of segs) {
         const r = ins.run(s.meetingId, s.track, s.startMs, s.endMs, s.text, segmentSpeaker(s.speaker), s.hidden ? 1 : 0, s.hidden && s.echoConfident ? 1 : 0)
         // a hidden line is not for search
         if (s.hidden) this.db.prepare("INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', ?, ?)").run(r.lastInsertRowid, s.text)
       }
-      this.db.exec('COMMIT')
-    } catch (e) { this.db.exec('ROLLBACK'); throw e }
+    })
   }
   /** the meeting's lines in order; hidden echo lines left out unless asked for */
   /** last: only the latest lines (the recorder's hover reads a recent tail, however long the meeting runs) */
@@ -661,21 +659,17 @@ export class Store {
   deleteSegments(ids: number[]) {
     if (!ids.length) return
     const del = this.db.prepare('DELETE FROM segments WHERE id = ?')
-    this.db.exec('BEGIN')
-    try {
+    this.writeAtomically(() => {
       for (const id of ids) del.run(id)
-      this.db.exec('COMMIT')
-    } catch (e) { this.db.exec('ROLLBACK'); throw e }
+    })
   }
 
   /** Who said each line, for the lines given (names from the call, settled after the meeting). */
   setSegmentSpeakers(list: Array<{ id: number; speaker: string | null }>) {
     const up = this.db.prepare('UPDATE segments SET speaker = ? WHERE id = ?')
-    this.db.exec('BEGIN')
-    try {
+    this.writeAtomically(() => {
       for (const s of list) up.run(segmentSpeaker(s.speaker), s.id)
-      this.db.exec('COMMIT')
-    } catch (e) { this.db.exec('ROLLBACK'); throw e }
+    })
   }
 
   /** edited: the person changed the enhanced notes since they were written */

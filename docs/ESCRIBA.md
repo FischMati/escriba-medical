@@ -10,7 +10,7 @@ Esta base es un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) 
 
 ## Arquitectura
 
-- **Electron 44 + React 19 + TypeScript 5.9 + Vite 8** (base Yogurt sin modificar el schema de `yogurt.db`).
+- **Electron 44 + React 19 + TypeScript 5.9 + Vite 8** (base Yogurt con tablas locales para las decisiones de cada sesión en `yogurt.db`).
 - **Puente nativo Rust (`napi-rs`, Node-API v9):** `rust/` contiene 5 crates edición 2024:
   - `rust/crates/bridge`: `escriba-bridge.node` (`vault_state`, `sqlcipher`, `audio_crypto`, `sync_bridge`, `qwen3`, `licensing`, `keystore`).
   - `rust/crates/core`: `Argon2id` (256 MiB), `HKDF-SHA256`, `XChaCha20-Poly1305`, `HPKE + X-Wing`, firmas `Ed25519`, `vault.db`, división certificada de sesiones y licencias offline.
@@ -25,6 +25,33 @@ Esta base es un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) 
 - **Superficies upstream desactivadas por defecto:** Calendario, Granola, MCP general de Yogurt, Auto-Export en texto plano y Companion LAN (`app/src/escriba/disabledSurfaces.ts` y `app/src/shared/platform.ts`).
 
 ---
+
+## Transcripción en vivo entre dos bóvedas
+
+La opción de compartir pertenece a una sesión. Solo al confirmar un contacto activo y el modo de envío se comparte contenido. El emisor en vivo conserva el UUID de la sesión local en `vault.db`. El puente verifica que le pertenezca y que coincidan los destinatarios al reanudar. Los planes de envío al terminar se conservan en `medical_plans` y pueden cancelarse. El audio y los apuntes personales no se envían.
+
+- **Grabación.** `LiveSharing` envía únicamente filas confirmadas y visibles de `segments`. Toma el identificador de inserción como cursor y ordena cada lote por tiempo. Tras el primer cambio guarda el lote en 180 ms, salvo que haya un ciclo anterior en curso. El cierre espera las últimas frases y conserva la hora real a la que se detuvo la grabación.
+- **Transporte.** El protocolo conserva `MeetingShare`, `Segments` y `MeetingUpdate`. Rust firma y encola en la misma transacción. El cuerpo JSON se divide con un presupuesto de 224 KiB y margen para la envoltura cifrada de 256 KiB. Se comprueba que cada envío siga pendiente después de una desvinculación. Los reintentos y el cierre cuentan cada aparición por tiempo y texto, con independencia del nombre de voz.
+- **Recepción.** `escriba-live` identifica sesiones recibidas en curso. No activa captura ni escritura automática de resúmenes. Mientras hay actividad, el escritorio consulta cada dos segundos. Con contactos y sin una transmisión activa el intervalo es de cuatro segundos con la ventana visible y ocho en segundo plano. La confirmación del servidor sigue al guardado en la bóveda. Si falla el reflejo en SQLCipher, se reintenta incluso sin mensajes nuevos y al desbloquear.
+- **Edición.** Una pausa real al reanudar puede necesitar un corte aunque el audio sea continuo. Se conserva el límite firmado y se ofrece solo si el corte respeta el orden cronológico de las dos pistas. La creación de la segunda sesión es idempotente. Una sugerencia descartada no divide la sesión y solo se oculta en la bóveda que la descartó.
+- **Ecos detectados al terminar.** El detector local identifica las repeticiones que ya habían salido del micrófono. El puente compara el tiempo y la huella de cada eco con los fragmentos firmados. Solo viajan los números de secuencia en el campo opcional `hidden_echoes` de `MeetingUpdate`. La revisión de la sesión y la firma del dueño evitan que un cierre anterior deshaga una restauración. Si se divide la sesión, cada parte recibe sus propias marcas. Los clientes anteriores pueden ignorar este campo y mostrar el eco.
+
+### Pausas, interrupciones y correcciones
+
+- Si pasan cinco minutos sin novedades, la sesión pasa de «En vivo» a «Sin actividad». Se guarda la última actividad en `medical_incoming`. La sesión vuelve al modo en vivo cuando llega texto, incluso después de reabrir la app. El silencio no cierra una sesión ni habilita el resumen automático.
+- Si el cierre fue incompleto, el emisor incluye `partial_transcript` en la actualización y en futuras entregas. La otra persona ve «Transcripción parcial». Al pausar la sincronización se vuelve a verificar el permiso antes de transmitir el siguiente mensaje.
+- Al reanudar, el emisor conserva el modo «Al terminar» hasta que vuelva a confirmar el envío en vivo. La bóveda difiere las solicitudes de división durante la captura local. Esta espera no anuncia una grabación a los contactos.
+- Cuando se completa una nueva transcripción, se conservan las firmas originales y se ocultan las versiones reemplazadas con el mismo mecanismo que los ecos. Un cierre parcial no descarta frases por ausencia. Al corregir una voz o dividir la sesión se distingue el texto visible del eco aunque coincidan sus tiempos y palabras.
+
+### Prueba de integración local
+
+Compilá el puente de depuración y el servidor local. Copiá el puente de depuración en `app/resources/bin/escriba-bridge.node` para esta prueba. La compilación de distribución debe usar el puente de producción. El entorno de prueba usa un puerto efímero de loopback, dos perfiles descartables y audio ficticio.
+
+```sh
+cargo build --locked --manifest-path rust/Cargo.toml -p escriba-bridge -p escriba-relay
+pnpm --filter @yogurt/app exec electron-vite build
+ESCRIBA_TEST_LIVE=1 pnpm --filter @yogurt/app exec playwright test e2e/escribaLive.spec.ts --workers=1
+```
 
 ## Continuidad desde `v0.1.x` (Tauri)
 
@@ -73,3 +100,9 @@ El conector opcional usa la [configuración global de Antigravity](https://antig
 La herramienta `leer_sesion_protegida` no acepta parámetros. La aplicación construye una vista con categorías y frases predeterminadas a partir de turnos visibles. La autorización vive en memoria, para una sola sesión y una vista específica. Cada lectura comprueba que la sesión siga disponible y produzca la misma vista. No se ofrecen búsquedas, herramientas de escritura, acceso al audio ni listados de sesiones. La autorización no verifica la identidad del proceso local que llama al conector. Limitá el acceso al usuario del equipo.
 
 La [guía de desidentificación del HHS](https://www.hhs.gov/hipaa/for-professionals/special-topics/de-identification/index.html) incluye los identificadores presentes en texto libre y el riesgo de identificación por contexto. El filtro no acredita el cumplimiento de Safe Harbor ni constituye una evaluación de un experto. Usá datos ficticios para probar esta versión.
+
+### Acceso recordado en escritorio
+
+Al crear o abrir una bóveda se puede elegir **Recordar en este equipo**. Solo se ofrece si el sistema admite autenticación local y Electron puede cifrar. El proceso principal guarda el valor cifrado con safeStorage en medical-access.v1. No hay alternativa en texto plano. El asistente nativo comprueba la identidad con LocalAuthentication en Mac o Windows Hello en Windows sin recibir la contraseña. Tanto el bloqueo manual como el automático requieren volver a autenticarse. Quienes puedan autenticar la misma cuenta del sistema podrán abrir la bóveda. El código de recuperación sigue siendo necesario si se pierde el acceso.
+
+**Olvidar en este equipo** está disponible al desbloquear y en Cuenta. Cambiar o recuperar la contraseña elimina el acceso guardado. Si el sistema no está disponible o la persona cancela el aviso, puede entrar con la contraseña de Escriba.

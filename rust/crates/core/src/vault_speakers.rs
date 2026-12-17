@@ -21,7 +21,8 @@ impl UnlockedVault {
         }
     }
 
-    pub fn speaker_notes(&self, id: &Uuid) -> Result<SpeakerNotes> {
+    // Visibility updates don't need to decrypt every per-segment call label.
+    fn stored_notes(&self, id: &Uuid) -> Result<SpeakerNotes> {
         let body: Option<Vec<u8>> = self
             .conn
             .query_row(
@@ -30,7 +31,7 @@ impl UnlockedVault {
                 |r| r.get(0),
             )
             .optional()?;
-        let mut notes = match body {
+        let notes = match body {
             None => SpeakerNotes::default(),
             Some(body) => {
                 let plain = crypto::open(
@@ -41,6 +42,11 @@ impl UnlockedVault {
                 serde_json::from_slice(&plain)?
             }
         };
+        Ok(notes)
+    }
+
+    pub fn speaker_notes(&self, id: &Uuid) -> Result<SpeakerNotes> {
+        let mut notes = self.stored_notes(id)?;
         let mut stmt = self.conn.prepare("SELECT seq,body FROM call_names WHERE meeting_id = ?1")?;
         let mut rows = stmt.query([id.to_string()])?;
         if let Some(mut row) = rows.next()? {
@@ -119,28 +125,42 @@ impl UnlockedVault {
         Ok(notes)
     }
 
-    /// Oculta localmente segmentos detectados como eco tardío en la pasada final (`echoIds`)
-    /// sin modificar los segmentos firmados de la bóveda.
-    pub fn hide_echo_segments(&self, id: &Uuid, seqs: &[u32]) -> Result<SpeakerNotes> {
+    pub fn hidden_echoes(&self, id: &Uuid) -> Result<std::collections::BTreeSet<u32>> {
+        Ok(self.stored_notes(id)?.hidden)
+    }
+
+    /// La visibilidad sigue la revisión de la sesión, independiente de las voces.
+    pub(super) fn apply_echo_visibility(&self, id: &Uuid, hidden: std::collections::BTreeSet<u32>) -> Result<bool> {
+        let mut notes = self.stored_notes(id)?;
+        if notes.hidden == hidden {
+            return Ok(false);
+        }
+        notes.hidden = hidden;
+        notes.call_names.clear();
+        self.store_speaker_notes(id, &self.meeting_key(id)?, &notes)?;
+        Ok(true)
+    }
+
+    pub fn set_echo_visibility(&self, id: &Uuid, hidden: std::collections::BTreeSet<u32>) -> Result<bool> {
         let tx = self.conn.unchecked_transaction()?;
-        let key = self.meeting_key(id)?;
-        let mut notes = self.speaker_notes(id)?;
-        let mut changed = false;
-        for &seq in seqs {
-            if notes.hidden.insert(seq) {
-                changed = true;
-            }
+        let mut meeting = self.meeting(id)?;
+        if !self.is_mine(&meeting) {
+            return Err(Error::Forbidden("solo quien grabó puede corregir el eco"));
         }
-        if !changed {
-            return Ok(notes);
+        let changed = self.apply_echo_visibility(id, hidden)?;
+        // The close carries the full set. Later restorations need a new revision.
+        if changed && meeting.status != MeetingStatus::Recording {
+            self.save_meeting_and_notify(&mut meeting)?;
         }
-        notes.revision += 1;
-        notes.updated_at = now_ms();
-        let call_names = std::mem::take(&mut notes.call_names);
-        self.store_speaker_notes(id, &key, &notes)?;
-        notes.call_names = call_names;
         tx.commit()?;
-        Ok(notes)
+        Ok(changed)
+    }
+
+    pub fn hide_echo_segments(&self, id: &Uuid, seqs: &[u32]) -> Result<SpeakerNotes> {
+        let mut hidden = self.hidden_echoes(id)?;
+        hidden.extend(seqs.iter().copied());
+        self.set_echo_visibility(id, hidden)?;
+        self.speaker_notes(id)
     }
 
     pub(super) fn queue_speakers_update(&self, meeting: &Meeting, notes: &SpeakerNotes) -> Result<()> {
@@ -302,11 +322,7 @@ impl UnlockedVault {
             for batch in names.chunks(32) {
                 let segments = batch.iter().map(|(seq, _)| self.stored_segment(&meeting.id, &key, *seq))
                     .collect::<Result<Vec<_>>>()?;
-                self.queue(contact, Body::Segments {
-                    meeting_id: meeting.id,
-                    segments,
-                    call_names: batch.to_vec(),
-                })?;
+                self.queue_segments(contact, &meeting.id, &segments, batch)?;
             }
         }
         Ok(())

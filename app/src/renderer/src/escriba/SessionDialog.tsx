@@ -1,11 +1,11 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
 import type { Meeting } from '../../../shared/types'
 import type { EscribaContact, ReviewTurn, SharedSession } from '../../../escriba/preload'
-import { AudioLines, ChevronRight, Lock, Users } from '../components/Icons'
+import { AudioLines, ChevronRight, Circle, Lock, Users } from '../components/Icons'
 import { People } from '../components/People'
 import { MedicalContext } from './MedicalTools'
 import { MedicalDialog } from './MedicalDialog'
-import { contactDetail, Recipients, scope } from './SessionStart'
+import { contactDetail, Recipients, scope, ShareTiming } from './SessionStart'
 
 const uncertain = (label: string) => /^(?:Voz \d+|Persona \d+|Voces superpuestas|Por revisar|Sin identificar|Micrófono|Varias voces)$/iu.test(label)
 const cleanError = (err: unknown) => String(err).replace(/^Error: (?:Error invoking remote method '[^']+': (?:Error: )?)?/, '')
@@ -27,12 +27,49 @@ function useSession(id: string, state?: string) {
     return () => { active = false }
   }, [id, state, version])
   useEffect(() => {
-    const off = window.escriba.sync.onChanged(refresh)
-    const onMeeting = state === 'recording' ? () => {} : window.yogurt.meetings.onChange(refresh)
+    const off = window.escriba.sync.onChanged(events => {
+      if (events.some(ev => (ev as { kind?: string }).kind !== 'segments')) refresh()
+    })
+    const onMeeting = state === 'recording' || state === 'receiving' ? () => {} : window.yogurt.meetings.onChange(refresh)
     window.addEventListener('medical:session', refresh)
     return () => { off(); onMeeting(); window.removeEventListener('medical:session', refresh) }
   }, [refresh, state])
   return { session, contacts, error }
+}
+
+/** A resumed session can be months back in the library. Keep it one click away
+ * while the receiver browses other notes, without navigating on their behalf. */
+export function IncomingShortcuts({ route, navigate }: { route: string; navigate: (route: string) => void }) {
+  const enabled = !!useContext(MedicalContext)
+  const [ids, setIds] = useState<string[]>([])
+  useEffect(() => {
+    if (!enabled) return
+    let active = true, version = 0
+    const refresh = () => {
+      const request = ++version
+      void window.escriba.session.incoming().then(next => {
+        if (active && request === version) setIds(old => old.join() === next.join() ? old : next)
+      }).catch(() => { if (active && request === version) setIds([]) })
+    }
+    const off = window.yogurt.meetings.onChange(refresh)
+    refresh()
+    return () => { active = false; off() }
+  }, [enabled])
+  return enabled && ids.filter(id => route !== '/note/' + id).map(id =>
+    <button key={id} type="button" className="workspace-nav medical-incoming-shortcut" data-sidebar="menu-button"
+      data-testid="incoming-shortcut" onClick={() => navigate('/note/' + id)}>
+      <AudioLines size={16} aria-hidden="true" /><IncomingLive id={id} shortcut />
+    </button>)
+}
+
+export function IncomingLive({ id, shortcut }: { id: string; shortcut?: boolean }) {
+  const { session, contacts } = useSession(id, 'receiving')
+  const sync = useContext(MedicalContext)?.sync
+  const name = contacts.find(c => session?.contacts.includes(c.id))?.displayName
+  const label = sync?.disabled && sync.at ? 'Sincronización desactivada' : sync?.error ? 'Sin conexión' : 'En vivo'
+  return <span className="medical-live-label" data-testid={shortcut ? undefined : 'incoming-live'}>
+    {!shortcut && <Circle size={6} fill="currentColor" />}{label}{name ? ' · ' + name : ''}
+  </span>
 }
 
 export function SessionLink({ id, state }: { id: string; state: string }) {
@@ -41,17 +78,23 @@ export function SessionLink({ id, state }: { id: string; state: string }) {
   const linked = session?.contacts ?? []
   const ids = session?.planned ? [session.planned] : linked
   const names = ids.map(cid => contacts.find(c => c.id === cid)?.displayName || 'Contacto no disponible').join(', ')
-  const label = error ? 'Revisar conexión' : !session ? 'Sincronización' : session.planned
-    ? (state === 'recording' ? 'Al terminar · ' : 'Pendiente · ') + names
-    : linked.length ? 'Con ' + names : 'Sincronizar'
+  const disabled = !!medical?.sync?.disabled && !!medical.sync.at
+  const offline = !!medical?.sync?.error || disabled
+  const label = error ? 'Revisar conexión' : !session ? 'Compartir'
+    : session.inactive ? 'Sin actividad · ' + names
+    : session.partial && state !== 'recording' ? 'Transcripción parcial' : session.live
+    ? disabled ? 'En pausa · ' + names : offline ? 'Sin conexión · ' + names : (session.mine ? 'En vivo con ' : 'Recibiendo de ') + names
+    : session.planned || (state === 'recording' && linked.length)
+      ? (state === 'recording' ? 'Al terminar · ' : 'Pendiente · ') + names
+      : linked.length ? 'Con ' + names : state === 'recording' && !session.deferred ? 'Compartir en vivo' : 'Solo para mí'
   const pending = session?.titlePending || medical?.sync?.disabled || medical?.sync?.error || medical?.sync?.pending
-  return <><button className="note-chip medical-session-link" data-testid="session-sync" title={label} aria-haspopup="dialog"
+  return <><button className="note-chip medical-session-link" data-testid="session-sync" data-live={!!session?.live && !offline} title={label} aria-haspopup="dialog"
     onClick={() => medical?.open({ kind: 'session', id })}>
-    {ids.length ? <Users size={14} /> : <Lock size={14} />}
+    {session?.live && !offline ? <AudioLines size={14} /> : ids.length ? <Users size={14} /> : <Lock size={14} />}
     <span>{label}</span>
     {ids.length > 0 && !!pending && <span className="medical-status" aria-label="Revisar sincronización" />}
   </button>
-    {!!session?.voices.length && <button className="note-chip medical-session-link" data-testid="session-voices"
+    {!!session && !session.live && !session.inactive && state !== 'recording' && (session.hasTranscript || !!session.voices.length) && <button className="note-chip medical-session-link" data-testid="session-voices"
       title="Corregir voces" aria-label="Corregir voces" aria-haspopup="dialog" onClick={() => medical?.open({ kind: 'session', id, voices: true })}>
       <AudioLines size={14} /><span>Voces</span>
     </button>}
@@ -68,6 +111,7 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
   const [notice, setNotice] = useState('')
   const [failure, setFailure] = useState('')
   const [review, setReview] = useState(!!voices)
+  const [wantsLive, setLive] = useState(true)
   const sync = useContext(MedicalContext)?.sync
   useEffect(() => {
     const load = () => void window.yogurt.meetings.get(id).then(setMeeting).catch(e => setFailure(cleanError(e)))
@@ -75,6 +119,8 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
     return window.yogurt.meetings.onChange(load)
   }, [id])
   const recording = meeting?.state === 'recording'
+  const disabled = !!sync?.disabled && !!sync.at
+  const live = recording && wantsLive && !disabled && !session?.deferred
   const linked = session?.contacts ?? []
   const current = contacts.filter(c => linked.includes(c.id) || session?.planned === c.id)
   const candidates = contacts.filter(c => !linked.includes(c.id))
@@ -98,13 +144,31 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
     {notice && <p className="escriba-notice" role="status">{notice}</p>}
     {!session && !error && <p role="status">Cargando sesión…</p>}
     {session && meeting && <>
+      {session.inactive && <p role="status">Hace al menos cinco minutos que no llega texto. Si la otra persona sigue grabando, las frases nuevas aparecerán acá.</p>}
+      {session.partial && !recording && <p role="status">La grabación se interrumpió o faltó transcribir una parte. Guardamos las frases que llegaron.</p>}
       {!!(linked.length || session.planned) && <div className="medical-choice">
-        <h3>{session.planned ? 'Envío al terminar la transcripción' : 'Contactos de esta sesión'}</h3>
+        <h3>{session.live ? 'Transcripción en vivo' : session.planned || recording ? 'Envío al terminar la transcripción' : 'Contactos de esta sesión'}</h3>
         {current.map(c => <div key={c.id} className="directory-line">
           <span className="directory-initial">{c.displayName.slice(0, 1).toUpperCase()}</span>
           <span><strong>{c.displayName}</strong><small>{contactDetail(c)}</small></span>
         </div>)}
         {current.length < (session.planned ? 1 : linked.length) && <p>Hay un contacto que ya no está disponible.</p>}
+        {session.live && <div className="medical-scope">
+          <p>{session.mine
+            ? 'Mientras grabás, la otra persona puede leer cada frase. Al detener la grabación, termina la transmisión.'
+            : 'La transcripción se actualiza sola. Tu micrófono está apagado.'}</p>
+          <p>{scope}</p>
+        </div>}
+        {session.live && (disabled || sync?.error) && <p role="status" className="escriba-alert">
+          {disabled ? 'Activá la sincronización en Contactos para continuar.' : 'Las frases pendientes se sincronizarán cuando vuelva la conexión.'}
+        </p>}
+        {session.mine && recording && !session.live && !session.deferred && !disabled && current.length > 0 && <>
+          <p className="medical-scope">Si compartís en vivo, también se enviará lo que ya se transcribió.</p>
+          <button className="escriba-btn escriba-btn-primary" data-testid="session-live-now" disabled={busy}
+            onClick={() => void run(() => window.escriba.session.live(id, current.map(c => c.id)), 'Ahora compartís en vivo.')}>
+            Compartir en vivo
+          </button>
+        </>}
         {session.planned && <>
           <p className="escriba-muted">{scope}</p>
           <button className="medical-link" disabled={busy} onClick={() => void run(() => window.escriba.session.plan(id, null), 'Se canceló el envío.')}>Cancelar envío</button>
@@ -124,20 +188,23 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
             {candidates.length > 0 && <Recipients contacts={candidates} selected={selected} select={select} allowPrivate={false} />}
             <button className="medical-link" onClick={() => { close(); window.yogurt.nav.go('/contacts') }}>Vincular un contacto nuevo<ChevronRight size={14} /></button>
             {target && <>
-              <div className="medical-scope">
-                <p>{target.displayName} recibirá toda la sesión{recording ? ' al terminar la transcripción' : ''}.</p>
-                <p>{scope}</p>
-                {sync?.disabled && <p>El envío quedará pendiente hasta que actives la sincronización.</p>}
-              </div>
+              {recording ?
+                <ShareTiming live={live} onChange={setLive} disabled={disabled} deferred={!!session.deferred} name={target.displayName} started />
+                : <div className="medical-scope">
+                  <p>{target.displayName} recibirá la transcripción completa.</p>
+                  <p>{scope}</p>
+                  {disabled && <p>El envío quedará pendiente hasta que actives la sincronización.</p>}
+                </div>}
               <button className="escriba-btn escriba-btn-primary" data-testid="session-confirm" disabled={busy} onClick={() =>
-                void run(() => recording ? window.escriba.session.plan(id, target.id) : window.escriba.contacts.shareMeeting(id, [target.id]),
-                  recording ? 'Se enviará cuando esté lista la transcripción.' : 'Contacto vinculado a la sesión.')}>
-                {recording ? 'Sincronizar al terminar' : 'Sincronizar sesión'}
+                void run(() => live ? window.escriba.session.live(id, [target.id])
+                  : recording ? window.escriba.session.plan(id, target.id) : window.escriba.contacts.shareMeeting(id, [target.id]),
+                  live ? 'Ahora compartís en vivo.' : recording ? 'Se enviará cuando esté lista la transcripción.' : 'Sesión compartida.')}>
+                {live ? 'Compartir en vivo' : recording ? 'Enviar al terminar' : 'Compartir sesión'}
               </button>
             </>}
           </div>
         </details>}
-      {!!session.voices.length && <button className="medical-review-link" onClick={() => setReview(true)}>
+      {!recording && !session.live && (session.hasTranscript || !!session.voices.length) && <button className="medical-review-link" onClick={() => setReview(true)}>
         <AudioLines size={17} /><span>Corregir voces</span><ChevronRight size={15} />
       </button>}
       <details className="medical-section medical-attendees">
@@ -152,6 +219,7 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
 function VoiceReview({ id, session, back, close }: { id: string; session: SharedSession; back: () => void; close: () => void }) {
   const [rows, setRows] = useState<ReviewTurn[]>([])
   const [loaded, setLoaded] = useState<number>()
+  const [voiceList, setVoiceList] = useState(session.voices)
   const [mode, setMode] = useState<'pending' | 'estimated' | 'all' | 'groups'>('pending')
   const [edits, setEdits] = useState<Record<number, string>>({})
   const [draft, setDraft] = useState<Record<string, string>>({})
@@ -166,6 +234,7 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
       if (!active) return
       if (!result) { setFailure('Esta sesión ya no está disponible.'); return }
       setRows(result.rows)
+      setVoiceList(result.voices)
       setLoaded(result.revision)
       if (!reload && result.rows.every(r => !uncertain(r.label))) setMode('groups')
     }).catch(e => { if (active) setFailure(cleanError(e)) })
@@ -173,7 +242,7 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
   }, [id, reload])
   const pending = rows.filter(r => uncertain(r.label))
   const estimated = rows.filter(r => r.estimated)
-  const names = session.voices.filter(v => !uncertain(v.label)).map(v => v.label)
+  const names = voiceList.filter(v => !uncertain(v.label)).map(v => v.label)
   const turns = mode === 'pending' ? pending : mode === 'estimated' ? estimated : rows
   const changedNames = Object.fromEntries(Object.entries(draft).filter(([k,v]) => v.trim() && v.trim() !== k))
   const different = Object.fromEntries(Object.entries(edits).filter(([,v]) => v.trim()))
@@ -209,7 +278,7 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
     {mode === 'estimated' && <p className="escriba-muted">Estas voces se estimaron a partir de los grupos de voz y el diálogo. Elegí el nombre para confirmarlo o corregirlo.</p>}
     {mode === 'groups' ? <div className="escriba-stack">
       <p className="escriba-muted">El nombre se aplica a todos los turnos de esa voz. Para corregir un solo turno, elegí Todos los fragmentos.</p>
-      {session.voices.filter(v => !/^(Por revisar|Sin identificar|Voces superpuestas)$/.test(v.label)).map(v =>
+      {voiceList.filter(v => !/^(Por revisar|Sin identificar|Voces superpuestas)$/.test(v.label)).map(v =>
         <label key={v.label} className="escriba-field"><span>{v.label} · {v.count} {v.count === 1 ? 'turno' : 'turnos'}</span>
           <input maxLength={60} placeholder={v.label} value={draft[v.label] ?? ''} onChange={e => { setSaved(false); setDraft({ ...draft, [v.label]: e.target.value }) }} />
         </label>)}

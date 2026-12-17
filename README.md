@@ -16,13 +16,22 @@ Al completar el resumen, Escriba reemplaza los títulos genéricos por uno basad
 
 ## Sesiones compartidas
 
-Desde **Contactos** podés crear una invitación, aceptar un código y comparar el número de seguridad. Al elegir **Grabar**, podés guardar la sesión en privado o elegir un contacto. Al terminar la transcripción se envían el título, el texto, las voces y el resumen. El audio y tus notas personales quedan en tu equipo. Podés cancelar el envío durante la grabación.
+En **Contactos**, vinculá los dos equipos con una invitación y compará el número de seguridad con la otra persona. Vincular un contacto por sí solo no inicia una grabación ni le da acceso a tus sesiones.
 
-Debajo del título de la sesión, elegí **Sincronizar** o el nombre del contacto. En **Corregir voces** podés revisar cada fragmento o cambiar un nombre para todos sus turnos. Las correcciones se guardan por separado para conservar el texto firmado. **Nombres para el resumen** solo indica quiénes participaron.
+Al elegir **Grabar**, se selecciona **Solo para mí**. Si elegís un contacto, decidís cuándo compartir.
+
+- **En vivo** permite leer cada frase a medida que se transcribe. En el otro equipo, abrí la bóveda y elegí **En vivo** junto al nombre de quien está grabando. Podés seguir leyendo mientras llegan las frases. Tu micrófono permanece apagado.
+- **Al terminar** espera a que la transcripción esté lista. Hasta entonces, podés hacer clic en el contacto debajo del título y elegir **Cancelar envío**. Si configuraste que Escriba transcriba después de grabar, esta es la única opción de envío.
+
+Si empezaste en privado, elegí **Compartir en vivo** debajo del título para enviar también el comienzo de la transcripción. Al detener la grabación termina la transmisión. Si después reanudás una sesión compartida, revisá los contactos y elegí si querés transmitir en vivo otra vez. Cuando vuelve la conexión, Escriba reintenta los envíos pendientes.
+
+En el escritorio se comparten el título, la transcripción, las correcciones de voces y el resumen. El audio y **Mis notas** quedan en tu equipo. Los apuntes de **Mis notas** se excluyen de las instrucciones para generar el título y el resumen. En **Voces** podés revisar un fragmento o cambiar un nombre para todos sus turnos sin modificar el texto firmado. **Nombres para el resumen** solo indica quiénes participaron.
+
+Si pasan al menos 30 minutos entre dos partes de la sesión, aparece una sugerencia en la transcripción. Podés cerrarla o revisar el punto de corte antes de confirmar. También podés elegir **Dividir sesión** en el menú de la sesión terminada. Si recibiste la transcripción, el equipo que grabó aplica el corte al sincronizar. Las notas se conservan en la primera sesión.
 
 Con la versión 0.2.5 en ambos equipos, cualquiera puede editar el título de una sesión compartida entre dos personas. El equipo que grabó confirma el cambio al sincronizar. Si ya había cambiado el título, se conserva esa edición.
 
-Si no hay envíos pendientes, el servidor recibió los cambios. El otro equipo necesita abrir la bóveda y sincronizar para verlos.
+Si no hay envíos pendientes, el servidor recibió los cambios. Al abrir la bóveda, el otro equipo busca los cambios automáticamente. Para seguir la transcripción en vivo desde el escritorio, ambos equipos deben tener una versión con esta función.
 
 ## Lectura en Antigravity
 

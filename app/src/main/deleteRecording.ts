@@ -11,6 +11,8 @@ export async function deleteRecording(id: string, p: {
   busy: (id: string) => boolean
   settle: (id: string) => Promise<void>
   removed: (id: string) => void
+  /** Remove the encrypted import source as well, or unlock would recreate the track. */
+  removeVaultAudio?: (id: string) => void
   /** Supplied only for automatic deletion, checked again after the recorder settles. */
   keep?: (endedAt: number | null) => boolean
 }): Promise<DeleteRecordingResult> {
@@ -40,12 +42,13 @@ export async function deleteRecording(id: string, p: {
       files = []
     }
     // A failed join may still contain words missing from the saved transcript.
-    if (files.some(f => /^part\.\d+\.json$|^(me|them)\.\d+\.(m4a|ogg|wav)$/.test(f))) return 'failed'
+    if (files.some(f => /^part\.\d+\.json$|^(me|them)\.\d+\.(m4a|ogg|wav)(\.enc)?$/.test(f))) return 'failed'
     // Native joins retain exact audio inputs here, sometimes as hard links.
     rmSync(join(dir, 'original'), { recursive: true, force: true })
     // Unlink synchronously so a resumed recording cannot start between the guard and deletion.
     // and what was worked out from the audio for telling its voices apart (voices/precompute.ts)
-    for (const f of files) if (/^(me|them)(\.joined|-clean)?\.(m4a|ogg|wav|f32)(\.joined|\.tmp|\.part)?$/.test(f) || f === 'voices.cache') unlinkSync(join(dir, f))
+    for (const f of files) if (/^(me|them)(\.joined|-clean)?\.(m4a|ogg|wav|f32)(\.joined|\.tmp|\.part|\.enc(?:\.tmp)?)?$/.test(f) || f === 'voices.cache') unlinkSync(join(dir, f))
+    p.removeVaultAudio?.(id)
     try { p.removed(id) } catch (e) { console.warn('recording deleted; window refresh failed', id, e) }
     return 'deleted'
   } catch (e) {

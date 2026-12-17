@@ -89,6 +89,9 @@ export type LegacySegmentExport = {
 export type LegacyMeetingExport = {
   speakerRevision?: number
   splitCount?: number
+  cuts?: Array<{ child: string; first: number; last: number; offset: number }>
+  recording?: boolean
+  partial?: boolean
   id: string
   title: string
   startedAt: number
@@ -158,9 +161,11 @@ export type DivisionSegmentDto = {
 export type DivisionInfoDto = {
   meetingId: string
   mine: boolean
+  recording?: boolean
   participants: Array<{ id: string; name: string }>
   thresholdMs: number
   dismissed: number[]
+  hiddenEchoes?: number[]
   resumes: Record<number, number>
   pendingSplitRequest?: { seq: number; status: 'queued' | 'recording' | 'unavailable'; author: string | null } | null
   segments: DivisionSegmentDto[]
@@ -192,7 +197,8 @@ export type EscribaNativeBridge = {
   openVaultStoreDb(dbPath: string, readOnly?: boolean): NativeSqlCipherDb
   syncRequestTitle(id: string, contact: string, previous: string, title: string): void
   syncEditSpeakers(meetingId: string, revision: number, changesJson: string): void
-  vaultExportLegacySessions(): LegacyMeetingExport[]
+  vaultExportLegacySessions(ids?: string[], transcriptOnly?: boolean): LegacyMeetingExport[]
+  vaultDeleteLocalData(meetingId: string, audioOnly: boolean): void
   vaultExportLegacyAudioEnc(meetingId: string, destEncPath: string): Promise<boolean>
   encryptAudioFile(plainPath: string, encPath: string, ext: string, removePlain?: boolean): Promise<number>
   audioEncMeta(encPath: string): AudioEncMeta
@@ -222,14 +228,21 @@ export type EscribaNativeBridge = {
     summary?: string | null,
     summaryEdited?: boolean | null,
   ): number
+  syncLocalCapture(id: string, active: boolean): void
+  syncBeginLive(meetingId: string, title: string, language: string, startedAt: number, recipients: string[]): void
+  syncRememberPause(id: string, title: string, language: string, startedAt: number, endedAt: number, resumedAt: number, segments: string): void
+  syncOpenLiveIds(): string[]
+  syncLiveTranscript(meetingId: string, segmentsJson: string, snapshot: boolean, endedAt?: number | null, partial?: boolean, echoesJson?: string): void
   syncUpdateSharedMeeting(
     meetingId: string,
     title: string,
     segmentsJson: string,
     summary?: string | null,
     summaryEdited?: boolean | null,
+    endedAt?: number | null,
+    completeTranscript?: boolean,
   ): boolean
-  divisionInfo(meetingId: string): DivisionInfoDto | null
+  divisionInfo(meetingId: string, metadataOnly?: boolean): DivisionInfoDto | null
   divisionSplit(meetingId: string, seq: number): SplitResultDto
   divisionRequestSplit(meetingId: string, seq: number): boolean
   divisionDismissSplit(meetingId: string, seq: number): boolean

@@ -1,8 +1,10 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, safeStorage } from 'electron'
+import { DeviceAccess } from './deviceAccess'
+import { devicePrompt } from './devicePrompt'
 import { join } from 'node:path'
 import { isFake, userDataDir } from '../main/paths'
 import { relaunchOptions, stripAppImageEnv } from '../main/relaunch'
-import { loadEscribaBridge, type EscribaNativeBridge, type VaultProfile, type VaultStatusInfo } from './bridge'
+import { loadEscribaBridge, type EscribaNativeBridge, type VaultStatusInfo } from './bridge'
 import { openVaultDatabase } from './encryptedDb'
 import { resolveLegacyEscribaDir } from './legacyPaths'
 import type { DbFactory } from '../main/store'
@@ -137,38 +139,61 @@ export function createVaultGate(
     ipcMain.handle('escriba:vault:touch', () => {
       lastActivity = Date.now()
     })
-    ipcMain.handle('escriba:vault:create', async (_e, args: { displayName: string; passphrase: string }) => {
-      const bridge = bridgeLoader()
-      const res = await bridge.vaultCreate(userDataDir(), args.displayName, args.passphrase)
-      unlocked = true
-      lastActivity = Date.now()
-      startAutoLockWatch()
-      resolveUnlock?.()
-      resolveUnlock = undefined
-      return res
+    const saved = new DeviceAccess(userDataDir(), safeStorage)
+    let opening = false
+    const available = async () => !bypassed && await devicePrompt() && safeStorage.isEncryptionAvailable()
+    ipcMain.handle('escriba:vault:access', async () => ({
+      available: await available(), saved: saved.saved(),
+      label: process.platform === 'win32' ? 'Windows Hello' : 'Touch ID o la contraseña de tu Mac',
+    }))
+    ipcMain.handle('escriba:vault:forget', () => saved.forget())
+
+    const open = async <T>(operation: () => Promise<T>, remember?: string) => {
+      if (opening || unlocked || locking) throw new Error('La bóveda ya está abierta o cambiando de estado.')
+      opening = true
+      try {
+        const result = await operation()
+        if (remember) {
+          try {
+            if (!(await available())) throw new Error()
+            saved.remember(remember)
+          } catch {
+            // Enrollment is optional. Never lose a successful creation or its recovery code.
+            dialog.showErrorBox('No se guardó el acceso', 'La próxima vez ingresá tu contraseña de Escriba.')
+          }
+        }
+        unlocked = true
+        lastActivity = Date.now()
+        startAutoLockWatch()
+        resolveUnlock?.()
+        resolveUnlock = undefined
+        return result
+      } finally { opening = false }
+    }
+    const unlock = (pass: string) => bridgeLoader().vaultUnlock(userDataDir(), pass, legacyEscribaDir())
+    ipcMain.handle('escriba:vault:unlock-saved', (event) => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      if (!win || !saved.saved() || !getStatus().exists) throw new Error('Ingresá tu contraseña.')
+      return open(() => saved.open(() => devicePrompt(win), unlock))
     })
-    ipcMain.handle('escriba:vault:unlock', async (_e, args: { passphrase: string }): Promise<{ profile: VaultProfile; adoptedLegacy: boolean }> => {
-      const bridge = bridgeLoader()
-      const res = await bridge.vaultUnlock(userDataDir(), args.passphrase, legacyEscribaDir())
-      unlocked = true
-      lastActivity = Date.now()
-      startAutoLockWatch()
-      resolveUnlock?.()
-      resolveUnlock = undefined
-      return res
-    })
-    ipcMain.handle('escriba:vault:recover', async (_e, args: { recoveryCode: string; newPassphrase: string }): Promise<VaultProfile> => {
-      const bridge = bridgeLoader()
-      const profile = await bridge.vaultRecover(userDataDir(), args.recoveryCode, args.newPassphrase, legacyEscribaDir())
-      unlocked = true
-      lastActivity = Date.now()
-      startAutoLockWatch()
-      resolveUnlock?.()
-      resolveUnlock = undefined
-      return profile
-    })
+    ipcMain.handle('escriba:vault:create', (_e, args: { displayName: string; passphrase: string; remember?: boolean }) =>
+      open(async () => {
+        if (getStatus().exists) throw new Error('La bóveda ya existe.')
+        saved.forget()
+        return bridgeLoader().vaultCreate(userDataDir(), args.displayName, args.passphrase)
+      }, args.remember === true ? args.passphrase : undefined))
+    ipcMain.handle('escriba:vault:unlock', (_e, args: { passphrase: string; remember?: boolean }) =>
+      open(() => unlock(args.passphrase), args.remember === true ? args.passphrase : undefined))
+    ipcMain.handle('escriba:vault:recover', (_e, args: { recoveryCode: string; newPassphrase: string }) =>
+      open(async () => {
+        const profile = await bridgeLoader().vaultRecover(userDataDir(), args.recoveryCode, args.newPassphrase, legacyEscribaDir())
+        saved.forget()
+        return profile
+      }))
     ipcMain.handle('escriba:vault:change-passphrase', async (_e, args: { currentPassphrase: string; newPassphrase: string }) => {
+      if (!unlocked || locking) throw new Error('La bóveda está bloqueada.')
       await bridgeLoader().vaultChangePassphrase(args.currentPassphrase, args.newPassphrase)
+      saved.forget()
       lastActivity = Date.now()
       return true
     })

@@ -2,11 +2,12 @@ import { createContext, useContext } from 'react'
 import { Lock, UserRound, Users } from '../components/Icons'
 import type { EscribaLicenseStatus, EscribaSyncStatus } from '../../../escriba/preload'
 
+export type ShareChoice = { recipients: string[]; when: 'live' | 'end' } | null | undefined
 export type Panel =
-  { kind: 'license' } | { kind: 'antigravity'; id: string } | { kind: 'session'; id: string; voices?: boolean } | { kind: 'division'; id: string }
+  { kind: 'license' } | { kind: 'antigravity'; id: string } | { kind: 'session'; id: string; voices?: boolean } | { kind: 'division'; id: string; seq?: number }
 export const MedicalContext = createContext<{
   open: (panel: Panel) => void
-  choose: (initial?: string) => Promise<string | null | undefined>
+  choose: (initial?: string, resume?: string[]) => Promise<ShareChoice>
   sync: EscribaSyncStatus | null
   license: EscribaLicenseStatus | null
 } | null>(null)

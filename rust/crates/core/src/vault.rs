@@ -289,6 +289,9 @@ fn is_loopback(host: &url::Host<&str>) -> bool {
 
 /// Bóveda abierta. Al soltarse (bloqueo) las claves se borran de memoria.
 pub struct UnlockedVault {
+    // Electron can privately resume an ended meeting. No recording event
+    // may leave this device, but incoming splits must wait for the final text.
+    local_captures: std::cell::RefCell<std::collections::HashSet<Uuid>>,
     conn: Connection,
     mk: SecretKey,
     k_records: SecretKey,
@@ -301,6 +304,7 @@ pub struct UnlockedVault {
 impl UnlockedVault {
     fn new(conn: Connection, mk: SecretKey, identity: Identity, profile: Profile, path: &Path) -> Result<Self> {
         Ok(UnlockedVault {
+            local_captures: Default::default(),
             k_records: mk.derive(b"escriba/v1/records"),
             k_meeting_keys: mk.derive(b"escriba/v1/meeting-keys"),
             mk,
@@ -646,9 +650,12 @@ impl UnlockedVault {
         started_at: i64,
         ended_at: Option<i64>,
     ) -> Result<Meeting> {
-        if let Ok(existing) = self.meeting(&id) {
-            return Ok(existing);
+        match self.meeting(&id) {
+            Ok(existing) => return Ok(existing),
+            Err(Error::NotFound(_)) if !self.is_deleted(&id)? => {}
+            Err(e) => return Err(e),
         }
+        let tx = self.conn.unchecked_transaction()?;
         let meeting = Meeting {
             id,
             title: clean_name(title),
@@ -667,12 +674,49 @@ impl UnlockedVault {
         let key = SecretKey::random()?;
         self.store_meeting_key(&meeting.id, &key)?;
         self.put("meeting", &meeting.id.to_string(), &meeting)?;
+        tx.commit()?;
         Ok(meeting)
     }
 
     /// Comparte una sesión existente con contactos activos nuevos, enviando la clave de sesión
     /// envuelta por HPKE + metadatos + segmentos firmados Ed25519 ya guardados.
     pub fn share_existing_meeting(&self, meeting_id: &Uuid, contact_ids: &[Uuid]) -> Result<Meeting> {
+        let tx = self.conn.unchecked_transaction()?;
+        let meeting = self.share_in_transaction(meeting_id, contact_ids)?;
+        tx.commit()?;
+        Ok(meeting)
+    }
+
+    /// El alta, el permiso y la primera entrega deben quedar confirmados juntos.
+    /// Reanudar requiere confirmar exactamente los destinatarios que ya tienen la clave.
+    pub fn start_live_share(&self, id: &Uuid, recipients: &[Uuid]) -> Result<Meeting> {
+        let tx = self.conn.unchecked_transaction()?;
+        let m = self.meeting(id)?;
+        if !self.is_mine(&m) || recipients.is_empty()
+            || (m.shared_with.is_empty() && recipients.len() != 1)
+            || (!m.shared_with.is_empty() && (m.shared_with.len() != recipients.len()
+                || !m.shared_with.iter().all(|c| recipients.contains(c))))
+        {
+            return Err(Error::Forbidden("confirmá con quién compartís la sesión"));
+        }
+        for cid in recipients {
+            if self.contact(cid)?.status != ContactStatus::Active {
+                return Err(Error::Forbidden("el contacto todavía no confirmó la vinculación"));
+            }
+        }
+        if m.status != MeetingStatus::Recording {
+            self.start_in_transaction(id)?;
+        }
+        let meeting = if m.shared_with.is_empty() {
+            self.share_in_transaction(id, recipients)?
+        } else {
+            self.meeting(id)?
+        };
+        tx.commit()?;
+        Ok(meeting)
+    }
+
+    fn share_in_transaction(&self, meeting_id: &Uuid, contact_ids: &[Uuid]) -> Result<Meeting> {
         let mut meeting = self.meeting(meeting_id)?;
         if !self.is_mine(&meeting) {
             return Err(Error::Forbidden("solo quien grabó puede compartir la sesión"));
@@ -684,7 +728,7 @@ impl UnlockedVault {
 
         let mut added = Vec::new();
         for cid in contact_ids {
-            if meeting.shared_with.contains(cid) {
+            if meeting.shared_with.contains(cid) || added.iter().any(|c: &Contact| c.id == *cid) {
                 continue;
             }
             let c = self.contact(cid)?;
@@ -709,15 +753,9 @@ impl UnlockedVault {
             );
             key_copy.zeroize();
             r?;
-            if !segs.is_empty() {
-                self.queue(
-                    c,
-                    Body::Segments {
-                        meeting_id: *meeting_id,
-                        segments: segs.clone(),
-                        call_names: call_names.clone(),
-                    },
-                )?;
+            self.queue_segments(c, meeting_id, &segs, &call_names)?;
+            if !notes.hidden.is_empty() {
+                self.queue(c, Self::meeting_update(&meeting, &notes.hidden))?;
             }
             if notes.revision > 0 {
                 self.queue_speaker_notes(c, meeting_id, &notes)?;
@@ -748,25 +786,29 @@ impl UnlockedVault {
         m.owner == self.identity.public().sign_pk
     }
 
+    fn meeting_update(m: &Meeting, hidden: &std::collections::BTreeSet<u32>) -> Body {
+        Body::MeetingUpdate {
+            revision: m.revision,
+            meeting_id: m.id,
+            title: m.title.clone(),
+            started_at: m.started_at,
+            ended_at: m.ended_at,
+            status: m.status,
+            partial_transcript: m.partial_transcript,
+            long_resumes: m.division.resumes.iter()
+                .filter(|(_, r)| r.pause_ms() >= crate::division::LONG_PAUSE_MS)
+                .map(|(&seq, r)| (seq, r.clone())).collect(),
+            hidden_echoes: Some(hidden.iter().copied().filter(|&seq| !m.division.was_moved(seq)).collect()),
+        }
+    }
+
     fn save_meeting_and_notify(&self, m: &mut Meeting) -> Result<()> {
         m.revision += 1;
         self.put("meeting", &m.id.to_string(), m)?;
-        if self.is_mine(m) {
+        if self.is_mine(m) && !m.shared_with.is_empty() {
+            let hidden = self.hidden_echoes(&m.id)?;
             for id in &m.shared_with {
-                self.queue(
-                    &self.contact(id)?,
-                    Body::MeetingUpdate {
-                        revision: m.revision,
-                        meeting_id: m.id,
-                        title: m.title.clone(),
-                        started_at: m.started_at,
-                        ended_at: m.ended_at,
-                        status: m.status,
-                        long_resumes: m.division.resumes.iter()
-                            .filter(|(_, r)| r.pause_ms() >= crate::division::LONG_PAUSE_MS)
-                            .map(|(&seq, r)| (seq, r.clone())).collect(),
-                    },
-                )?;
+                self.queue(&self.contact(id)?, Self::meeting_update(m, &hidden))?;
             }
         }
         Ok(())
@@ -803,6 +845,32 @@ impl UnlockedVault {
 
     pub fn start_meeting(&self, id: &Uuid) -> Result<Meeting> {
         let tx = self.conn.unchecked_transaction()?;
+        let m = self.start_in_transaction(id)?;
+        tx.commit()?;
+        Ok(m)
+    }
+
+    /// A delayed/private resume doesn't announce Recording. Retain its real
+    /// pause locally so that a later split can still use the signed boundary.
+    pub fn remember_pause(&self, id: &Uuid, closed: i64, resumed: i64) -> Result<()> {
+        if resumed.saturating_sub(closed) < crate::division::LONG_PAUSE_MS as i64 {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let mut m = self.meeting(id)?;
+        if !self.is_mine(&m) || m.status != MeetingStatus::Ended {
+            return Err(Error::Forbidden("la sesión debe ser propia y estar terminada"));
+        }
+        let seq = self.next_seq(&m)?;
+        if seq > 0 {
+            m.division.record_resume(seq, Some(closed), resumed);
+            self.put("meeting", &id.to_string(), &m)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn start_in_transaction(&self, id: &Uuid) -> Result<Meeting> {
         let mut m = self.meeting(id)?;
         if !self.is_mine(&m) {
             return Err(Error::Forbidden("solo quien creó la sesión puede grabarla"));
@@ -817,7 +885,6 @@ impl UnlockedVault {
         m.status = MeetingStatus::Recording;
         m.started_at.get_or_insert(now);
         self.save_meeting_and_notify(&mut m)?;
-        tx.commit()?;
         Ok(m)
     }
 
@@ -846,6 +913,12 @@ impl UnlockedVault {
         self.save_meeting_and_notify(&mut m)?;
         tx.commit()?;
         Ok(m)
+    }
+
+    /// Elimina también la fuente de una pista migrada, para que no se vuelva a importar.
+    pub fn delete_meeting_audio(&self, id: &Uuid) -> Result<()> {
+        self.conn.execute("DELETE FROM audio_clips WHERE meeting_id = ?1", params![id.to_string()])?;
+        Ok(())
     }
 
     /// Borra la sesión de ESTE dispositivo: clave, segmentos, resúmenes y chat.
@@ -955,12 +1028,10 @@ impl UnlockedVault {
             out.push(seg);
             seq += 1;
         }
-        if !out.is_empty() {
+        if !out.is_empty() && !m.shared_with.is_empty() {
+            let names: Vec<_> = call_names.iter().map(|(&seq, name)| (seq, name.clone())).collect();
             for id in &m.shared_with {
-                self.queue(
-                    &self.contact(id)?,
-                    Body::Segments { meeting_id: *meeting_id, segments: out.clone(), call_names: call_names.iter().map(|(&seq, name)| (seq, name.clone())).collect() },
-                )?;
+                self.queue_segments(&self.contact(id)?, meeting_id, &out, &names)?;
             }
         }
         tx.commit()?;
@@ -1158,6 +1229,45 @@ impl UnlockedVault {
 
     // ---------- sincronización ----------
 
+    // El relay admite 256 KiB por sobre. Reservamos espacio para firmas, claves y
+    // padding. Las secuencias y los nombres pertenecen al mismo lote, aun tras un corte.
+    fn queue_segments(&self, to: &Contact, id: &Uuid, segments: &[Segment], names: &[(u32, String)]) -> Result<()> {
+        const BUDGET: usize = 224 * 1024;
+        let mut remaining = segments;
+        while !remaining.is_empty() {
+            let mut size = 0;
+            let mut count = 0;
+            let mut batch_names = Vec::new();
+            for seg in remaining {
+                let name = names.binary_search_by_key(&seg.seq, |n| n.0).ok().map(|i| &names[i]);
+                // The signed message uses JSON *inside* the binary envelope.
+                // Escaped quotes, line breaks and signature bytes all count.
+                let mut bytes = Zeroizing::new(serde_json::to_vec(seg)?).len() + 1;
+                if let Some(name) = name {
+                    bytes += Zeroizing::new(serde_json::to_vec(name)?).len() + 1;
+                }
+                if size + bytes > BUDGET {
+                    break;
+                }
+                if let Some(name) = name {
+                    batch_names.push(name.clone());
+                }
+                count += 1;
+                size += bytes;
+            }
+            if count == 0 {
+                return Err(Error::Format("fragmento demasiado largo para compartir".into()));
+            }
+            self.queue(to, Body::Segments {
+                meeting_id: *id,
+                segments: remaining[..count].to_vec(),
+                call_names: batch_names,
+            })?;
+            remaining = &remaining[count..];
+        }
+        Ok(())
+    }
+
     fn queue(&self, to: &Contact, body: Body) -> Result<()> {
         self.queue_item(to, body).map(|_| ())
     }
@@ -1180,6 +1290,15 @@ impl UnlockedVault {
     /// En el orden en que se encolaron (la sesión antes que sus segmentos).
     pub fn outbox(&self) -> Result<Vec<OutboxItem>> {
         self.list("outbox")
+    }
+
+    /// El contacto puede haberse eliminado mientras se enviaba otro sobre.
+    pub fn outbox_pending(&self, id: &Uuid) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM records WHERE kind = 'outbox' AND id = ?1)",
+            params![id.to_string()],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn outbox_done(&self, id: &Uuid) -> Result<()> {
@@ -1377,7 +1496,7 @@ impl UnlockedVault {
                     shared_with: vec![contact.id],
                     language: meeting.language,
                     status: meeting.status,
-                    partial_transcript: false,
+                    partial_transcript: meeting.partial_transcript,
                     input_gaps: Vec::new(),
                     division: Default::default(),
                     revision: 0,
@@ -1433,11 +1552,7 @@ impl UnlockedVault {
                     return Ok(Incoming::TitleUpdated { meeting_id, previous });
                 }
                 // También confirmamos el título vigente si el pedido llegó tarde.
-                self.queue(&contact, Body::MeetingUpdate {
-                    revision: m.revision, meeting_id, title: m.title,
-                    started_at: m.started_at, ended_at: m.ended_at, status: m.status,
-                    long_resumes: Vec::new(),
-                })?;
+                self.queue(&contact, Self::meeting_update(&m, &self.hidden_echoes(&meeting_id)?))?;
                 Ok(Incoming::DeliveryConfirmed)
             }
             Body::MeetingUpdate {
@@ -1448,6 +1563,8 @@ impl UnlockedVault {
                 ended_at,
                 status,
                 long_resumes,
+                hidden_echoes,
+                partial_transcript,
             } => {
                 if self.is_deleted(&meeting_id)? {
                     return Err(Error::Forbidden("sesión borrada en este equipo"));
@@ -1459,11 +1576,17 @@ impl UnlockedVault {
                 if revision < m.revision {
                     return Ok(Incoming::MeetingUpdated { meeting_id });
                 }
+                if let Some(hidden) = hidden_echoes {
+                    // A close may arrive before its last batch of signed lines.
+                    let retained = hidden.into_iter().filter(|seq| !m.division.was_moved(*seq)).collect();
+                    self.apply_echo_visibility(&meeting_id, retained)?;
+                }
                 m.revision = revision;
                 m.title = clean_name(&title);
                 m.started_at = started_at;
                 m.ended_at = ended_at;
                 m.status = status;
+                m.partial_transcript |= partial_transcript;
                 for (seq, resume) in long_resumes {
                     if !m.division.was_moved(seq) && resume.pause_ms() >= crate::division::LONG_PAUSE_MS {
                         m.division.resumes.insert(seq, resume);
@@ -1572,6 +1695,7 @@ fn shared_view(m: &Meeting) -> SharedMeeting {
         ended_at: m.ended_at,
         language: m.language.clone(),
         status: m.status,
+        partial_transcript: m.partial_transcript,
     }
 }
 

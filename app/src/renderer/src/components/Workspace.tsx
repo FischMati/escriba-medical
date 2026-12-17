@@ -17,6 +17,7 @@ import { FoldersNav } from './FoldersNav'
 import { Announcements } from './Announcements'
 import { FinishSetup } from './FinishSetup'
 import { NotesSetup } from './NotesSetup'
+import { IncomingShortcuts } from '../escriba/SessionDialog'
 import { ContactsLink, VaultTools } from '../escriba/MedicalTools'
 import { CornerMenu } from './CornerMenu'
 
@@ -112,6 +113,7 @@ export function Workspace({ route, meeting, folders, go, back, forward, search, 
             <div className="workspace-sidebar-body">
               <button className="workspace-search no-drag" data-testid="search-open" aria-label={t('Search')} title={`${t('Search')} (${keys('⌘K')})`} onClick={search}><Search className="flex-none" size={16} aria-hidden="true" /><span>{t('Search')}</span><kbd>{keys('⌘K')}</kbd></button>
               <nav aria-label={t('Workspace')}>{links.map(nav)}
+                <IncomingShortcuts route={route} navigate={navigate} />
                 <ContactsLink active={route === '/contacts'} navigate={navigate} />
               </nav>
               <FoldersNav folders={folders} route={route} go={navigate} />

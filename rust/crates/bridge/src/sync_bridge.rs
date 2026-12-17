@@ -5,7 +5,7 @@
 //! sin alterar el schema de `yogurt.db`.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::OnceLock,
 };
 
@@ -13,9 +13,9 @@ use escriba_core::{
     division::LONG_PAUSE_MS,
     identity::Identity,
     invite::InviteSecrets,
-    model::{Contact, ContactStatus, RawSegment},
+    model::{Contact, ContactStatus, MeetingStatus, RawSegment},
     now_ms,
-    vault::Incoming,
+    vault::{Incoming, UnlockedVault},
 };
 use escriba_relay::client::{ClientError, RelayClient};
 use serde::{Deserialize, Serialize};
@@ -144,9 +144,11 @@ pub struct MirrorSegmentInput {
 pub struct DivisionInfoDto {
     pub meeting_id: String,
     pub mine: bool,
+    pub recording: bool,
     pub participants: Vec<ParticipantDto>,
     pub threshold_ms: u64,
     pub dismissed: Vec<u32>,
+    pub hidden_echoes: Vec<u32>,
     pub resumes: BTreeMap<u32, u64>,
     pub pending_split_request: Option<PendingSplitDto>,
     pub segments: Vec<DivisionSegmentDto>,
@@ -371,6 +373,133 @@ fn sync_summary_into_vault(
     Ok(true)
 }
 
+impl From<&MirrorSegmentInput> for RawSegment {
+    fn from(seg: &MirrorSegmentInput) -> Self {
+        Self {
+            start_ms: seg.start_ms,
+            end_ms: seg.end_ms,
+            speaker: seg.speaker.clone(),
+            text: seg.text.clone(),
+        }
+    }
+}
+
+/// Las dos pistas pueden terminar de transcribirse en distinto orden. El índice
+/// temporal de SQL no es la secuencia firmada. Conservamos también repeticiones
+/// legítimas y excluimos el nombre, que se puede corregir por separado.
+pub(crate) fn append_missing(v: &UnlockedVault, id: &Uuid, segments: &[MirrorSegmentInput]) -> Result<bool, String> {
+    reconcile_snapshot(v, id, segments, &[], false)
+}
+
+// Only the local bridge sees this fingerprint. No hidden text is sent or signed.
+// The sequence number, already known to the recipient, is the only wire change.
+pub(crate) type EchoTag = (u64, u64, [u8; 32]);
+
+fn reconcile_snapshot(
+    v: &UnlockedVault, id: &Uuid, segments: &[MirrorSegmentInput], echoes: &[EchoTag], complete: bool,
+) -> Result<bool, String> {
+    let signed = v.segments(id).map_err(|e| e.to_string())?;
+    let previous = v.hidden_echoes(id).map_err(|e| e.to_string())?;
+    let mut hidden = previous.clone();
+    let mut candidates = HashMap::new();
+    for tag in echoes {
+        *candidates.entry(*tag).or_insert(0usize) += 1;
+    }
+    let mut seen = HashMap::new();
+    for seg in &signed {
+        if !candidates.is_empty() && seg.speaker.as_deref() == Some("me") {
+            let tag = (seg.start_ms, seg.end_ms, escriba_core::crypto::sha256(&[seg.text.as_bytes()]));
+            if let Some(n) = candidates.get_mut(&tag) && *n > 0 {
+                *n -= 1;
+                hidden.insert(seg.seq);
+                // This signed microphone copy is explicitly hidden in SQL.
+                // It cannot stand in for a simultaneous late remote line.
+                continue;
+            }
+        }
+        seen.entry((seg.start_ms, seg.end_ms, seg.text.as_str())).or_insert_with(Vec::new).push(seg.seq);
+    }
+    // If both tracks have identical words and timing, match visible rows first.
+    // Only an extra visible occurrence can restore an already hidden copy.
+    for seqs in seen.values_mut().filter(|s| s.len() > 1) {
+        seqs.sort_unstable_by_key(|seq| !hidden.contains(seq));
+    }
+    let mut missing = Vec::new();
+    for seg in segments {
+        let text = seg.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        match seen.get_mut(&(seg.start_ms, seg.end_ms, text)).and_then(Vec::pop) {
+            Some(seq) => { hidden.remove(&seq); }
+            None => missing.push(RawSegment::from(seg)),
+        }
+    }
+    // Only a completed transcript can supersede previously signed lines.
+    // Preserve their signatures and publish the visible set on the same
+    // revision channel as late echoes. Retry safely if the second write fails.
+    if complete && !segments.is_empty() {
+        hidden.extend(seen.into_values().flatten());
+    }
+    if !missing.is_empty() {
+        v.append_transcript(id, &missing).map_err(|e| e.to_string())?;
+    }
+    let visibility_changed = hidden != previous && v.set_echo_visibility(id, hidden).map_err(|e| e.to_string())?;
+    Ok(visibility_changed || !missing.is_empty())
+}
+
+pub fn begin_live(id: &str, title: &str, language: &str, started_at: i64, recipients: Vec<String>) -> Result<(), String> {
+    let id = Uuid::parse_str(id).map_err(|_| "Sesión inválida".to_string())?;
+    let contacts: Vec<Uuid> = recipients.iter().map(|s| Uuid::parse_str(s))
+        .collect::<Result<_, _>>().map_err(|_| "Contacto inválido".to_string())?;
+    with_vault(|s| {
+        let v = &s.vault;
+        if !v.settings::<SyncSettings>().map_err(|e| e.to_string())?.sync_enabled {
+            return Err("Activá la sincronización antes de compartir en vivo.".into());
+        }
+        v.ensure_local_meeting_with_id(id, title, language, started_at, None).map_err(|e| e.to_string())?;
+        v.start_live_share(&id, &contacts).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+}
+
+pub fn live_transcript(
+    id: &str, segments: &[MirrorSegmentInput], snapshot: bool, ended_at: Option<i64>, partial: bool, echoes: &[EchoTag],
+) -> Result<(), String> {
+    let id = Uuid::parse_str(id).map_err(|_| "Sesión inválida".to_string())?;
+    with_vault(|s| {
+        let v = &s.vault;
+        let m = v.meeting(&id).map_err(|e| e.to_string())?;
+        if v.is_mine(&m) && m.status == MeetingStatus::Ended && ended_at.is_some() && m.ended_at == ended_at {
+            // The close transaction may have succeeded even if its caller lost the response.
+            return Ok(());
+        }
+        if !v.is_mine(&m) || m.status != MeetingStatus::Recording {
+            return Err("Esta sesión ya no se está compartiendo en vivo.".into());
+        }
+        if !m.shared_with.is_empty() {
+            if snapshot || ended_at.is_some() {
+                reconcile_snapshot(v, &id, segments, echoes, ended_at.is_some() && !partial)?;
+            } else if !segments.is_empty() {
+                let raw: Vec<_> = segments.iter().map(RawSegment::from).collect();
+                v.append_transcript(&id, &raw).map_err(|e| e.to_string())?;
+            }
+        }
+        if let Some(stopped_at) = ended_at {
+            v.finish_recording_at(&id, partial, Vec::new(), stopped_at).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+}
+
+pub fn open_live_ids() -> Result<Vec<String>, String> {
+    with_vault(|s| {
+        Ok(s.vault.meetings().map_err(|e| e.to_string())?.into_iter()
+            .filter(|m| s.vault.is_mine(m) && m.status == MeetingStatus::Recording)
+            .map(|m| m.id.to_string()).collect())
+    })
+}
+
 /// Espeja una sesión de `yogurt.db` en `vault.db` (mismo UUID, firma Ed25519 en segmentos)
 /// y opcionalmente la comparte con los contactos activos indicados (incluyendo resumen si existe).
 pub fn mirror_and_share_meeting(
@@ -399,21 +528,7 @@ pub fn mirror_and_share_meeting(
             if !title.trim().is_empty() && m.title != title.trim() {
                 s.vault.rename_meeting(&uid, title).map_err(|e| e.to_string())?;
             }
-            let existing = s.vault.segments(&uid).map_err(|e| e.to_string())?;
-            if existing.len() < segments.len() {
-                let raw: Vec<RawSegment> = segments[existing.len()..]
-                    .iter()
-                    .map(|seg| RawSegment {
-                        start_ms: seg.start_ms,
-                        end_ms: seg.end_ms,
-                        speaker: seg.speaker.clone(),
-                        text: seg.text.clone(),
-                    })
-                    .collect();
-                s.vault
-                    .append_transcript(&uid, &raw)
-                    .map_err(|e| e.to_string())?;
-            }
+            append_missing(&s.vault, &uid, segments)?;
             if !contact_uuids.is_empty() {
                 s.vault
                     .share_existing_meeting(&uid, &contact_uuids)
@@ -443,13 +558,15 @@ pub fn sync_update_shared_meeting(
     segments: &[MirrorSegmentInput],
     summary: Option<&str>,
     summary_edited: bool,
+    ended_at: Option<i64>,
+    complete_transcript: bool,
 ) -> Result<bool, String> {
     let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido".to_string())?;
     with_vault(|s| {
         let Ok(m) = s.vault.meeting(&uid) else {
             return Ok(false);
         };
-        if !s.vault.is_mine(&m) || m.shared_with.is_empty() {
+        if !s.vault.is_mine(&m) || (m.shared_with.is_empty() && m.division.resumes.is_empty()) {
             return Ok(false);
         }
         let mut changed = false;
@@ -457,23 +574,14 @@ pub fn sync_update_shared_meeting(
             s.vault.rename_meeting(&uid, title).map_err(|e| e.to_string())?;
             changed = true;
         }
-        let existing = s.vault.segments(&uid).map_err(|e| e.to_string())?;
-        if existing.len() < segments.len() {
-            let raw: Vec<RawSegment> = segments[existing.len()..]
-                .iter()
-                .map(|seg| RawSegment {
-                    start_ms: seg.start_ms,
-                    end_ms: seg.end_ms,
-                    speaker: seg.speaker.clone(),
-                    text: seg.text.clone(),
-                })
-                .collect();
-            let saved = s.vault.append_transcript(&uid, &raw).map_err(|e| e.to_string())?;
-            if !saved.is_empty() {
-                changed = true;
-            }
+        changed |= reconcile_snapshot(&s.vault, &uid, segments, &[], complete_transcript)?;
+        // A delayed resume never announces Recording. It still needs the new
+        // end time, including a stop for which no more words were recognized.
+        if let Some(at) = ended_at.filter(|at| m.ended_at.is_none_or(|old| *at > old)) {
+            s.vault.finish_recording_at(&uid, false, Vec::new(), at).map_err(|e| e.to_string())?;
+            changed = true;
         }
-        if sync_summary_into_vault(&s.vault, &uid, summary, summary_edited, true)? {
+        if !m.shared_with.is_empty() && sync_summary_into_vault(&s.vault, &uid, summary, summary_edited, true)? {
             changed = true;
         }
         Ok(changed)
@@ -529,14 +637,18 @@ pub fn edit_speakers(
     })
 }
 
-pub fn division_info(meeting_id: &str) -> Result<Option<DivisionInfoDto>, String> {
+pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<DivisionInfoDto>, String> {
     let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido".to_string())?;
     with_vault(|s| {
         let Ok(m) = s.vault.meeting(&uid) else {
             return Ok(None);
         };
         let mine = s.vault.is_mine(&m);
-        let segs = s.vault.segments(&uid).map_err(|e| e.to_string())?;
+        let segs = if metadata_only {
+            Vec::new()
+        } else {
+            s.vault.segments(&uid).map_err(|e| e.to_string())?
+        };
         let participants: Vec<ParticipantDto> = m
             .shared_with
             .iter()
@@ -573,9 +685,13 @@ pub fn division_info(meeting_id: &str) -> Result<Option<DivisionInfoDto>, String
         Ok(Some(DivisionInfoDto {
             meeting_id: m.id.to_string(),
             mine,
+            recording: m.status == MeetingStatus::Recording,
             participants,
             threshold_ms: LONG_PAUSE_MS,
             dismissed: m.division.dismissed.iter().copied().collect(),
+            hidden_echoes: if metadata_only { Vec::new() } else {
+                s.vault.hidden_echoes(&uid).map_err(|e| e.to_string())?.into_iter().collect()
+            },
             resumes,
             pending_split_request,
             segments: segs
@@ -645,6 +761,22 @@ pub fn division_dismiss_split(meeting_id: &str, seq: u32) -> Result<bool, String
     })
 }
 
+// Network awaits release the vault. A new decision to pause must take
+// effect on the next envelope without losing already committed events.
+fn still_enabled(v: &UnlockedVault, identity: &Identity) -> Result<bool, String> {
+    if v.identity().public() != identity.public() {
+        return Err("Cambió la bóveda".into());
+    }
+    Ok(v.settings::<SyncSettings>().map_err(|e| e.to_string())?.sync_enabled)
+}
+
+fn paused_sync(events: Vec<SyncEventDto>, pending: usize) -> SyncTickResult {
+    SyncTickResult {
+        status: SyncStatusDto { online: false, disabled: true, pending, error: None, at: now_ms() },
+        events,
+    }
+}
+
 /// Un ciclo completo de sincronización E2EE contra el relay:
 /// 1) Aplica solicitudes de división pendientes en bóveda.
 /// 2) Envía sobres cifrados de la bandeja de salida (respetando orden por destino).
@@ -675,16 +807,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
     })?;
 
     if !settings.sync_enabled {
-        return Ok(SyncTickResult {
-            status: SyncStatusDto {
-                online: false,
-                disabled: true,
-                pending: 0,
-                error: None,
-                at: now_ms(),
-            },
-            events: Vec::new(),
-        });
+        return Ok(paused_sync(split_events, 0));
     }
     let identity = identity.ok_or_else(|| "Bóveda bloqueada".to_string())?;
     let client = relay_client();
@@ -698,16 +821,32 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
         if failed_dest.contains(&dest) {
             continue;
         }
+        // The snapshot can outlive the contact or even this unlock. Never
+        // dispatch the remaining backlog after disabling sync or unlinking.
+        let Some(pending_here) = with_vault(|s| {
+            if !still_enabled(&s.vault, &identity)? {
+                return Ok(None);
+            }
+            s.vault.outbox_pending(&item.id).map(Some).map_err(|e| e.to_string())
+        })? else {
+            return Ok(paused_sync(split_events, pending));
+        };
+        if !pending_here {
+            pending = pending.saturating_sub(1);
+            continue;
+        }
         match client
             .send(&item.relay_url, &item.mailbox, item.envelope.clone())
             .await
         {
             Ok(()) => {
                 pending = pending.saturating_sub(1);
-                let _ = with_vault(|s| {
-                    let _ = s.vault.outbox_done(&item.id);
-                    Ok(())
-                });
+                with_vault(|s| {
+                    if s.vault.identity().public() != identity.public() {
+                        return Err("Cambió la bóveda".into());
+                    }
+                    s.vault.outbox_done(&item.id).map_err(|e| e.to_string())
+                })?;
             }
             Err(e) => {
                 if !matches!(e, ClientError::RecipientInactive) {
@@ -718,6 +857,9 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
         }
     }
 
+    if !with_vault(|s| still_enabled(&s.vault, &identity))? {
+        return Ok(paused_sync(split_events, pending));
+    }
     let messages = match client.fetch(&settings.relay_url, &identity).await {
         Ok(msgs) => msgs,
         Err(e) => {
@@ -737,11 +879,14 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
     let mut events = split_events;
     let mut slots_to_delete: Vec<(String, String)> = Vec::new();
     for m in messages {
-        let processed = with_vault(|s| {
-            s.vault
-                .process_incoming(&m.data)
-                .map_err(|e| e.to_string())
-        });
+        let Some(processed) = with_vault(|s| {
+            if !still_enabled(&s.vault, &identity)? {
+                return Ok(None);
+            }
+            Ok(Some(s.vault.process_incoming(&m.data)))
+        })? else {
+            return Ok(paused_sync(events, pending));
+        };
         match processed {
             Ok(ev) => {
                 let _ = client.ack(&settings.relay_url, &identity, &m.id).await;
@@ -801,8 +946,10 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
                     }
                 }
             }
+            Err(e) if e.is_transient() => {} // esperar la clave, el corte o la base local
             Err(_) => {
-                // Sobre diferido o inválido; se reintentará en el próximo tick si corresponde.
+                // Un ACK perdido o un sobre inválido no deben bloquear la página siguiente.
+                let _ = client.ack(&settings.relay_url, &identity, &m.id).await;
             }
         }
     }
@@ -834,8 +981,7 @@ mod tests {
         vault::{Incoming, Vault},
     };
 
-    #[test]
-    fn shared_meeting_propagates_resumed_segments_renamed_title_and_edited_summary_e2ee() {
+    fn paired() -> (std::path::PathBuf, UnlockedVault, UnlockedVault, Uuid) {
         let dir = std::env::temp_dir().join(format!("escriba-sync-update-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let dev = [9u8; 32];
@@ -872,6 +1018,332 @@ mod tests {
         }
         let bruno_id = va.contacts().unwrap()[0].id;
 
+        (dir, va, vb, bruno_id)
+    }
+
+    fn deliver(sender: &UnlockedVault, receiver: &UnlockedVault) -> usize {
+        let batch = sender.outbox().unwrap();
+        for item in &batch {
+            assert!(item.envelope.len() <= escriba_relay::MAX_MESSAGE_BYTES);
+            receiver.process_incoming(&item.envelope).unwrap();
+            sender.outbox_done(&item.id).unwrap();
+        }
+        batch.len()
+    }
+
+    #[test]
+    fn live_is_explicit_preserves_order_and_retries_without_duplicate_text() {
+        let (dir, a, b, contact) = paired();
+        let id = Uuid::new_v4();
+        a.ensure_local_meeting_with_id(id, "Sesión", "es", 100, None).unwrap();
+        assert!(a.start_live_share(&id, &[]).is_err());
+        assert!(a.start_live_share(&id, &[Uuid::new_v4()]).is_err());
+        assert!(a.outbox().unwrap().is_empty());
+        assert!(a.meeting(&id).unwrap().shared_with.is_empty());
+        a.start_live_share(&id, &[contact]).unwrap();
+        a.start_live_share(&id, &[contact]).unwrap();
+        assert_eq!(deliver(&a, &b), 1);
+        assert_eq!(b.meeting(&id).unwrap().status, MeetingStatus::Recording);
+        assert!(b.start_live_share(&id, &[b.contacts().unwrap()[0].id]).is_err());
+        assert!(a.start_live_share(&id, &[contact, Uuid::new_v4()]).is_err());
+
+        let early = MirrorSegmentInput { start_ms: 0, end_ms: 300, speaker: Some("me".into()), text: "  Hola  ".into() };
+        let late = MirrorSegmentInput { start_ms: 700, end_ms: 900, speaker: None, text: "Sí".into() };
+        a.append_transcript(&id, &[RawSegment::from(&late)]).unwrap();
+        assert_eq!(deliver(&a, &b), 1);
+        let snapshot = [early.clone(), late.clone()];
+        assert!(append_missing(&a, &id, &snapshot).unwrap());
+        assert!(!append_missing(&a, &id, &snapshot).unwrap());
+        assert_eq!(deliver(&a, &b), 1);
+        let signed = b.segments(&id).unwrap();
+        assert_eq!(signed.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), vec!["Sí", "Hola"]);
+        assert_eq!(signed[0].seq, 0);
+        // Legitimate identical occurrences remain distinct. Renaming a voice does not fork the text.
+        let mut renamed = early.clone();
+        renamed.speaker = Some("Alicia".into());
+        assert!(!append_missing(&a, &id, &[renamed, late.clone()]).unwrap());
+        assert!(append_missing(&a, &id, &[early, late.clone(), late]).unwrap());
+        a.finish_recording_at(&id, false, vec![], 2000).unwrap();
+        assert_eq!(deliver(&a, &b), 2);
+        let received = b.meeting(&id).unwrap();
+        assert_eq!(received.ended_at, Some(2000));
+        assert_eq!(received.status, MeetingStatus::Ended);
+        assert_eq!(b.verify_transcript(&id).unwrap(), 3);
+        a.start_live_share(&id, &[contact]).unwrap();
+        assert_eq!(deliver(&a, &b), 1);
+        assert_eq!(b.meeting(&id).unwrap().status, MeetingStatus::Recording);
+        b.delete_meeting(&id).unwrap();
+        assert!(b.ensure_local_meeting_with_id(id, "Nueva", "es", 100, None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn late_echo_is_hidden_on_both_sides_without_rewriting_a_signed_line() {
+        let (dir, a, b, contact) = paired();
+        let id = Uuid::new_v4();
+        a.ensure_local_meeting_with_id(id, "Sesión", "es", 100, None).unwrap();
+        a.start_live_share(&id, &[contact]).unwrap();
+        let mic = MirrorSegmentInput { start_ms: 20, end_ms: 760, speaker: Some("me".into()), text: "Nos vemos el jueves".into() };
+        let other = MirrorSegmentInput { start_ms: 0, end_ms: 740, speaker: None, text: mic.text.clone() };
+        let lines = a.append_transcript(&id, &[RawSegment::from(&mic), RawSegment::from(&other)]).unwrap();
+        deliver(&a, &b);
+        assert!(b.speaker_notes(&id).unwrap().hidden.is_empty());
+        let echo = lines[0].seq;
+        a.hide_echo_segments(&id, &[echo]).unwrap();
+        a.finish_recording_at(&id, false, vec![], 1_000).unwrap();
+        deliver(&a, &b);
+        assert!(b.speaker_notes(&id).unwrap().hidden.contains(&echo));
+        assert_eq!(b.segments(&id).unwrap(), lines);
+        assert_eq!(b.verify_transcript(&id).unwrap(), 2);
+        assert!(b.set_echo_visibility(&id, Default::default()).is_err());
+        // A delayed title update carrying the previous state may arrive after restoration.
+        a.rename_meeting(&id, "Cambio").unwrap();
+        let old = a.outbox().unwrap().pop().unwrap();
+        a.outbox_done(&old.id).unwrap();
+        assert!(append_missing(&a, &id, &[other, mic]).unwrap());
+        deliver(&a, &b);
+        b.process_incoming(&old.envelope).unwrap();
+        assert!(b.hidden_echoes(&id).unwrap().is_empty());
+        assert_eq!(b.segments(&id).unwrap(), lines);
+        drop((a, b));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn replacement_hides_only_superseded_text_after_completion() {
+        let (dir, a, b, contact) = paired();
+        let id = Uuid::new_v4();
+        a.ensure_local_meeting_with_id(id, "Sesión", "es", 100, None).unwrap();
+        a.start_live_share(&id, &[contact]).unwrap();
+        let old = MirrorSegmentInput { start_ms: 90, end_ms: 300, speaker: None, text: "Hola".into() };
+        let new = MirrorSegmentInput { start_ms: 91, text: "Hola.".into(), ..old.clone() };
+        append_missing(&a, &id, &[old]).unwrap();
+        deliver(&a, &b);
+        let rows = std::slice::from_ref(&new);
+        assert!(reconcile_snapshot(&a, &id, rows, &[], false).unwrap());
+        assert!(a.hidden_echoes(&id).unwrap().is_empty());
+        assert!(reconcile_snapshot(&a, &id, rows, &[], true).unwrap());
+        a.finish_recording_at(&id, false, vec![], 1_000).unwrap();
+        deliver(&a, &b);
+        for client in [&a, &b] {
+            assert_eq!(client.verify_transcript(&id).unwrap(), 2);
+            assert_eq!(client.hidden_echoes(&id).unwrap(), [0].into_iter().collect());
+        }
+        let revised = [MirrorSegmentInput { text: "Hola!".into(), ..new }];
+        assert!(reconcile_snapshot(&a, &id, &revised, &[], true).unwrap());
+        assert!(!reconcile_snapshot(&a, &id, &revised, &[], true).unwrap());
+        deliver(&a, &b);
+        assert_eq!(b.hidden_echoes(&id).unwrap(), [0, 1].into_iter().collect());
+        assert_eq!(b.segments(&id).unwrap()[2].text, "Hola!");
+        drop((a, b));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn final_echo_tags_only_affect_matching_mic_lines_even_if_close_arrives_first() {
+        let (dir, a, b, contact) = paired();
+        let id = Uuid::new_v4();
+        a.ensure_local_meeting_with_id(id, "Sesión", "es", 100, None).unwrap();
+        a.start_live_share(&id, &[contact]).unwrap();
+        deliver(&a, &b);
+        let mic = MirrorSegmentInput { start_ms: 100, end_ms: 900, speaker: Some("me".into()), text: "Lo vemos mañana".into() };
+        let other = MirrorSegmentInput { speaker: None, ..mic.clone() };
+        let lines = a.append_transcript(&id, &[RawSegment::from(&mic), RawSegment::from(&other)]).unwrap();
+        let tag = (100, 900, escriba_core::crypto::sha256(&[mic.text.as_bytes()]));
+        let unrelated = (90, 300, [7; 32]);
+        let visible = std::slice::from_ref(&other);
+        assert!(reconcile_snapshot(&a, &id, visible, &[tag, unrelated], true).unwrap());
+        assert!(!reconcile_snapshot(&a, &id, visible, &[tag], true).unwrap());
+        a.finish_recording_at(&id, false, vec![], 1_000).unwrap();
+        let batch = a.outbox().unwrap();
+        assert_eq!(batch.len(), 2);
+        for item in batch.iter().rev() {
+            b.process_incoming(&item.envelope).unwrap();
+            a.outbox_done(&item.id).unwrap();
+        }
+        assert_eq!(b.hidden_echoes(&id).unwrap(), [lines[0].seq].into_iter().collect());
+        assert_eq!(b.segments(&id).unwrap(), lines);
+        assert!(!append_missing(&a, &id, visible).unwrap());
+        assert!(append_missing(&a, &id, &[other, mic]).unwrap());
+        deliver(&a, &b);
+        assert!(b.hidden_echoes(&id).unwrap().is_empty());
+        assert_eq!(b.verify_transcript(&id).unwrap(), 2);
+        drop((a, b));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn mic_echo_cannot_consume_the_last_remote_phrase_when_both_timestamps_match() {
+        let (dir, a, b, contact) = paired();
+        let id = Uuid::new_v4();
+        a.ensure_local_meeting_with_id(id, "Sesión", "es", 100, None).unwrap();
+        a.start_live_share(&id, &[contact]).unwrap();
+        let mic = MirrorSegmentInput { start_ms: 0, end_ms: 750, speaker: Some("me".into()), text: "El jueves".into() };
+        let other = MirrorSegmentInput { speaker: Some("Bruno".into()), ..mic.clone() };
+        let echo = a.append_transcript(&id, &[RawSegment::from(&mic)]).unwrap()[0].seq;
+        deliver(&a, &b);
+        let tags = [(0, 750, escriba_core::crypto::sha256(&[mic.text.as_bytes()]))];
+        let final_rows = [other];
+        assert!(reconcile_snapshot(&a, &id, &final_rows, &tags, true).unwrap());
+        assert!(!reconcile_snapshot(&a, &id, &final_rows, &tags, true).unwrap());
+        a.finish_recording_at(&id, false, vec![], 1_000).unwrap();
+        deliver(&a, &b);
+        assert_eq!(b.hidden_echoes(&id).unwrap(), [echo].into_iter().collect());
+        assert_eq!(b.verify_transcript(&id).unwrap(), 2);
+        assert_eq!(b.segments(&id).unwrap()[1].speaker.as_deref(), Some("Bruno"));
+        drop((a, b));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_split_before_or_after_close_keeps_the_echoes_in_their_own_session() {
+        for split_first in [true, false] {
+            let (dir, a, b, contact) = paired();
+            let id = Uuid::new_v4();
+            a.ensure_local_meeting_with_id(id, "Sesión", "es", 100, None).unwrap();
+            a.start_live_share(&id, &[contact]).unwrap();
+            let lines = (0..4).map(|i| RawSegment {
+                start_ms: i * 1000, end_ms: i * 1000 + 900,
+                speaker: Some("me".into()), text: format!("Línea {i}"),
+            }).collect::<Vec<_>>();
+            a.append_transcript(&id, &lines).unwrap();
+            deliver(&a, &b);
+            a.hide_echo_segments(&id, &[1, 3]).unwrap();
+            a.finish_recording_at(&id, false, vec![], 5100).unwrap();
+            let close = a.outbox().unwrap().pop().unwrap();
+            a.outbox_done(&close.id).unwrap();
+            if !split_first {
+                b.process_incoming(&close.envelope).unwrap();
+            }
+            let child = a.split_meeting(&id, 2).unwrap();
+            for item in a.sync_outbox().unwrap() {
+                b.process_incoming(&item.envelope).unwrap();
+                a.outbox_done(&item.id).unwrap();
+            }
+            if split_first {
+                b.process_incoming(&close.envelope).unwrap();
+            }
+            deliver(&b, &a);
+            deliver(&a, &b);
+            for v in [&b, &a] {
+                assert_eq!(v.hidden_echoes(&id).unwrap(), [1].into_iter().collect());
+                assert_eq!(v.hidden_echoes(&child).unwrap(), [3].into_iter().collect());
+                assert_eq!(v.verify_transcript(&id).unwrap(), 2);
+                assert_eq!(v.verify_transcript(&child).unwrap(), 2);
+            }
+            drop((a, b));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn delayed_resume_remembers_the_pause_without_announcing_or_sending_it() {
+        let (dir, a, b, contact) = paired();
+        let id = Uuid::new_v4();
+        a.ensure_local_meeting_with_id(id, "Sesión", "es", 100, Some(500)).unwrap();
+        let line = RawSegment { start_ms: 0, end_ms: 200, speaker: None, text: "Antes".into() };
+        a.append_transcript(&id, &[line]).unwrap();
+        a.share_existing_meeting(&id, &[contact]).unwrap();
+        deliver(&a, &b);
+        a.remember_pause(&id, 500, 10_000).unwrap();
+        assert!(a.meeting(&id).unwrap().division.resumes.is_empty());
+        a.remember_pause(&id, 500, 2_000_500).unwrap();
+        assert!(a.outbox().unwrap().is_empty());
+        assert!(b.meeting(&id).unwrap().division.resumes.is_empty());
+        let line = RawSegment { start_ms: 201, end_ms: 400, speaker: None, text: "Después".into() };
+        a.append_transcript(&id, &[line]).unwrap();
+        a.finish_recording_at(&id, false, vec![], 2_001_000).unwrap();
+        deliver(&a, &b);
+        assert_eq!(b.meeting(&id).unwrap().division.resumes[&1].pause_ms(), 2_000_000);
+        b.dismiss_split(&id, 1).unwrap();
+        assert!(b.meeting(&id).unwrap().division.dismissed.contains(&1));
+        assert!(a.meeting(&id).unwrap().division.dismissed.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_interrupted_transcript_stays_partial_for_live_and_late_readers() {
+        let (dir, a, b, contact) = paired();
+        for live in [true, false] {
+            let recipients = if live { vec![contact] } else { Vec::new() };
+            let id = a.create_meeting("Prueba", "es", &recipients).unwrap().id;
+            a.start_meeting(&id).unwrap();
+            deliver(&a, &b);
+            a.append_transcript(&id, &[RawSegment { start_ms: 0, end_ms: 200, speaker: None, text: "Inicio".into() }]).unwrap();
+            a.finish_recording(&id, true).unwrap();
+            if !live {
+                a.share_existing_meeting(&id, &[contact]).unwrap();
+            }
+            deliver(&a, &b);
+            let saved = b.meeting(&id).unwrap();
+            assert!(saved.partial_transcript);
+            assert_eq!(saved.status, MeetingStatus::Ended);
+            assert_eq!(b.verify_transcript(&id).unwrap(), 1);
+        }
+        drop((a, b));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pausing_a_batch_preserves_committed_changes_and_unsent_messages() {
+        let (dir, a, b, contact) = paired();
+        let m = a.create_meeting("Prueba", "es", &[contact]).unwrap();
+        let snapshot = a.sync_outbox().unwrap();
+        assert!(!snapshot.is_empty());
+        assert!(still_enabled(&a, a.identity()).unwrap());
+        assert!(still_enabled(&a, b.identity()).is_err());
+        a.save_settings(&SyncSettings { sync_enabled: false, ..Default::default() }).unwrap();
+        assert!(!still_enabled(&a, a.identity()).unwrap());
+        let result = paused_sync(vec![SyncEventDto::MeetingUpdated { meeting_id: m.id.to_string() }], snapshot.len());
+        assert!(result.status.disabled && !result.status.online && result.status.error.is_none());
+        assert_eq!(result.events.len(), 1);
+        a.save_settings(&SyncSettings::default()).unwrap();
+        assert!(still_enabled(&a, a.identity()).unwrap());
+        assert!(snapshot.iter().all(|x| a.outbox_pending(&x.id).unwrap()));
+        drop((a, b));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unlink_cancels_pending_live_envelopes_even_if_already_selected() {
+        let (dir, a, _, contact) = paired();
+        let id = Uuid::new_v4();
+        a.ensure_local_meeting_with_id(id, "Sesión", "es", 100, None).unwrap();
+        a.start_live_share(&id, &[contact]).unwrap();
+        let queued = a.outbox().unwrap();
+        assert!(!queued.is_empty());
+        assert!(queued.iter().all(|item| a.outbox_pending(&item.id).unwrap()));
+        a.delete_contact(&contact).unwrap();
+        assert!(queued.iter().all(|item| !a.outbox_pending(&item.id).unwrap()));
+        assert!(a.meeting(&id).unwrap().shared_with.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn long_history_is_chunked_and_keeps_each_signed_name() {
+        let (dir, a, b, contact) = paired();
+        let id = Uuid::new_v4();
+        a.ensure_local_meeting_with_id(id, "Larga", "es", 100, None).unwrap();
+        let lines: Vec<_> = (0..800u64).map(|i| RawSegment {
+            start_ms: i * 5000,
+            end_ms: i * 5000 + 4500,
+            speaker: None,
+            text: format!("{i} {}", if i < 400 { "Prueba. ".repeat(75) } else { "\"frase\"\n".repeat(120) }),
+        }).collect();
+        let names: Vec<_> = (0..lines.len()).map(|i| Some(format!("Contacto {i}"))).collect();
+        a.append_recording(&id, &lines, &names).unwrap();
+        a.start_live_share(&id, &[contact]).unwrap();
+        assert!(deliver(&a, &b) > 2);
+        assert_eq!(b.verify_transcript(&id).unwrap(), lines.len());
+        let notes = b.speaker_notes(&id).unwrap();
+        assert_eq!(notes.call_names.len(), names.len());
+        assert_eq!(notes.call_names[&799], "Contacto 799");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shared_meeting_propagates_resumed_segments_renamed_title_and_edited_summary_e2ee() {
+        let (dir, va, vb, bruno_id) = paired();
         // 1) Alicia crea sesión por UUID, agrega 2 segmentos + resumen v1 y comparte con Bruno.
         let mid = Uuid::new_v4();
         va.ensure_local_meeting_with_id(mid, "Sesión 1", "es", 1_000, Some(5_000)).unwrap();

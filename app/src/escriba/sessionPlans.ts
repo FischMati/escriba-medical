@@ -1,6 +1,8 @@
 import type { Store } from '../main/store'
 import type { EscribaNativeBridge } from './bridge'
 
+const INACTIVE_MS = 5 * 60_000
+
 type Request = { meeting_id: string; contact_id: string; previous_title: string; title: string }
 type Planned = { meeting_id: string; contact_id: string }
 
@@ -9,6 +11,10 @@ type Planned = { meeting_id: string; contact_id: string }
 export class SessionPlans {
   constructor(private store: Store, private bridge: () => EscribaNativeBridge) {
     store.db.exec(`
+      CREATE TABLE IF NOT EXISTS medical_incoming (
+        meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+        last_update INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS medical_plans (
         meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
         contact_id TEXT NOT NULL
@@ -28,6 +34,29 @@ export class SessionPlans {
     `)
   }
 
+  // Silence cannot tell us whether the recorder is still there. Retire
+  // the live indicator, never synthesize a signed close. Resume on new data.
+  incomingSource(id: string, recording: boolean, changed: boolean, now = Date.now()) {
+    const db = this.store.db
+    if (!recording) {
+      db.prepare('DELETE FROM medical_incoming WHERE meeting_id=?').run(id)
+      return 'escriba-vault'
+    }
+    const last = db.prepare('SELECT last_update FROM medical_incoming WHERE meeting_id=?').get(id)
+    if (changed || !last) {
+      db.prepare('INSERT OR REPLACE INTO medical_incoming VALUES (?,?)').run(id, now)
+      return 'escriba-live'
+    }
+    return now - Number(last.last_update) >= INACTIVE_MS ? 'escriba-idle' : 'escriba-live'
+  }
+
+  expireIncoming(now = Date.now()) {
+    const rows = this.store.db.prepare(`SELECT meeting_id FROM medical_incoming
+      JOIN meetings ON meetings.id=meeting_id WHERE source='escriba-live' AND last_update<=?`).all(now - INACTIVE_MS)
+    for (const row of rows) this.store.updateMeeting(String(row.meeting_id), { source: 'escriba-idle' })
+    return rows.length > 0
+  }
+
   private active(id: string) {
     return this.bridge().contactsList().some(c => c.id === id && c.status === 'active')
   }
@@ -44,7 +73,7 @@ export class SessionPlans {
       this.store.db.prepare('DELETE FROM medical_plans WHERE meeting_id=?').run(id)
       return
     }
-    const info = this.bridge().divisionInfo(id)
+    const info = this.bridge().divisionInfo(id, true)
     if (!['recording', 'prepared'].includes(m.state) || (info && (!info.mine || info.participants.length)) || !this.active(contact)) {
       throw new Error('No se pudo vincular esta grabación. Revisá la sesión y el contacto.')
     }
@@ -57,7 +86,7 @@ export class SessionPlans {
     const m = this.store.meeting(id)
     if (!m || m.trashedAt != null || m.state === 'recording' || m.state === 'prepared' ||
       m.transcriptionPending || !this.store.segments(id).length || !this.active(contact)) return false
-    const info = this.bridge().divisionInfo(id)
+    const info = this.bridge().divisionInfo(id, true)
     if (info && (!info.mine || info.participants.some(p => p.id !== contact))) return false
     if (!info?.participants.some(p => p.id === contact)) share(id, [contact])
     this.plan(id, null)
@@ -76,9 +105,9 @@ export class SessionPlans {
   // Un cambio del destinatario viaja como pedido al autor. Solo su
   // actualización firmada confirma el título o resuelve un conflicto.
   propose(id: string, title: string) {
-    const info = this.bridge().divisionInfo(id)
+    const info = this.bridge().divisionInfo(id, true)
     if (!info || info.mine) return
-    const previous = this.bridge().vaultExportLegacySessions().find(s => s.id === id)?.title
+    const previous = this.bridge().vaultExportLegacySessions([id], true).find(s => s.id === id)?.title
     const contact = info.participants[0]?.id
     if (previous === undefined || !contact || !this.active(contact) || info.participants.length !== 1) {
       throw new Error('El contacto ya no está vinculado.')
@@ -106,7 +135,7 @@ export class SessionPlans {
     const requests = db.prepare(`SELECT p.* FROM medical_pending_titles p LEFT JOIN medical_title_sent s USING(meeting_id)
       WHERE s.sent_at IS NULL OR s.sent_at<?`).all(Date.now() - 86400000) as Request[]
     if (!requests.length) return changed
-    const sessions = this.bridge().vaultExportLegacySessions()
+    const sessions = this.bridge().vaultExportLegacySessions(requests.map(p => p.meeting_id))
     for (const p of requests) {
       const id = p.meeting_id
       const m = this.store.meeting(id)

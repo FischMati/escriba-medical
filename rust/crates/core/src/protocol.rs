@@ -79,6 +79,11 @@ pub enum Body {
         status: MeetingStatus,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         long_resumes: Vec<(u32, crate::division::Resume)>,
+        /// Complete visibility from the recorder. Older clients omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hidden_echoes: Option<Vec<u32>>,
+        #[serde(default)]
+        partial_transcript: bool,
     },
     Segments {
         meeting_id: Uuid,

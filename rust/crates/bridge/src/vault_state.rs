@@ -331,6 +331,7 @@ pub struct LegacySegmentExport {
 pub struct LegacyMeetingExport {
     pub speaker_revision: u64,
     pub split_count: usize,
+    pub cuts: Vec<escriba_core::division::Cut>,
     pub id: String,
     pub title: String,
     pub started_at: i64,
@@ -340,15 +341,40 @@ pub struct LegacyMeetingExport {
     pub summary_edited: bool,
     pub has_audio: bool,
     pub is_mine: bool,
+    pub recording: bool,
+    pub partial: bool,
     pub segments: Vec<LegacySegmentExport>,
 }
 
-pub fn export_legacy_sessions() -> Result<Vec<LegacyMeetingExport>, String> {
+pub fn export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: bool) -> Result<Vec<LegacyMeetingExport>, String> {
     with_vault(|s| {
         let v = &s.vault;
-        let meetings = v.meetings().map_err(|e| e.to_string())?;
+        let meetings = if let Some(ids) = ids {
+            let mut selected = Vec::with_capacity(ids.len());
+            for id in ids {
+                let id = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+                match v.meeting(&id) {
+                    Ok(m) => selected.push(m),
+                    Err(escriba_core::Error::NotFound(_)) => continue,
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            selected
+        } else {
+            v.meetings().map_err(|e| e.to_string())?
+        };
         let mut out = Vec::with_capacity(meetings.len());
         for m in meetings {
+            let is_mine = v.is_mine(&m);
+            let recorder = if is_mine {
+                "me".to_owned()
+            } else {
+                m.shared_with.iter().filter_map(|cid| v.contact(cid).ok())
+                    .find(|c| c.identity.sign_pk == m.owner)
+                    .map(|c| c.display_name)
+                    .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("me"))
+                    .unwrap_or_else(|| "Quien grabó".into())
+            };
             let raw_segs = v.segments(&m.id).map_err(|e| e.to_string())?;
             let notes = v.speaker_notes(&m.id).unwrap_or_default();
             let aliases = escriba_core::speakers::voice_aliases(
@@ -362,7 +388,7 @@ pub fn export_legacy_sessions() -> Result<Vec<LegacyMeetingExport>, String> {
                         || sp.eq_ignore_ascii_case("yo")
                         || sp.eq_ignore_ascii_case("mic")
                 });
-                let track = if is_me { "me" } else { "them" }.to_string();
+                let track = if is_mine && is_me { "me" } else { "them" }.to_string();
                 // Las correcciones viajan separadas del texto firmado y de la pista de audio.
                 let reading = notes.reading(seg, &aliases);
                 let corrected = notes.turns.contains_key(&seg.seq)
@@ -379,7 +405,7 @@ pub fn export_legacy_sessions() -> Result<Vec<LegacyMeetingExport>, String> {
                 } else if corrected {
                     reading.first().map(|t| t.label.to_owned())
                 } else if is_me {
-                    Some("me".to_owned())
+                    Some(recorder.clone())
                 } else {
                     notes.call_names.get(&seg.seq).cloned().or_else(|| {
                         seg.speaker.as_ref().map(|v| aliases.get(v).unwrap_or(v).clone())
@@ -397,19 +423,28 @@ pub fn export_legacy_sessions() -> Result<Vec<LegacyMeetingExport>, String> {
                     hidden,
                 });
             }
-            let summaries = v.summaries(&m.id).unwrap_or_default();
-            let selected_id = v.selected_summary(&m.id).ok().flatten();
-            let latest_summary = selected_id
-                .and_then(|sid| summaries.iter().find(|x| x.id == sid).cloned())
-                .or_else(|| summaries.into_iter().max_by_key(|x| x.created_at));
-            let has_audio = v
-                .meeting_audio_info(&m.id)
-                .map(|info| !info.clips.is_empty())
-                .unwrap_or(false);
-            let is_mine = v.is_mine(&m);
+            // Incremental transcript events for an existing receiver must not
+            // decrypt the summary archive or scan audio clips on every line.
+            let (latest_summary, has_audio) = if transcript_only {
+                (None, false)
+            } else {
+                let summaries = v.summaries(&m.id).unwrap_or_default();
+                let selected_id = v.selected_summary(&m.id).ok().flatten();
+                let latest_summary = selected_id
+                    .and_then(|sid| summaries.iter().find(|x| x.id == sid).cloned())
+                    .or_else(|| summaries.into_iter().max_by_key(|x| x.created_at));
+                let has_audio = v
+                    .meeting_audio_info(&m.id)
+                    .map(|info| !info.clips.is_empty())
+                    .unwrap_or(false);
+                (latest_summary, has_audio)
+            };
             out.push(LegacyMeetingExport {
+                recording: m.status == escriba_core::model::MeetingStatus::Recording,
+                partial: m.partial_transcript,
                 speaker_revision: notes.revision,
                 split_count: m.division.cuts.len(),
+                cuts: m.division.cuts,
                 id: m.id.to_string(),
                 title: m.title,
                 started_at: m.started_at.unwrap_or(m.created_at),

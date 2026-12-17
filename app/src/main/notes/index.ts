@@ -1,3 +1,4 @@
+import { incomingTranscriptOpen } from '../../shared/transcription'
 import { attendeeMembership as stamp, sameAttendeeMembership } from '../../shared/people'
 import type { Meeting, Store } from '../store'
 import type { NotesModel } from './model'
@@ -25,6 +26,8 @@ export function hookNotes(p: {
   model: Pick<NotesModel, 'llm'> & Partial<Pick<NotesModel, 'needsLoad'>>
   /** Windows and Linux: say when the notes wait for the model to load (a Mac shows what it always did) */
   showLoading?: boolean
+  /** Medical notes and titles may be shared later. Keep Mis notas out of both prompts. */
+  privateNotes?: boolean
   /** the recording's files and transcript are final */
   transcribed: (id: string) => Promise<void>
   /** the names from the call are on its lines (callNames) */
@@ -128,9 +131,9 @@ export function hookNotes(p: {
    */
   const write = async (id: string, signal: AbortSignal, quiet = false, note?: string) => {
     const m = p.store.meeting(id)
-    if (!m || m.state === 'recording' || resuming.has(id)) return
+    if (!m || m.state === 'recording' || incomingTranscriptOpen(m.source) || resuming.has(id)) return
     const was = currentNotes(id)
-    const mine = was.mine
+    const mine = p.privateNotes ? '' : was.mine
     const segments = p.store.segments(id)
     // nothing said and nothing typed: there is nothing to write up
     if (!segments.length && !mine.trim()) { if (!quiet) finish(m, 'empty'); return }
@@ -207,7 +210,8 @@ export function hookNotes(p: {
       const me = p.me?.() ?? ''
       const n = currentNotes(id)
       // shortcut: title-only refreshes read the first 6000 characters; expand if long notes need later context.
-      const context = (n.enhanced ?? n.mine).slice(0, 6000)
+      const context = (n.enhanced ?? (p.privateNotes ? '' : n.mine)).slice(0, 6000)
+      if (!ask && !context.trim()) return
       const t = cleanTitle(await (ask ? ask(llm) : llm.chat(`${titlePrompt(p.summaryLanguage?.() ? '' : languageName(m.language ?? p.language(id)), me, m.attendees)}\n\nNotes:\n${context}`,
         () => {}, { maxTokens: 40, temperature: 0.3 })), me)
       // renamed or people changed while it was asked for: discard the obsolete answer.
@@ -234,6 +238,7 @@ export function hookNotes(p: {
 
   const queueWrite = (id: string, note?: string, allowPartial = false) => {
     const meeting = p.store.meeting(id)
+    if (incomingTranscriptOpen(meeting?.source)) return Promise.resolve()
     if (meeting?.transcriptionPending && (meeting.transcriptionDeferred || meeting.transcriptionState || meeting.source==='audio-file') && !allowPartial) return Promise.resolve()
     console.info('NOTES', `queued the notes of ${id}`)
     stopped.delete(id)
@@ -263,7 +268,7 @@ export function hookNotes(p: {
   async function suggestTitle(id: string, expected: string): Promise<string | null> {
     const eligible = () => {
       const m = p.store.meeting(id)
-      return m && (m.state === 'done' || m.state === 'stopped') && m.trashedAt == null
+      return m && !incomingTranscriptOpen(m.source) && (m.state === 'done' || m.state === 'stopped') && m.trashedAt == null
         && m.title === expected && !m.transcriptionPending && !resuming.has(id) && !live.has(id) ? m : null
     }
     if (!eligible()) return null

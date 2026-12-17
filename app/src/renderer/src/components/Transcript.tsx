@@ -1,3 +1,4 @@
+import { SessionPause, useSessionPauses } from '../escriba/SessionPause'
 import { InlineError, ReadError } from './InlineError'
 import { TranscriptionNotice, type TranscriptNotice } from './Transcription'
 import {transcriptReplacement} from '../../../shared/transcriptReplacement'
@@ -182,8 +183,8 @@ const Row = memo(function Row({ line: l, focused, name, playing, playable, focus
  * The meeting's transcript: each turn carries who said it, following new lines
  * while it records; after the meeting a line plays from that moment, and the player sits at the bottom. The header searches it.
  */
-export function Transcript({ id, notice, processing=false, replacing=false, recording, inline = false, active = true, onClose, focus, toolbar }: {
-  id: string; notice?: TranscriptNotice; processing?:boolean; replacing?:boolean; recording: boolean; inline?: boolean; active?: boolean; toolbar?: HTMLElement | null; onClose?: () => void
+export function Transcript({ id, notice, receiving=false, processing=false, replacing=false, recording, inline = false, active = true, onClose, focus, toolbar }: {
+  id: string; receiving?: boolean; notice?: TranscriptNotice; processing?:boolean; replacing?:boolean; recording: boolean; inline?: boolean; active?: boolean; toolbar?: HTMLElement | null; onClose?: () => void
   /** a line to show and mark (an answer's source): ms into the meeting; seq: each time it is asked for */
   focus?: { ms: number; match?: string; seq: number }
 }) {
@@ -194,6 +195,7 @@ export function Transcript({ id, notice, processing=false, replacing=false, reco
   // the mic's copy of the call (hidden as an echo) never shows
   const timeline = useMemo(() => echoRuns(withLive(allLines, liveSaid)).filter(run => !run.echo), [allLines, liveSaid])
   const lines = useMemo(() => echoRuns(allLines).filter(run => !run.echo).flatMap(run => run.lines), [allLines])
+  const pauses = useSessionPauses(id, loaded && !recording && !processing && !replacing, lines.length)
   const [finding, setFinding] = useState(false)
   // a long recording draws its latest lines; the earlier ones on request (recentRuns)
   const [showAll, setShowAll] = useState(false)
@@ -411,19 +413,22 @@ export function Transcript({ id, notice, processing=false, replacing=false, reco
           {empty && <li data-testid="transcript-empty" className="note-empty empty-state">
             <div className="empty-state-content">
               <div className="empty-tile"><AudioLines size={28} aria-hidden="true" /></div>
-              {noticeContent ?? t('Nothing heard yet.')}
+              {receiving ? 'Las primeras frases van a aparecer acá en cuanto se transcriban.' : noticeContent ?? t('Nothing heard yet.')}
             </div>
           </li>}
           {drawn.earlier > 0 && <li className="flex justify-center"><button data-testid="transcript-earlier" onClick={() => { visibility.current?.programmatic(); stick.current = false; setShowAll(true) }} className="ghost-btn">{t('Show earlier lines')}</button></li>}
           {drawn.runs.map(run => <Fragment key={run.rowKey}>
-            {turns(run.lines).map((turn, i, groups) => {
+            {turns(run.lines, pauses).map((turn, i, groups) => {
             // the person's own lines; another voice in a room (told apart on the mic) is drawn like the other side of a call
             const first = turn[0], me = isMine(first)
             const color = me || !('speakerColor' in first) ? undefined : first.speakerColor
             // a name comes with the first final line; until then its place is kept, so nothing moves when it shows
             const named = turn.some((x) => !('live' in x))
+            const pause = pauses.get(first.startMs)
             return (
-              <li key={transcriptRowKey(first.track, groups[i - 1]?.at(-1))} data-testid="transcript-turn" data-track={first.track} className={`transcript-turn flex flex-col gap-[5px] ${me ? 'items-end' : 'items-start'}`}>
+              <Fragment key={transcriptRowKey(first.track, groups[i - 1]?.at(-1))}>
+              {pause && <SessionPause id={id} pause={pause} />}
+              <li data-testid="transcript-turn" data-track={first.track} className={`transcript-turn flex flex-col gap-[5px] ${me ? 'items-end' : 'items-start'}`}>
                 {/* the other side's name heads their turn; the mic's side needs none, its bubbles sit at the end */}
                 <p className={me ? 'sr-only' : 'turn-head flex items-baseline gap-2 px-1 text-xs'}>
                   <span data-testid="transcript-who" data-color={color} data-folder-color={color === undefined ? undefined : SPEAKER_COLORS[color]} className={`line-who font-medium ${me ? '' : 'text-muted'} ${named ? 'name-in' : 'invisible'}`}>{who(first)}</span>
@@ -444,6 +449,7 @@ export function Transcript({ id, notice, processing=false, replacing=false, reco
                   </p>
                 ))}
               </li>
+              </Fragment>
             )
           })}</Fragment>)}
         </ol></ScrollFade>

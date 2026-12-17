@@ -82,7 +82,7 @@ export function ContactsPage() {
           setFlow({ step: 'choice' })
         }}><Plus size={15} />Agregar contacto</button>}
       </div>
-      {!flow && <p className="directory-intro">Elegí con quién sincronizar cada sesión al grabar. Vincular un contacto mantiene privadas tus otras sesiones.</p>}
+      {!flow && <p className="directory-intro">Al grabar, elegí si querés compartir la transcripción en vivo o al terminar. Vincular un contacto deja tus otras sesiones privadas.</p>}
       {contacts.length > 5 && !flow && <input className="directory-search" type="search" aria-label="Buscar contacto" placeholder="Buscar contacto" value={query} onChange={e => setQuery(e.target.value)} />}
       {flow && (
         <div className="escriba-list-item escriba-stack">

@@ -29,6 +29,15 @@ impl Waiting {
 }
 
 impl UnlockedVault {
+    pub fn set_local_capture(&self, id: Uuid, active: bool) {
+        let mut captures = self.local_captures.borrow_mut();
+        if active {
+            captures.insert(id);
+        } else {
+            captures.remove(&id);
+        }
+    }
+
     pub fn split_request_view(&self, source: &Uuid) -> Result<Option<SplitRequestView>> {
         Ok(self
             .get::<Outgoing>(OUTGOING, &source.to_string())?
@@ -159,7 +168,7 @@ impl UnlockedVault {
         for s in pair {
             verify_segment(&source, s)?;
         }
-        if source.status == MeetingStatus::Recording {
+        if source.status == MeetingStatus::Recording || self.local_captures.borrow().contains(&source.id) {
             let waiting = Waiting {
                 contact: contact.id,
                 request: request.clone(),
@@ -183,7 +192,7 @@ impl UnlockedVault {
         for waiting in self.list::<Waiting>(WAITING)? {
             let tx = self.conn.unchecked_transaction()?;
             let source = waiting.request.source;
-            if self
+            if self.local_captures.borrow().contains(&source) || self
                 .get::<Meeting>("meeting", &source.to_string())?
                 .is_some_and(|m| m.status == MeetingStatus::Recording)
             {

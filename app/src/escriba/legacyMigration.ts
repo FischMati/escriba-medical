@@ -19,6 +19,11 @@ function normalizeLanguage(lang: string | undefined): string | null {
   return LANG_CODE_TO_WHISPER[low] ?? LANG_CODE_TO_WHISPER[low.split('-')[0]] ?? low
 }
 
+export const localSegment = (meetingId: string, s: LegacyMeetingExport['segments'][number]) => ({
+  meetingId, track: s.track, startMs: s.startMs, endMs: s.endMs, text: s.text, speaker: s.speaker,
+  ...(s.hidden ? { hidden: true } : {}),
+})
+
 export type LegacyImportResult = {
   importedMeetings: number
   skippedMeetings: number
@@ -36,8 +41,8 @@ export async function importLegacySessionsIntoStore(
   meetingsDir: string,
   bridge: Pick<EscribaNativeBridge, 'vaultExportLegacySessions' | 'vaultExportLegacyAudioEnc'> = loadEscribaBridge(),
   onExisting?: (store: Store, m: LegacyMeetingExport) => void,
+  sessions: LegacyMeetingExport[] = bridge.vaultExportLegacySessions(),
 ): Promise<LegacyImportResult> {
-  const sessions: LegacyMeetingExport[] = bridge.vaultExportLegacySessions()
   let importedMeetings = 0
   let skippedMeetings = 0
   let importedAudio = 0
@@ -58,31 +63,20 @@ export async function importLegacySessionsIntoStore(
       continue
     }
 
-    const lang = normalizeLanguage(m.language)
-    store.db
-      .prepare(
-        `INSERT INTO meetings (id, title, started_at, ended_at, event_id, app, attendees, state, language, title_source, source)
-         VALUES (?, ?, ?, ?, NULL, NULL, '[]', 'done', ?, 'user', 'escriba-vault')`,
-      )
-      .run(m.id, m.title || 'Sesión', m.startedAt, m.endedAt ?? m.startedAt, lang)
-
-    if (m.segments.length > 0) {
-      store.addSegments(
-        m.segments.map((s) => ({
-          meetingId: m.id,
-          track: s.track === 'me' ? 'me' : 'them',
-          startMs: s.startMs,
-          endMs: s.endMs,
-          text: s.text,
-          speaker: s.speaker,
-          ...(s.hidden ? { hidden: true } : {}),
-        })),
-      )
-    }
-
-    if (m.summary && m.summary.trim()) {
-      store.setNotes(m.id, { enhanced: m.summary, edited: m.summaryEdited })
-    }
+    // A half-imported meeting would be skipped on next unlock. Commit its card,
+    // transcript and note together, before exporting the optional audio.
+    store.writeAtomically(() => {
+      const receiving = m.isMine === false && !!m.recording
+      store.createMeeting({
+        title: m.title || 'Sesión', startedAt: m.startedAt,
+        endedAt: receiving ? null : m.endedAt ?? m.startedAt,
+        eventId: null, app: null, attendees: [], state: 'done',
+        language: normalizeLanguage(m.language), titleSource: 'user',
+        source: receiving ? 'escriba-live' : 'escriba-vault',
+      }, m.id)
+      if (m.segments.length) store.addSegments(m.segments.map(s => localSegment(m.id, s)))
+      if (m.summary?.trim()) store.setNotes(m.id, { enhanced: m.summary, edited: m.isMine !== false && m.summaryEdited })
+    })
 
     if (m.hasAudio) {
       const destDir = join(meetingsDir, m.id)

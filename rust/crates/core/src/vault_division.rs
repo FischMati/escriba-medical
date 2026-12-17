@@ -84,6 +84,20 @@ impl UnlockedVault {
         for cid in &recipients {
             self.queue_shared_split(&self.contact(cid)?, &split)?;
         }
+        // The split supersedes the source close if they arrive out of order.
+        // Re-announce the current visibility. The child's normal delivery
+        // dependency holds its update until the peer acknowledges the split.
+        if !recipients.is_empty() {
+            for id in [split.source, split.child] {
+                let hidden = self.hidden_echoes(&id)?;
+                if !hidden.is_empty() {
+                    let update = Self::meeting_update(&self.meeting(&id)?, &hidden);
+                    for cid in &recipients {
+                        self.queue(&self.contact(cid)?, update.clone())?;
+                    }
+                }
+            }
+        }
         Ok(split.child)
     }
 
@@ -291,14 +305,21 @@ impl UnlockedVault {
             .collect();
         let right: Vec<_> = moved.iter().collect();
         let mut left_notes = partition_notes(&notes, &aliases, &left);
-        let right_notes = partition_notes(&notes, &aliases, &right);
+        let mut right_notes = partition_notes(&notes, &aliases, &right);
+        // Closing a later recording may precede delivery of its last lines.
+        (right_notes.hidden, left_notes.hidden) = notes.hidden.iter().copied().partition(|&seq| in_tail(seq));
         // Un nombre guardado a mano puede no tener aún un turno asignado.
         for (voice, name) in &notes.names {
             if !right_notes.names.contains_key(voice) {
                 left_notes.names.insert(voice.clone(), name.clone());
             }
         }
-        if left_notes.names != notes.names || left_notes.turns != notes.turns {
+        let changed = left_notes.names != notes.names || left_notes.turns != notes.turns;
+        if !changed {
+            left_notes.revision = notes.revision;
+            left_notes.updated_at = notes.updated_at;
+        }
+        if changed || left_notes.hidden != notes.hidden {
             self.store_speaker_notes(&source.id, &self.meeting_key(&source.id)?, &left_notes)?;
         }
         self.store_speaker_notes(&child.id, &key, &right_notes)?;

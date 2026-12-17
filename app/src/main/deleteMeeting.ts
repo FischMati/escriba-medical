@@ -18,6 +18,8 @@ export async function deleteMeeting(id: unknown, d: {
   settle: (id: string) => Promise<void>
   /** it is gone: the windows reload and a note showing it closes */
   removed: (id: string) => void
+  /** Remove only the local signed copy. A permanent deletion must survive unlock. */
+  removeVaultCopy?: (id: string) => void
 }): Promise<DeleteResult> {
   if (!isId(id)) return 'missing'
   const m = d.store.meeting(id)
@@ -32,7 +34,9 @@ export async function deleteMeeting(id: unknown, d: {
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('meeting files are still being written')), 30_000) }),
       ])
     } finally { clearTimeout(timer) }
+    if (d.store.meeting(id)?.state === 'recording') return 'recording'
     await rm(d.dirOf(id), { recursive: true, force: true })
+    d.removeVaultCopy?.(id)
     d.store.deleteMeeting(id)
   } catch (e) {
     console.error('deleting the meeting failed', id, e)

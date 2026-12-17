@@ -53,6 +53,8 @@ export type EscribaLicenseStatus = {
 
 export type EscribaDivisionSegment = {
   seq: number
+  boundary: number | null
+  pauseMs: number
   startMs: number
   endMs: number
   speaker: string | null
@@ -73,6 +75,11 @@ export type EscribaDivisionInfo = {
 export type ReviewTurn = { seq: number; text: string; startMs: number; label: string; estimated: boolean }
 export type SharedSession = {
   planned: string | null
+  live?: boolean
+  deferred?: boolean
+  inactive?: boolean
+  partial?: boolean
+  hasTranscript?: boolean
   titlePending: boolean
   mine: boolean
   contacts: string[]
@@ -86,8 +93,10 @@ export type McpAction = 'status' | 'install' | 'remove' | 'allow' | 'revoke'
 export type EscribaApi = {
   medicalMcp: (action: McpAction, id?: string, reviewed?: string) => Promise<McpStatus>
   session: {
+    incoming: () => Promise<string[]>
+    live: (id: string, recipients: string[]) => Promise<void>
     plan: (id: string, contact: string | null) => Promise<void>
-    review: (id: string) => Promise<{ revision: number; rows: ReviewTurn[] } | null>
+    review: (id: string) => Promise<{ revision: number; voices: SharedSession['voices']; rows: ReviewTurn[] } | null>
     turns: (id: string, revision: number, edits: Record<number, string>) => Promise<void>
     suggestTitle: (id: string, expected: string) => Promise<string | null>
     details: (id: string) => Promise<SharedSession | null>
@@ -95,8 +104,11 @@ export type EscribaApi = {
   }
   vault: {
     status: () => Promise<EscribaVaultStatus>
-    create: (displayName: string, passphrase: string) => Promise<{ recoveryCode: string; profile: EscribaProfile }>
-    unlock: (passphrase: string) => Promise<{ profile: EscribaProfile; adoptedLegacy: boolean }>
+    access: () => Promise<{ available: boolean; saved: boolean; label: string }>
+    unlockSaved: () => Promise<void>
+    forget: () => Promise<void>
+    create: (displayName: string, passphrase: string, remember?: boolean) => Promise<{ recoveryCode: string; profile: EscribaProfile }>
+    unlock: (passphrase: string, remember?: boolean) => Promise<{ profile: EscribaProfile; adoptedLegacy: boolean }>
     recover: (recoveryCode: string, newPassphrase: string) => Promise<EscribaProfile>
     renameProfile: (expected: string, name: string) => Promise<string>
     changePassphrase: (currentPassphrase: string, newPassphrase: string) => Promise<boolean>
@@ -125,6 +137,7 @@ export type EscribaApi = {
     shareMeeting: (meetingId: string, contactIds: string[]) => Promise<boolean>
   }
   division: {
+    pauses: (meetingId: string) => Promise<{ seq: number; startMs: number; pauseMs: number }[]>
     info: (meetingId: string) => Promise<EscribaDivisionInfo | null>
     split: (meetingId: string, seq: number, stopRecording?: boolean) => Promise<string>
     requestSplit: (meetingId: string, seq: number) => Promise<boolean>
@@ -140,6 +153,8 @@ export type EscribaApi = {
 export const escribaPreloadApi: EscribaApi = {
   medicalMcp: (action, id, reviewed) => ipcRenderer.invoke('escriba:medical-mcp', action, id, reviewed),
   session: {
+    incoming: () => ipcRenderer.invoke('escriba:session:incoming'),
+    live: (id, recipients) => ipcRenderer.invoke('escriba:session:live', { id, recipients }),
     plan: (id, contact) => ipcRenderer.invoke('escriba:session:plan', { id, contact }),
     review: id => ipcRenderer.invoke('escriba:session:review', id),
     turns: (id, revision, edits) => ipcRenderer.invoke('escriba:session:turns', { id, revision, edits }),
@@ -149,8 +164,11 @@ export const escribaPreloadApi: EscribaApi = {
   },
   vault: {
     status: () => ipcRenderer.invoke('escriba:vault:status'),
-    create: (displayName, passphrase) => ipcRenderer.invoke('escriba:vault:create', { displayName, passphrase }),
-    unlock: (passphrase) => ipcRenderer.invoke('escriba:vault:unlock', { passphrase }),
+    access: () => ipcRenderer.invoke('escriba:vault:access'),
+    unlockSaved: () => ipcRenderer.invoke('escriba:vault:unlock-saved'),
+    forget: () => ipcRenderer.invoke('escriba:vault:forget'),
+    create: (displayName, passphrase, remember) => ipcRenderer.invoke('escriba:vault:create', { displayName, passphrase, remember }),
+    unlock: (passphrase, remember) => ipcRenderer.invoke('escriba:vault:unlock', { passphrase, remember }),
     recover: (recoveryCode, newPassphrase) => ipcRenderer.invoke('escriba:vault:recover', { recoveryCode, newPassphrase }),
     renameProfile: (expected, name) => ipcRenderer.invoke('escriba:vault:rename-profile', { expected, name }),
     changePassphrase: (currentPassphrase, newPassphrase) => ipcRenderer.invoke('escriba:vault:change-passphrase', { currentPassphrase, newPassphrase }),
@@ -195,6 +213,7 @@ export const escribaPreloadApi: EscribaApi = {
     shareMeeting: (meetingId, contactIds) => ipcRenderer.invoke('escriba:meetings:share', { meetingId, contactIds }),
   },
   division: {
+    pauses: (meetingId) => ipcRenderer.invoke('escriba:division:pauses', { meetingId }),
     info: (meetingId) => ipcRenderer.invoke('escriba:division:info', { meetingId }),
     split: (meetingId, seq, stopRecording = false) => ipcRenderer.invoke('escriba:division:split', { meetingId, seq, stopRecording }),
     requestSplit: (meetingId, seq) => ipcRenderer.invoke('escriba:division:request', { meetingId, seq }),

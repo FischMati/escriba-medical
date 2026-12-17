@@ -66,7 +66,7 @@ pub struct SpeakerNotes {
     pub turns: BTreeMap<u32, Vec<Turn>>,
     #[serde(default, rename = "callNames", skip_serializing_if = "BTreeMap::is_empty")]
     pub call_names: BTreeMap<u32, String>,
-    /// Segmentos ocultados localmente por la pasada final de eco (`echoIds`), sin alterar las firmas.
+    /// Ecos que el dueño oculta al cerrar. El texto firmado se conserva.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub hidden: BTreeSet<u32>,
 }

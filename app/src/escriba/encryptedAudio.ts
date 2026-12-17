@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { AUDIO_SCHEME, createAudioHandler, parseRange, playbackFile, trackFile, type AudioExt } from '../main/audio'
@@ -93,7 +93,20 @@ export async function encryptFinishedMeetingsInDir(
   for (const entry of readdirSync(meetingsDir, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
     if (!canEncrypt(entry.name)) continue
-    total += await encryptMeetingAudio(join(meetingsDir, entry.name), exts, bridge)
+    const dir = join(meetingsDir, entry.name)
+    // A kill during authentication can leave temporary cleartext. Only
+    // remove our own staging files, and only with the original still present.
+    for (const item of readdirSync(dir, { withFileTypes: true })) {
+      if (!item.isDirectory() || !/^\.resume-[a-z0-9]{6}$/i.test(item.name)) continue
+      const staging = join(dir, item.name)
+      for (const file of readdirSync(staging)) {
+        if (/^(me|them)\.(m4a|ogg|wav)$/.test(file) && existsSync(join(dir, file + ENCRYPTED_SUFFIX))) {
+          rmSync(join(staging, file), { force: true })
+        }
+      }
+      if (!readdirSync(staging).length) rmdirSync(staging)
+    }
+    total += await encryptMeetingAudio(dir, exts, bridge)
   }
   return total
 }
@@ -156,19 +169,35 @@ export async function decryptMeetingAudioForAppend(
   bridge: Pick<EscribaNativeBridge, 'decryptAudioToFile'> = loadEscribaBridge(),
 ): Promise<void> {
   if (!existsSync(dir)) return
-  const full = allAudioExts(exts)
-  for (const track of TRACKS) {
-    for (const ext of full) {
-      const plain = join(dir, `${track}.${ext}`)
-      const enc = `${plain}${ENCRYPTED_SUFFIX}`
-      if (existsSync(enc) && !existsSync(plain)) {
-        await bridge.decryptAudioToFile(enc, plain)
-        rmSync(enc, { force: true })
+  const staging = mkdtempSync(join(dir, '.resume-'))
+  const prepared: { plain: string; enc: string; temporary: string }[] = []
+  const restored: string[] = []
+  try {
+    // Authenticate every track before replacing any original. The bridge may
+    // have written a partial file before detecting a corrupt block.
+    for (const track of TRACKS) {
+      for (const ext of allAudioExts(exts)) {
+        const plain = join(dir, track + '.' + ext)
+        const enc = plain + ENCRYPTED_SUFFIX
+        if (!existsSync(enc) || existsSync(plain)) continue
+        const temporary = join(staging, basename(plain))
+        await bridge.decryptAudioToFile(enc, temporary)
+        prepared.push({ plain, enc, temporary })
       }
     }
+    for (const { plain, temporary } of prepared) {
+      if (existsSync(plain)) throw new Error('La grabación cambió mientras se preparaba.')
+      renameSync(temporary, plain)
+      restored.push(plain)
+    }
+  } catch (error) {
+    for (const file of restored) rmSync(file, { force: true })
+    throw error
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
   }
-  const cleanEnc = join(dir, `${CLEAN_MIC}${ENCRYPTED_SUFFIX}`)
-  if (existsSync(cleanEnc)) rmSync(cleanEnc, { force: true })
+  for (const { enc } of prepared) rmSync(enc, { force: true })
+  rmSync(join(dir, CLEAN_MIC + ENCRYPTED_SUFFIX), { force: true })
 }
 
 /**

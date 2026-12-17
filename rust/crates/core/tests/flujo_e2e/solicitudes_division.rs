@@ -303,3 +303,20 @@ fn fallo_al_guardar_solicitud_o_acuse_se_puede_reintentar_sin_perder_el_estado()
         guest.meeting(&id).unwrap().division.cuts[0].child
     );
 }
+
+#[test]
+fn una_reanudacion_local_difiere_el_corte_sin_anunciar_grabacion() {
+    let owner = new_vault("A");
+    let guest = new_vault("B");
+    let id = shared(&owner, &guest);
+    owner.set_local_capture(id, true);
+    assert!(owner.outbox().unwrap().is_empty());
+    guest.request_meeting_split(&id, 2).unwrap();
+    deliver(&guest, &owner);
+    assert!(owner.apply_waiting_split_requests().unwrap().is_empty());
+    assert_eq!(owner.segments(&id).unwrap().len(), 4);
+    owner.set_local_capture(id, false);
+    assert_eq!(owner.apply_waiting_split_requests().unwrap(), [id]);
+    assert_eq!(owner.segments(&id).unwrap().len(), 2);
+    assert!(owner.apply_waiting_split_requests().unwrap().is_empty());
+}

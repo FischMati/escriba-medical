@@ -80,6 +80,8 @@ pub struct SharedMeeting {
     pub ended_at: Option<i64>,
     pub language: String,
     pub status: MeetingStatus,
+    #[serde(default)]
+    pub partial_transcript: bool,
 }
 
 /// Fragmento transcripto, firmado por el dispositivo que lo transcribió.

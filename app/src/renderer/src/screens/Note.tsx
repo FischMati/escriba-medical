@@ -2,7 +2,7 @@ import { useSessionStart } from '../escriba/SessionStart'
 import { PreCallStatus, PreparedRecording, usePreCall } from '../components/PreparedRecording'
 import { InlineError, ReadError } from '../components/InlineError'
 import { TranscriptionControl, transcriptionNotice } from '../components/Transcription'
-import { transcriptionBusy } from '../../../shared/transcription'
+import { incomingTranscriptOpen, transcriptionBusy } from '../../../shared/transcription'
 import { citationTargetIndex } from '../../../shared/citations'
 import { NoteReadingPane } from '../components/NoteReadingPane'
 import type { LibrarySource } from '../../../shared/types'
@@ -294,14 +294,14 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const openedTranscription=useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
     if (m?.id !== id) return
-    const stage = waitingForTranscript || m.state === 'recording' ? id + '/' + m.state : id
+    const stage = incomingTranscriptOpen(m.source) ? id + '/live' : waitingForTranscript || m.state === 'recording' ? id + '/' + m.state : id
     if (openedTranscription.current === stage) return
     openedTranscription.current = stage
-    if (waitingForTranscript || transcriptionBusy(m.transcriptionState) || (m.state === 'recording' && !readingViews.has(id))) setPrimary('transcript')
+    if (incomingTranscriptOpen(m.source) || waitingForTranscript || transcriptionBusy(m.transcriptionState) || (m.state === 'recording' && !readingViews.has(id))) setPrimary('transcript')
   }, [m, id, waitingForTranscript])
   const resumeUntil = Math.max(m?.eventEndedAt ?? 0, m?.endedAt == null ? 0 : m.endedAt + 10 * 60_000)
   const recent = useBoundaryTime(resumeUntil) < resumeUntil
-  const finished = !!m && (m.state === 'stopped' || m.state === 'done') && !finishing && !m.stopSavePending && m.trashedAt == null
+  const finished = !!m && !incomingTranscriptOpen(m.source) && (m.state === 'stopped' || m.state === 'done') && !finishing && !m.stopSavePending && m.trashedAt == null
   const resumable = !received && finished && resumesNote(m) && !transcriptionBusy(m.transcriptionState)
   const headerAction = finished && summaryPending ? 'stop' : resumable && recent ? 'resume' : false
   const actionPresence = usePopoverPresence(headerAction, !reducedMotion, 150)
@@ -371,9 +371,17 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     setResumeConfirm(false); setStarting(true); setResumeFailed(false)
     try {
       if (!await saveAll()) return
+      const info = medical ? await window.escriba.session.details(id) : null
+      if (medical && (!info || !info.mine || info.live)) { setResumeFailed(true); return }
+      const choice = medical && info?.contacts.length ? await medical.choose(undefined, info.contacts) : null
+      if (choice === undefined) return
       const result = await window.yogurt.meetings.resume(id)
       if ('error' in result) setResumeFailed(true)
       else {
+        if (choice?.when === 'live' && result.id === id && !result.alreadyRecording) {
+          try { await window.escriba.session.live(id, choice.recipients) }
+          catch { toasts.add({ title: 'No se pudo confirmar el envío en vivo. Revisá la sesión compartida.' }) }
+        }
         requestFinish(false); setEditedHere(false)
         // Al volver a grabar, Resumen deja de estar disponible. Conservá Mis notas si estaba abierta.
         if (primary === 'notes' && shown === 'enhanced') setPrimary('transcript')
@@ -392,7 +400,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const transcribing=transcriptionBusy(m.transcriptionState)
   const runTranscript=async(again=false)=>{if(!await saveAll())return;try{const started=await window.yogurt.transcript.run(id,again);if(started)setPrimary('transcript')}catch{toasts.add({title:t("Yogurt couldn't transcribe this file.")})}}
   const transcriptReason=recording||m.stopSavePending?t('Available after recording'):transcribing?t('Transcribing…'):summarizing?t('Summarizing…'):!hasAudio?t('Audio is unavailable.'):undefined
-  const generation = summaryAction({ hasSummary, hasContent: hasTranscript || !!notes.mine.trim(), recording, busy: summarizing, downloading: !!(setup?.notesDownloading || setup?.notesError), trashed })
+  const generation = summaryAction({ hasSummary, hasContent: hasTranscript || (!medical && !!notes.mine.trim()), recording: recording || incomingTranscriptOpen(m.source), busy: summarizing, downloading: !!(setup?.notesDownloading || setup?.notesError), trashed })
   if(generation&&transcribing)generation.reason=t('Transcribing…')
   const requestRewrite = () => {
     if (!generation || generation.reason) return
@@ -415,7 +423,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
         </div>
       </Modal>}
       <div data-testid="note-topbar" className="note-topbar no-drag fixed end-4 top-[10px] z-[60]">
-          <NoteMenu key={id} onDivide={medical ? () => medical.open({ kind: 'division', id }) : undefined} recordingActions={recording && !finishing ? { paused: !!m.paused, busy: pausing, pause: () => { void togglePause() }, stop: stopRecording } : undefined} onResume={resumable && !recent ? () => void resumeRecording() : undefined} resumeDisabled={starting || summaryPending}
+          <NoteMenu key={id} onDivide={medical && finished ? () => medical.open({ kind: 'division', id }) : undefined} recordingActions={recording && !finishing ? { paused: !!m.paused, busy: pausing, pause: () => { void togglePause() }, stop: stopRecording } : undefined} onResume={resumable && !recent ? () => void resumeRecording() : undefined} resumeDisabled={starting || summaryPending}
             transcription={{reason:transcriptReason,run:()=>void runTranscript(true)}} generation={generation} hasSummary={hasSummary} edited={notes.edited || editedHere} rewriteOpen={rewriteOpen} setRewriteOpen={setRewriteOpen}
             onWriteAgain={(note) => { if (!generation || generation.reason) return; pickPrimary('notes'); pick('enhanced'); void writeAgain(note) }} recording={recording} savePending={m.stopSavePending} trashed={trashed} onRename={() => setRenaming(true)} onDelete={() => { void saveAll().then((saved) => { if (!saved) return; if (trashed) setDeleting(true); else void moveToTrash(id, `/note/${id}`) }) }}
             folders={(close) => <FolderPicker testId="note-menu-folders" meetingId={id} onNew={() => { close(); setNamingFolder(true) }} />} />
@@ -430,7 +438,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
           <div className="note-meta-row">
             <div className="note-metadata" data-testid="note-metadata">
               <NoteDate m={m} />
-              {medical ? !trashed && <SessionLink id={id} state={m.state} /> : <People m={m} />}
+              {medical ? !trashed && <SessionLink id={id} state={m.source === 'escriba-live' ? 'receiving' : m.state} /> : <People m={m} />}
               <FolderChip meetingId={id} onNew={() => setNamingFolder(true)} suggestion={folderSuggestion} />
             </div>
             <div data-testid={recording ? 'rec-bar' : 'note-bar'} className="note-header-actions">
@@ -516,7 +524,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
                 : !hasAudio && m.transcriptionState === 'error'
                   ? { kind: 'upload', run: () => void openAudioUpload() }
                   : undefined
-            } id={id} processing={transcribing} replacing={!!m.transcriptionAgain} recording={recording} active={primary === 'transcript'} inline toolbar={transcriptToolbar} focus={at?.ms != null ? { ...at, ms: at.ms } : undefined} />
+            } id={id} processing={transcribing} replacing={!!m.transcriptionAgain} receiving={incomingTranscriptOpen(m.source)} recording={recording || incomingTranscriptOpen(m.source)} active={primary === 'transcript'} inline toolbar={transcriptToolbar} focus={at?.ms != null ? { ...at, ms: at.ms } : undefined} />
           </section>}
           </div>
         </div>

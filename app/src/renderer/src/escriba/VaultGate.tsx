@@ -46,6 +46,28 @@ export function VaultGate({
   const [copied, setCopied] = useState(false)
   const passRef = useRef<HTMLInputElement>(null)
   const reqsId = useId()
+  const [access, setAccess] = useState<{ available: boolean; saved: boolean; label: string }>()
+  const [remember, setRemember] = useState(false)
+  useEffect(() => {
+    let active = true
+    void window.escriba.vault.access().then(result => { if (active) setAccess(result) }).catch(() => {})
+    return () => { active = false }
+  }, [])
+  const option = access?.available && !access.saved && <label className="escriba-check">
+    <input type="checkbox" data-testid="remember-access" checked={remember} onChange={e => setRemember(e.target.checked)} />
+    <span>Recordar en este equipo<br /><small>La próxima vez usá {access.label}. Cualquiera que pueda desbloquear el equipo podrá abrir tu bóveda.</small></span>
+  </label>
+  async function useDevice() {
+    if (busy) return
+    setError('')
+    setBusy(true)
+    try {
+      await window.escriba.vault.unlockSaved()
+      setPass('')
+      onUnlocked()
+    } catch (err) { setError(errorMessage(err)) }
+    finally { setBusy(false) }
+  }
 
   useEffect(() => {
     setMode(status.exists ? 'unlock' : 'create')
@@ -65,7 +87,7 @@ export function VaultGate({
     setBusy(true)
     setError('')
     try {
-      const res = await window.escriba.vault.create(name.trim(), pass)
+      const res = await window.escriba.vault.create(name.trim(), pass, remember)
       setPass('')
       setPass2('')
       setRecovery(res.recoveryCode)
@@ -82,7 +104,7 @@ export function VaultGate({
     setBusy(true)
     setError('')
     try {
-      await window.escriba.vault.unlock(pass)
+      await window.escriba.vault.unlock(pass, remember)
       setPass('')
       onUnlocked()
     } catch (err) {
@@ -193,6 +215,7 @@ export function VaultGate({
               />
               {pass2 && pass2 !== pass && <small className="escriba-error-inline">Las contraseñas no coinciden</small>}
             </label>
+            {option}
             {error && <div className="escriba-alert" role="alert">{error}</div>}
             <button
               type="submit"
@@ -206,13 +229,22 @@ export function VaultGate({
         ) : mode === 'unlock' ? (
           <form onSubmit={handleUnlock} className="escriba-stack">
             <h1>Desbloquear bóveda</h1>
+            {access?.saved && <>
+              {access.available ? <button type="button" className="escriba-btn escriba-btn-primary" disabled={busy}
+                data-testid="device-unlock" onClick={useDevice}>Usar {access.label}</button>
+                : <p>El desbloqueo del equipo no está disponible. Ingresá tu contraseña de Escriba.</p>}
+              <button type="button" className="escriba-link" disabled={busy} onClick={async () => {
+                try { await window.escriba.vault.forget(); setAccess({ ...access, saved: false }) }
+                catch { setError('No se pudo quitar el acceso guardado.') }
+              }}>Olvidar en este equipo</button>
+            </>}
             {status.hasLegacy && (
               <div className="escriba-notice" role="status">
                 Ingresá tu contraseña de Escriba para abrir tu bóveda anterior.
               </div>
             )}
             <label className="escriba-field">
-              <span>Contraseña</span>
+              <span>Contraseña de Escriba</span>
               <input
                 ref={passRef}
                 type="password"
@@ -223,6 +255,7 @@ export function VaultGate({
                 data-testid="escriba-unlock-pass"
               />
             </label>
+            {option}
             {error && <div className="escriba-alert" role="alert">{error}</div>}
             <button
               type="submit"

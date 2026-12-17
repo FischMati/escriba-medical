@@ -76,6 +76,7 @@ if (!existsSync(transport) || statSync(medical).mtimeMs > statSync(transport).mt
 
 // 1. Helpers de captura y sistema de Yogurt (sin whisper-server, parakeet-server ni yogurt-mcp).
 if (mac) {
+  run('xcrun', ['swiftc', '-O', '-target', 'arm64-apple-macos14.4', join(appDir, 'native', 'escriba-unlock', 'main.swift'), '-o', join(binDir, 'escriba-unlock')])
   run(process.execPath, [join(here, 'notification-native.mjs')])
   for (const name of ['yogurt-mac', 'yogurt-audio']) {
     const src = join(appDir, 'native', name, 'main.swift')
@@ -92,6 +93,10 @@ if (mac) {
     console.log(`built ${out}`)
   }
 } else if (win) {
+  run('cl.exe', ['/nologo', '/std:c++20', '/EHsc', '/O2', '/utf-8', '/MT',
+    join(appDir, 'native', 'escriba-unlock', 'main.cpp'), '/Fe:escriba-unlock.exe', 'windowsapp.lib', 'user32.lib'],
+    { cwd: binDir })
+  rmSync(join(binDir, 'main.obj'), { force: true })
   for (const [crate, name] of [['yogurt-audio-win', 'yogurt-audio'], ['yogurt-system', 'yogurt-system']]) {
     const dir = join(appDir, 'native', crate)
     const out = join(binDir, exe(name))

@@ -8,7 +8,7 @@ import { importPhoneRecording } from './companion/phoneImport'
 import { loadWindowState, placeWindow, saveWindowState } from './windowState'
 import { trustSystemCertificates } from './systemCerts'
 import { createSavedTranscriptions } from './savedTranscription'
-import { transcriptionBusy } from '../shared/transcription'
+import { incomingTranscriptOpen, transcriptionBusy } from '../shared/transcription'
 import { hookAudioUploads } from './audioUploadIpc'
 import { uploadedAudio } from './audioUpload'
 import { hookRendererErrors } from './rendererErrors'
@@ -124,10 +124,10 @@ import { createQwen3Asr } from '../escriba/qwen3Asr'
 import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaGranolaEnabled, escribaMcpEnabled, registerDisabledAutoExportIpc, registerDisabledGranolaIpc, registerDisabledMcpIpc } from '../escriba/disabledSurfaces'
 import { loadEscribaBridge } from '../escriba/bridge'
 import { createVaultGate } from '../escriba/vaultGate'
-import { importLegacySessionsIntoStore } from '../escriba/legacyMigration'
+import { SessionPlans } from '../escriba/sessionPlans'
 import { createEncryptedAudioHandler, decryptedTrackIterable, decryptMeetingAudioForAppend, encryptedTrackFile, encryptFinishedMeetingsInDir, encryptMeetingAudio } from '../escriba/encryptedAudio'
 import { medicalMcp } from '../escriba/medicalMcp'
-import { registerEscribaIpc, projectSpeakers } from '../escriba/syncBridge'
+import { registerEscribaIpc, reconcileVaultIntoStore } from '../escriba/syncBridge'
 import { copyFile, mkdir, rename } from 'node:fs/promises'
 import type { RecordingIndicator, NoteSaveResult, StartResult } from '../shared/types'
 
@@ -802,7 +802,7 @@ app.whenReady().then(async () => {
   store.markInterrupted()
   if (vaultGate.isVaultActive()) {
     // Recupera también correcciones recibidas por versiones anteriores.
-    await importLegacySessionsIntoStore(store, join(userDataDir(), 'meetings'), undefined, projectSpeakers)
+    await reconcileVaultIntoStore(store, join(userDataDir(), 'meetings'), undefined, { plans: new SessionPlans(store, loadEscribaBridge) })
       .catch((e) => console.error('legacy session import failed', e))
   }
   const settingsFile = join(userDataDir(), 'settings.json')
@@ -846,6 +846,7 @@ app.whenReady().then(async () => {
   })
   // Abort notes before any recording path can warm speech (including capture restarts and Resume).
   onMeetingStart(() => queue.recordingChanged())
+  let liveSync: ReturnType<typeof registerEscribaIpc> | undefined
   hookTranscription({ store, modelPath: () => asrNow()?.path, smallerModels: () => setup.installed()?.smallerAsr ?? [],
     beforeLoad: () => queue.beforeSpeech(),
     transcriber: isFake() ? undefined : qwen3Asr.transcriber,
@@ -855,6 +856,7 @@ app.whenReady().then(async () => {
     weakWhisper: (id) => rereads?.note(id),
     uncovered: () => {},
     cpuOnly: () => false, afterMeeting: () => false, send: (seg) => {
+    liveSync?.transcriptSaved(seg.meetingId)
     const order = seg.track === 'them' && seg.speaker ? store.speakerOrder(seg.meetingId, seg.speaker) : []
     const colored = { ...seg, speakerColor: speakerColor(seg.track, seg.speaker, order) }
     win?.webContents.send('transcript:segment', colored); sendWidgetTranscript('transcript:segment', colored)
@@ -893,6 +895,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('transcript:restore', (_e, id: unknown, ids: unknown) => {
     if (!isId(id)) return
     store.showSegments(id, Array.isArray(ids) ? ids.filter((x): x is number => Number.isInteger(x)) : undefined)
+    syncSharedMeetingUpdate(id)
     void indexer.schedule()
     win?.webContents.send('transcript:speakers', id)
     sendWidgetTranscript('transcript:speakers', id)
@@ -962,11 +965,25 @@ app.whenReady().then(async () => {
   })
   const folderSuggestions = createFolderSuggestions({ store, queue, model, changed: () => win?.webContents.send('folders:changed') })
   let resumingId: string | null = null
+  const deleting = new Set<string>()
+  const audioWrites = new Map<string, Promise<void>>()
+  const secureAudio = (id: string, settled: Promise<unknown> = Promise.resolve()) => {
+    const previous = audioWrites.get(id)
+    // A failed transcription must not strand the recording as plaintext.
+    const write = Promise.allSettled([settled, previous]).then(async () => {
+      if (vaultGate.isVaultActive()) await encryptMeetingAudio(meetingDir(id), audioKinds)
+    }).finally(() => {
+      if (audioWrites.get(id) === write) audioWrites.delete(id)
+    })
+    audioWrites.set(id, write)
+    return write
+  }
   const removeRecording = (id: string, automatic = false) => deleteRecording(id, {
     store, dirOf: id => join(userDataDir(), 'meetings', id),
-    busy: id => resumingId === id || stopSavePending(id),
+    busy: id => resumingId === id || deleting.has(id) || stopSavePending(id) || savedTranscriptions.owns(id),
+    removeVaultAudio: id => { if (vaultGate.isVaultActive()) loadEscribaBridge().vaultDeleteLocalData(id, true) },
     // the voices are told apart from the recording: it stays until that is done
-    settle: async id => { await rejoined; await recordingFinished(id); await transcriptFinished(id); await voices.settled(id) },
+    settle: async id => { await rejoined; await recordingFinished(id); await transcriptFinished(id); await voices.settled(id); await audioWrites.get(id) },
     removed: id => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('audio:deleted', id) },
     ...(automatic ? { keep: endedAt => keepsRecording(loadSettings(settingsFile), endedAt) } : {}),
   })
@@ -1001,18 +1018,23 @@ app.whenReady().then(async () => {
   let syncSharedMeetingUpdate = (_id: string, _debounceMs?: number) => {}
   // Al cerrar la grabación (en vivo o diferida), descargar `escriba-llm-worker`, cifrar pistas en disco y sincronizar sesiones compartidas.
   onMeetingStopSaved((m) => {
+    const transcript = m.transcriptionDeferred ? Promise.resolve() : recordingFinished(m.id).then(() => transcriptFinished(m.id))
+    if (!m.transcriptionDeferred) {
+      void transcript.then(
+        () => liveSync?.transcriptSettled(m.id, !!store.meeting(m.id)?.transcriptionPending),
+        () => liveSync?.transcriptSettled(m.id, true),
+      ).catch(e => console.error('escriba live close failed', e))
+    }
     const settle = m.transcriptionDeferred
       ? recordingSettled(m.id)
-      : recordingFinished(m.id).then(() => transcriptFinished(m.id)).then(async () => {
-          await qwen3Asr.unloadIfIdle(transcribing)
+      : transcript.catch(() => undefined).then(async () => {
+          await qwen3Asr.unloadIfIdle(transcribing).catch(e => console.warn('ASR unload failed', e))
           await recordingSettled(m.id)
         })
-    void settle.then(async () => {
-      if (vaultGate.isVaultActive()) await encryptMeetingAudio(meetingDir(m.id), audioKinds)
-      if (!m.transcriptionDeferred) syncSharedMeetingUpdate(m.id)
-    }).catch((e) => console.error('qwen3Asr/audio-encrypt after meeting failed', e))
+    void secureAudio(m.id, settle).catch((e) => console.error('audio-encrypt after meeting failed', e))
   })
   const notes = hookNotes({
+    privateNotes: vaultGate.isVaultActive(),
     voiced: (id) => voices.forSummary(id),
     titled: id => syncSharedMeetingUpdate(id),
     summarized: id => { folderSuggestions.schedule(id); void removeRecording(id, true); syncSharedMeetingUpdate(id) },
@@ -1057,8 +1079,9 @@ app.whenReady().then(async () => {
     // a recording transcribed from its saved audio (an upload, a meeting transcribed after the call or by hand) is
     // finished too: its voices are told apart then, and its summary waits for them as after a meeting (notes/index.ts)
     transcribed: (id) => {
-      if (vaultGate.isVaultActive()) void encryptMeetingAudio(meetingDir(id), audioKinds).catch((e) => console.error('post-transcribe audio encrypt failed', id, e))
-      syncSharedMeetingUpdate(id)
+      if (vaultGate.isVaultActive()) void secureAudio(id).catch((e) => console.error('post-transcribe audio encrypt failed', id, e))
+      // Deferred recordings finish here rather than in onMeetingStopSaved.
+      liveSync?.transcriptSettled(id)
     },
     summarize: id => { void voices.forSummary(id).then(() => notes.writeAgain(id)); conversations.refresh() },
   })
@@ -1066,7 +1089,7 @@ app.whenReady().then(async () => {
     root: join(userDataDir(), 'meetings'), store, window: () => win, exiting: () => allowQuit,
     recording: () => !!activeMeeting() || !!resumingId || finishing,
     prepared: id => {
-      void (vaultGate.isVaultActive() ? encryptMeetingAudio(meetingDir(id), audioKinds) : Promise.resolve(0))
+      void secureAudio(id)
         .catch((e) => console.error('audio upload encrypt failed', id, e))
         .finally(() => { void savedTranscriptions.start(id) })
     },
@@ -1108,23 +1131,23 @@ app.whenReady().then(async () => {
     if (current) { goTo(`/note/${current.id}`); return { id: current.id } }
     const existing = store.meeting(id)
     // shortcut: imports keep one WAV; add a safe native-recording merge before offering Resume.
-    if (existing && vaultGate.isVaultActive() && loadEscribaBridge().divisionInfo(id)?.mine === false) return { error: 'gone' }
-    if (!existing || existing.source === 'audio-file' || uploads.owns(id) || existing.trashedAt != null || (existing.state !== 'stopped' && existing.state !== 'done')) return { error: 'gone' }
+    if (existing && vaultGate.isVaultActive() && loadEscribaBridge().divisionInfo(id, true)?.mine === false) return { error: 'gone' }
+    if (!existing || deleting.has(id) || existing.source === 'audio-file' || uploads.owns(id) || existing.trashedAt != null || (existing.state !== 'stopped' && existing.state !== 'done')) return { error: 'gone' }
     if (transcriptionBusy(existing.transcriptionState) || resumingId || stopSavePending(id) || finishing || !notes.retryDrafts(id)) return { error: 'failed' }
     resumingId = id
     const analysis = notes.suspendForResume(id)
     let started = false, decryptedForResume = false, timer: NodeJS.Timeout | undefined
     try {
       await Promise.race([
-        Promise.all([recordingFinished(id), transcriptFinished(id), callNames.finished(id), analysis.settled]),
+        Promise.all([recordingFinished(id), transcriptFinished(id), callNames.finished(id), analysis.settled, audioWrites.get(id)]),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Previous recording is still finishing')), 30_000) }),
       ])
       clearTimeout(timer)
       await rejoined
       if (finishing || !store.meeting(id)) return { error: 'failed' }
       if (vaultGate.isVaultActive()) {
-        await decryptMeetingAudioForAppend(join(userDataDir(), 'meetings', id), audioKinds)
         decryptedForResume = true
+        await decryptMeetingAudioForAppend(meetingDir(id), audioKinds)
       }
       const append = await prepareAppend(join(userDataDir(), 'meetings', id))
       // Deleted audio must not restart a retained transcript at zero.
@@ -1133,7 +1156,10 @@ app.whenReady().then(async () => {
       if (finishing || activeMeeting()) return { error: 'failed' }
       const m = resumeMeeting(id, append)
       if (!m) return { error: 'failed' }
-      started = true; goTo(`/note/${id}`)
+      started = true
+      try { liveSync?.resumed(id, existing.endedAt) }
+      catch { console.warn('No se pudo registrar la pausa de la sesión.') }
+      goTo(`/note/${id}`)
       return { id }
     } catch (e) {
       console.error('resume recording failed; previous note and recording retained', id, e)
@@ -1141,7 +1167,7 @@ app.whenReady().then(async () => {
     } finally {
       clearTimeout(timer)
       if (decryptedForResume && !started && vaultGate.isVaultActive()) {
-        await encryptMeetingAudio(join(userDataDir(), 'meetings', id), audioKinds)
+        await secureAudio(id)
           .catch((e) => console.error('re-encrypt after failed resume failed', id, e))
       }
       resumingId = null; analysis.release(!started)
@@ -1329,7 +1355,7 @@ app.whenReady().then(async () => {
   // "Write again", from the note or an AI app; false when it can't start now
   const writeAgain = (id: unknown, note: unknown): boolean => {
     const instruction = rewriteNote(note)
-    if (!known(id) || instruction === undefined || transcriptionBusy(store.meeting(id)?.transcriptionState)) return false
+    if (!known(id) || instruction === undefined || incomingTranscriptOpen(store.meeting(id)?.source) || transcriptionBusy(store.meeting(id)?.transcriptionState)) return false
     void notes.writeAgain(id, instruction, true)
     return true
   }
@@ -1341,9 +1367,9 @@ app.whenReady().then(async () => {
     if (!meeting || meeting.trashedAt != null || activeMeeting() || resumingId) return
     await joinParts(dir)
     if (vaultGate.isVaultActive()) await encryptMeetingAudio(dir, audioKinds)
-  }).finally(() => {
+  }).finally(async () => {
     if (vaultGate.isVaultActive()) {
-      void encryptFinishedMeetingsInDir(
+      await encryptFinishedMeetingsInDir(
         join(userDataDir(), 'meetings'),
         (id) => id !== resumingId && activeMeeting()?.id !== id && store.meeting(id)?.state !== 'recording',
         audioKinds,
@@ -1440,6 +1466,7 @@ app.whenReady().then(async () => {
       // the companion says goodbye on the network (so the phone sees the computer leave), for half a second at most
       const companionStopped = Promise.race([companion?.stop(), new Promise((r) => setTimeout(r, 500))])
       await Promise.all([media.resume(), settleRecording().then(() => settleTranscription()), companionStopped])
+      await Promise.allSettled([...audioWrites.values(), liveSync?.drainBeforeClose()])
       allowQuit = true
       finishQuit()
     })().catch((err) => console.error('quit was cancelled because saving or shutdown failed', err)).finally(() => {
@@ -1460,7 +1487,7 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('escriba:session:suggest-title', async (_e, id: unknown, expected: unknown) => {
     if (!vaultGate.isVaultActive() || !isId(id) || typeof expected !== 'string') return null
-    if (activeMeeting()) throw new Error('Terminá la grabación antes de optimizar el título.')
+    if (activeMeeting() || incomingTranscriptOpen(store.meeting(id)?.source)) throw new Error('Terminá la grabación antes de optimizar el título.')
     if (!loadEscribaBridge().licenseStatus(userDataDir()).allowsUse) return null
     const title = await notes.suggestTitle(id, expected)
     return vaultGate.isVaultActive() ? title : null
@@ -1525,18 +1552,29 @@ app.whenReady().then(async () => {
   }
   ipcMain.handle('meetings:link-event', async (_e, id: unknown, eventId: unknown, day?: unknown) => { await linkMeetingEvent(id, eventId, day) })
   // gone for good, audio too; never while it records
-  const removeForGood = (id: unknown) => id === resumingId ? Promise.resolve('failed' as const) : isId(id) && stopSavePending(id) ? Promise.resolve('save-pending' as const) : deleteMeeting(id, {
-    store, dirOf: meetingDir,
-    cancel: (id) => { queue.cancel(id); conversations.forgetMeeting(id); indexer.forget(id) },
-    // Actual writer completion: deleteMeeting refuses deletion if this wait times out.
-    settle: async (id) => { await Promise.all([recordingFinished(id), transcriptFinished(id)]) },
-    removed: (id) => {
-      notes.forgetDrafts(id)
-      win?.webContents.send('meetings:changed'); win?.webContents.send('folders:changed')
-      // the note on screen was this one: back home
-      if (route === `/note/${id}`) { route = ''; win?.webContents.send('nav:go', route) }
-    },
-  })
+  const removeForGood = async (id: unknown) => {
+    if (!isId(id)) return 'missing' as const
+    if (id === resumingId || deleting.has(id)) return 'failed' as const
+    if (stopSavePending(id)) return 'save-pending' as const
+    deleting.add(id)
+    try {
+      return await deleteMeeting(id, {
+        store, dirOf: meetingDir,
+        cancel: (id) => { queue.cancel(id); conversations.forgetMeeting(id); indexer.forget(id) },
+        // Actual writer completion: deleteMeeting refuses deletion if this wait times out.
+        settle: async (id) => {
+          await Promise.all([rejoined, recordingFinished(id), transcriptFinished(id), audioWrites.get(id)])
+        },
+        removeVaultCopy: id => { if (vaultGate.isVaultActive()) loadEscribaBridge().vaultDeleteLocalData(id, false) },
+        removed: (id) => {
+          notes.forgetDrafts(id)
+          win?.webContents.send('meetings:changed'); win?.webContents.send('folders:changed')
+          // the note on screen was this one: back home
+          if (route === `/note/${id}`) { route = ''; win?.webContents.send('nav:go', route) }
+        },
+      })
+    } finally { deleting.delete(id) }
+  }
   ipcMain.handle('meetings:delete', (_e, id: unknown) => removeForGood(id))
   // Delete in a list or a note: to the Trash, kept until restored or deleted for good there (30 days at most)
   const trashMeeting = (id: unknown) => id === resumingId ? 'failed' as const : isId(id) && stopSavePending(id) ? 'save-pending' as const : moveToTrash(id, {
@@ -1699,21 +1737,23 @@ app.whenReady().then(async () => {
   ipcMain.handle('nav:take-ask', () => { const pending = pendingAsk; pendingAsk = false; return pending })
   const escribaIpc = registerEscribaIpc({
     store, userDataDir, meetingsDir: () => join(userDataDir(), 'meetings'), isVaultActive: () => vaultGate.isVaultActive(),
-    onMeetingsChanged: () => { win?.webContents.send('meetings:changed'); void indexer.schedule() },
-    stopActiveMeeting: (id) => { if (activeMeeting()?.id === id) stopMeeting(id, 'note') },
+    onMeetingsChanged: (index = true) => { win?.webContents.send('meetings:changed'); if (index) void indexer.schedule() },
+    onNotesChanged: id => win?.webContents.send('notes:changed', notes.view(id)),
+    isVisible: () => !!win?.isVisible() && !win.isMinimized(),
     broadcast: (ch, payload) => { win?.webContents.send(ch, payload) },
   })
+  liveSync = escribaIpc
   syncSharedMeetingUpdate = escribaIpc.syncMeetingUpdate
   app.on('will-quit', () => escribaIpc.stop())
   const closeMedicalMcp = medicalMcp(store, userDataDir(), vaultGate.isVaultActive)
   vaultGate.setLockTeardown(async () => {
     closeMedicalMcp()
     serveAudio = undefined
-    escribaIpc.stop()
     const rec = activeMeeting()
     if (rec) stopMeeting(rec.id, 'quit')
     await settleRecording().then(() => settleTranscription())
-    if (rec && vaultGate.isVaultActive()) await encryptMeetingAudio(meetingDir(rec.id), audioKinds)
+    await Promise.allSettled([...audioWrites.values(), escribaIpc.drainBeforeClose()])
+    escribaIpc.stop()
     await Promise.all([qwen3Asr.unload(), model.unload().catch(() => {}), embedder.unload().catch(() => {})])
     try { store.close() } catch { /* already closed */ }
   }, () => !!activeMeeting())

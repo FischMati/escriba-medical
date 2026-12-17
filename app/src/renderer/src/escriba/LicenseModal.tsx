@@ -70,6 +70,7 @@ export function LicenseAndVaultModal({
 }) {
   const [license, setLicense] = useState<EscribaLicenseStatus | null>(null)
   const [keyInput, setKeyInput] = useState('')
+  const [savedAccess, setSavedAccess] = useState(false)
   const [curPass, setCurPass] = useState('')
   const [newPass, setNewPass] = useState('')
   const [busy, setBusy] = useState(false)
@@ -78,6 +79,7 @@ export function LicenseAndVaultModal({
 
   useEffect(() => {
     void window.escriba.license.status().then(setLicense)
+    void window.escriba.vault.access().then(x => setSavedAccess(x.saved)).catch(() => {})
   }, [])
 
   async function activateLicense(e: React.FormEvent) {
@@ -107,6 +109,7 @@ export function LicenseAndVaultModal({
     setNotice('')
     try {
       await window.escriba.vault.changePassphrase(curPass, newPass)
+      setSavedAccess(false)
       setCurPass('')
       setNewPass('')
       setNotice('Cambiaste la contraseña de tu bóveda.')
@@ -190,6 +193,14 @@ export function LicenseAndVaultModal({
 
       <form onSubmit={changePass} className="medical-section escriba-stack">
         <h3>Contraseña de la bóveda</h3>
+        {savedAccess && <button type="button" className="escriba-btn escriba-btn-ghost" disabled={busy}
+          onClick={async () => {
+            try {
+              await window.escriba.vault.forget()
+              setSavedAccess(false)
+              setNotice('La próxima vez vas a necesitar la contraseña de Escriba.')
+            } catch { setError('No se pudo quitar el acceso guardado.') }
+          }}>Olvidar en este equipo</button>}
         <div className="medical-passwords">
           <label className="escriba-field">
             Contraseña actual

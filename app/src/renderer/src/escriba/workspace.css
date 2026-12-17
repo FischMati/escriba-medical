@@ -229,7 +229,7 @@
 .medical-scope p + p { margin-top: 5px; }
 .medical-scope p:first-child:not(:only-child) { color: var(--ink); }
 .medical-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; }
-.note-chip.medical-session-link { color: var(--accent); max-width: 210px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; }
+.note-chip.medical-session-link { color: var(--accent); max-width: clamp(210px, 29vw, 320px); padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; }
 .medical-session-link span:first-of-type { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .medical-review-link { border-top: 1px solid var(--line); padding-top: 14px; font-size: 14px; font-weight: 500; }
 .medical-review-link svg:last-child { margin-inline-start: auto; }
@@ -295,3 +295,46 @@
 @media (prefers-reduced-motion: reduce) {
   .medical-title-action, .medical-title-apply { transition: none; }
 }
+
+.medical-timing { display: grid; gap: 12px; min-width: 0; }
+.medical-timing fieldset {
+  display: flex;
+  align-items: stretch;
+  padding: 3px;
+  margin: 0;
+  border: 0;
+  border-radius: 9px;
+  background: var(--control);
+}
+.medical-timing label {
+  display: grid;
+  place-items: center;
+  position: relative;
+  flex: 1;
+  min-height: 34px;
+  border-radius: 7px;
+  font-weight: 550;
+  color: var(--muted);
+  cursor: pointer;
+}
+.medical-timing label input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.medical-timing label:has(:disabled) { opacity: .55; cursor: default; }
+.medical-timing label:hover:not(:has(:disabled)) { color: var(--ink); }
+.medical-timing label:has(:checked) { color: var(--ink); background: var(--card); box-shadow: 0 1px 3px #0002; }
+.medical-timing label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+.medical-live-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 550; color: var(--accent); }
+.workspace .note-metadata .medical-session-link[data-live="true"] { background: var(--selected); }
+.workspace .medical-incoming-shortcut { color: var(--accent); background: var(--accent-soft); }
+.medical-incoming-shortcut .medical-live-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.medical-incoming-shortcut > svg { flex-shrink: 0; }
+.medical-pause {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
+  padding: 7px 9px 7px 13px; margin-block: 10px; border-radius: 8px;
+  border: 1px solid color-mix(in srgb, #d5a840 36%, transparent);
+  background: color-mix(in srgb, #efbc42 13%, transparent); color: var(--ink);
+  font-size: 13px; line-height: 1.5;
+}
+.medical-pause > span { flex: 1 1 235px; }
+.medical-pause button { padding: 5px; font-weight: 550; border-radius: 5px; }
+.medical-pause button:hover { background: color-mix(in srgb, #efbc42 18%, transparent); }
+.medical-pause button:focus-visible { outline: 2px solid var(--accent); }

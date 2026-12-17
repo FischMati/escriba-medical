@@ -1,3 +1,4 @@
+import type { ShareChoice } from './MedicalTools'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { EscribaLicenseStatus, EscribaSyncStatus, EscribaVaultStatus } from '../../../escriba/preload'
 import { AgentDialog } from './AgentAccess'
@@ -90,6 +91,9 @@ export function EscribaShell({ children }: { children: ReactNode }) {
     const offSync = window.escriba.sync.onStatus((st) => {
       if (alive) setSyncStatus(st)
     })
+    const refresh = () => { if (alive) void window.escriba.sync.now().catch(() => {}) }
+    window.addEventListener('online', refresh)
+    window.addEventListener('focus', refresh)
     // Cerrá el diálogo si la navegación reemplaza la sesión que lo abrió.
     const offNav = window.yogurt.nav.onGo((route) => {
       if (alive)
@@ -97,6 +101,8 @@ export function EscribaShell({ children }: { children: ReactNode }) {
     })
     return () => {
       alive = false
+      window.removeEventListener('online', refresh)
+      window.removeEventListener('focus', refresh)
       offSync()
       offNav?.()
     }
@@ -139,13 +145,13 @@ export function EscribaShell({ children }: { children: ReactNode }) {
 
   if (status.gateBypassed) return children
   const close = () => setPanel(null)
-  const finish = (id?: string | null) => {
-    choice?.resolve(id)
+  const finish = (answer: ShareChoice) => {
+    choice?.resolve(answer)
     setChoice(null)
   }
-  const choose = (initial?: string) => new Promise<string | null | undefined>(resolve => {
+  const choose = (initial?: string, resume?: string[]) => new Promise<ShareChoice>(resolve => {
     choice?.resolve(undefined)
-    setChoice({ initial, resolve })
+    setChoice({ initial, resume, resolve })
   })
   return (
     <MedicalContext.Provider value={{ open: setPanel, choose, sync: syncStatus, license }}>
@@ -156,6 +162,7 @@ export function EscribaShell({ children }: { children: ReactNode }) {
       {panel?.kind === 'division' && (
         <SessionDivisionModal
           meetingId={panel.id}
+          initialSeq={panel.seq}
           onClose={close}
           onSplitDone={(childId) => {
             close()

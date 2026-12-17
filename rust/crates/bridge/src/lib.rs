@@ -263,8 +263,8 @@ pub fn open_vault_store_db(db_path: String, read_only: Option<bool>) -> Result<S
 
 /// Exporta sesiones de `vault.db` (bóveda legacy o compartidas) para poblar `yogurt.db` sin perder ninguna.
 #[napi]
-pub fn vault_export_legacy_sessions() -> Result<serde_json::Value> {
-    let sessions = vault_state::export_legacy_sessions().map_err(err)?;
+pub fn vault_export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: Option<bool>) -> Result<serde_json::Value> {
+    let sessions = vault_state::export_legacy_sessions(ids, transcript_only.unwrap_or(false)).map_err(err)?;
     serde_json::to_value(sessions).map_err(err)
 }
 
@@ -460,12 +460,83 @@ pub fn sync_mirror_and_share(
 }
 
 #[napi]
+pub fn vault_delete_local_data(meeting_id: String, audio_only: bool) -> Result<()> {
+    let id = uuid::Uuid::parse_str(&meeting_id).map_err(err)?;
+    vault_state::with_vault(|s| {
+        if audio_only {
+            return s.vault.delete_meeting_audio(&id).map_err(|e| e.to_string());
+        }
+        match s.vault.meeting(&id) {
+            Err(escriba_core::Error::NotFound(_)) => Ok(()),
+            Err(e) => Err(e.to_string()),
+            Ok(_) => s.vault.delete_meeting(&id).map_err(|e| e.to_string()),
+        }
+    }).map_err(err)
+}
+
+#[napi]
+pub fn sync_local_capture(id: String, active: bool) -> Result<()> {
+    let id = uuid::Uuid::parse_str(&id).map_err(err)?;
+    vault_state::with_vault(|s| {
+        s.vault.set_local_capture(id, active);
+        Ok(())
+    }).map_err(err)
+}
+
+#[napi]
+pub fn sync_remember_pause(
+    id: String,
+    title: String,
+    language: String,
+    started_at: f64,
+    closed: f64,
+    resumed: f64,
+    segments_json: String,
+) -> Result<()> {
+    let id = uuid::Uuid::parse_str(&id).map_err(err)?;
+    let rows = serde_json::from_str::<Vec<sync_bridge::MirrorSegmentInput>>(&segments_json).map_err(err)?;
+    vault_state::with_vault(|s| {
+        let v = &s.vault;
+        let m = v.ensure_local_meeting_with_id(id, &title, &language, started_at as i64, Some(closed as i64))
+            .map_err(|e| e.to_string())?;
+        // Sign previous private rows solely for the local boundary. Never
+        // transmit anything as a side effect of resuming a delayed session.
+        if v.is_mine(&m) && m.shared_with.is_empty() {
+            sync_bridge::append_missing(v, &id, &rows)?;
+        }
+        v.remember_pause(&id, closed as i64, resumed as i64).map_err(|e| e.to_string())
+    }).map_err(err)
+}
+
+#[napi]
+pub fn sync_begin_live(id: String, title: String, language: String, started_at: f64, recipients: Vec<String>) -> Result<()> {
+    sync_bridge::begin_live(&id, &title, &language, started_at as i64, recipients).map_err(err)
+}
+
+#[napi]
+pub fn sync_live_transcript(
+    id: String, segments_json: String, snapshot: bool, ended_at: Option<f64>,
+    partial: Option<bool>, echoes_json: Option<String>,
+) -> Result<()> {
+    let segs: Vec<sync_bridge::MirrorSegmentInput> = serde_json::from_str(&segments_json).map_err(err)?;
+    let echoes: Vec<sync_bridge::EchoTag> = serde_json::from_str(echoes_json.as_deref().unwrap_or("[]")).map_err(err)?;
+    sync_bridge::live_transcript(&id, &segs, snapshot, ended_at.map(|t| t as i64), partial.unwrap_or(false), &echoes).map_err(err)
+}
+
+#[napi]
+pub fn sync_open_live_ids() -> Result<Vec<String>> {
+    sync_bridge::open_live_ids().map_err(err)
+}
+
+#[napi]
 pub fn sync_update_shared_meeting(
     meeting_id: String,
     title: String,
     segments_json: String,
     summary: Option<String>,
     summary_edited: Option<bool>,
+    ended_at: Option<f64>,
+    complete_transcript: Option<bool>,
 ) -> Result<bool> {
     let segs: Vec<sync_bridge::MirrorSegmentInput> =
         serde_json::from_str(&segments_json).map_err(err)?;
@@ -475,6 +546,8 @@ pub fn sync_update_shared_meeting(
         &segs,
         summary.as_deref(),
         summary_edited.unwrap_or(false),
+        ended_at.map(|at| at as i64),
+        complete_transcript.unwrap_or(false),
     )
     .map_err(err)
 }
@@ -491,8 +564,8 @@ pub fn sync_edit_speakers(meeting_id: String, revision: u32, changes_json: Strin
 }
 
 #[napi]
-pub fn division_info(meeting_id: String) -> Result<serde_json::Value> {
-    let info = sync_bridge::division_info(&meeting_id).map_err(err)?;
+pub fn division_info(meeting_id: String, metadata_only: Option<bool>) -> Result<serde_json::Value> {
+    let info = sync_bridge::division_info(&meeting_id, metadata_only.unwrap_or(false)).map_err(err)?;
     serde_json::to_value(info).map_err(err)
 }
 
