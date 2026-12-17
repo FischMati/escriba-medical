@@ -4,7 +4,11 @@ Transcripción privada de conversaciones 1:1 con IA local (**Qwen3-ASR 1.7B** + 
 
 Basado en un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT), aislando el código propio de Escriba en `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
 
-> **Estado (`v0.2.9`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
+> **Estado (`v0.2.10`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
+
+## Recordar el acceso
+
+En un equipo de confianza, marcá **Recordar en este equipo** al crear o abrir la bóveda. Si está disponible la autenticación del sistema, podés usar Touch ID o la contraseña de tu Mac, o bien Windows Hello en Windows. Quien pueda autenticarse con tu cuenta del sistema también podrá abrir la bóveda. Conservá tu contraseña de Escriba y el código de recuperación. Para quitar el acceso, elegí **Olvidar en este equipo** en Cuenta o al desbloquear.
 
 ## Nombre para tus contactos
 
