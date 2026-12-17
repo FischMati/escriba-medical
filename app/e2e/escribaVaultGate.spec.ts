@@ -37,7 +37,7 @@ test('Vault Gate bloquea arranque antes de abrir SQLCipher, cifra yogurt.db y pe
     // Muestra el código de recuperación de 30 símbolos y exige confirmación antes de entrar.
     await expect(page.getByTestId('escriba-recovery-code')).toBeVisible()
     await expect(page.getByTestId('escriba-recovery-continue')).toBeDisabled()
-    await page.locator('.escriba-check input[type=checkbox]').check()
+    await page.getByRole('checkbox', { name: 'Lo guardé en un lugar seguro' }).check()
     await page.getByTestId('escriba-recovery-continue').click()
 
     // Una vez desbloqueada, carga el workspace de Yogurt sobre yogurt.db cifrado con SQLCipher.

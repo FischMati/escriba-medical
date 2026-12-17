@@ -40,7 +40,7 @@ const openProfile = async (dir: string, apps: Set<ElectronApplication>, name: st
     await page.getByTestId('escriba-create-pass').fill(pass)
     await page.getByTestId('escriba-create-pass2').fill(pass)
     await page.getByTestId('escriba-create-submit').click()
-    await page.locator('.escriba-check input[type=checkbox]').check()
+    await page.getByRole('checkbox', { name: 'Lo guardé en un lugar seguro' }).check()
     await page.getByTestId('escriba-recovery-continue').click()
   }
   await expect(page.getByTestId('home')).toBeVisible({ timeout: 15_000 })
