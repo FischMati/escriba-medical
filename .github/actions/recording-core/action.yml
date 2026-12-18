@@ -1,8 +1,8 @@
 name: Prepare the pinned recording Core
 description: Read only the Core commit recorded in the application's gitlink.
 inputs:
-  token:
-    description: Read-only GitHub token scoped to the private recording Core repository
+  ssh_key:
+    description: Read-only deploy key scoped to the private recording Core repository
     required: true
   directory:
     description: Location of the application checkout
@@ -28,7 +28,7 @@ runs:
         repository: FischMati/escriba-core
         ref: ${{ steps.pin.outputs.sha }}
         path: ${{ inputs.directory }}/vendor/escriba-core
-        token: ${{ inputs.token }}
+        ssh-key: ${{ inputs.ssh_key }}
         persist-credentials: false
     - if: steps.pin.outputs.sha != ''
       shell: bash

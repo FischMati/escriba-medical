@@ -25,7 +25,7 @@ La instalación, el desarrollo, las pruebas y la compilación también preparan 
 
 ## Integración continua
 
-Los trabajos que compilan la aplicación o los grabadores nativos usan la acción local `.github/actions/recording-core`. Requieren el secreto `ESCRIBA_CORE_READ_TOKEN` con permiso de lectura del contenido de `FischMati/escriba-core`. El checkout usa el commit del gitlink, sin guardar credenciales. No compartas esta credencial ni el código privado con contribuciones de origen no confiable. Los forks sin acceso al repositorio privado no pueden compilar el grabador.
+Los trabajos que compilan la aplicación o los grabadores nativos usan la acción local `.github/actions/recording-core`. Requieren una clave de despliegue de solo lectura para `FischMati/escriba-core`. La parte pública se registra en ese repositorio y la privada se guarda en el secreto de Actions `ESCRIBA_CORE_READ_KEY` de Medical. El checkout usa el commit del gitlink, sin guardar credenciales. No compartas esta credencial ni el código privado con contribuciones de origen no confiable. Los forks sin acceso al repositorio privado no pueden compilar el grabador.
 
 ## Qué queda en Medical
 

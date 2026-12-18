@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/recording-core
         with:
-          token: ${{ secrets.ESCRIBA_CORE_READ_TOKEN }}
+          ssh_key: ${{ secrets.ESCRIBA_CORE_READ_KEY }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -76,7 +76,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/recording-core
         with:
-          token: ${{ secrets.ESCRIBA_CORE_READ_TOKEN }}
+          ssh_key: ${{ secrets.ESCRIBA_CORE_READ_KEY }}
       - name: Entorno MSVC (cl.exe en PATH para Ninja y OpenSSL)
         uses: ilammy/msvc-dev-cmd@v1
       - name: Instalar Ninja, Strawberry Perl, NASM y LLVM/Clang (SQLCipher + OpenSSL + llama.cpp)

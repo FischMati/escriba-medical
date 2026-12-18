@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/recording-core
         with:
-          token: ${{ secrets.ESCRIBA_CORE_READ_TOKEN }}
+          ssh_key: ${{ secrets.ESCRIBA_CORE_READ_KEY }}
       - name: Make Cargo.lock when it is missing
         run: |
           test -f Cargo.lock && exit 0
@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/recording-core
         with:
-          token: ${{ secrets.ESCRIBA_CORE_READ_TOKEN }}
+          ssh_key: ${{ secrets.ESCRIBA_CORE_READ_KEY }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cargo-lock
@@ -84,7 +84,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/recording-core
         with:
-          token: ${{ secrets.ESCRIBA_CORE_READ_TOKEN }}
+          ssh_key: ${{ secrets.ESCRIBA_CORE_READ_KEY }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cargo-lock
