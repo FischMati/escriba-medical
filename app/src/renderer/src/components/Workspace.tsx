@@ -23,7 +23,7 @@ import { FinishSetup } from './FinishSetup'
 import { NotesSetup } from './NotesSetup'
 import { useRecordingFromMenu } from '../escriba/SessionStart'
 import { useRecordingNotice } from '../escriba/useRecordingNotice'
-import { IncomingShortcuts } from '../escriba/SessionDialog'
+import { IncomingNotice, IncomingShortcuts, useIncomingSessions } from '../escriba/SessionDialog'
 import { ContactsLink, VaultTools } from '../escriba/MedicalTools'
 import { CornerMenu } from './CornerMenu'
 
@@ -51,6 +51,7 @@ export function Workspace({ route, meeting, folders, go, back, forward, search, 
     return () => cancelAnimationFrame(frame)
   }, [recorder.stopped])
   const peek = useSidebarPeek(collapsed, route)
+  const incoming = useIncomingSessions().filter(id => route !== '/note/' + id)
   const sidebarVisible = !collapsed || peek.open
   const sidebarLabel = collapsed ? t('Show sidebar') : t('Hide sidebar')
   const navigate = (next: string) => { if (peek.open) peek.dismiss(); go(next) }
@@ -126,7 +127,7 @@ export function Workspace({ route, meeting, folders, go, back, forward, search, 
             <div className="workspace-sidebar-body">
               <button className="workspace-search no-drag" data-testid="search-open" aria-label={t('Search')} title={`${t('Search')} (${keys('⌘K')})`} onClick={search}><Search className="flex-none" size={16} aria-hidden="true" /><span>{t('Search')}</span><kbd>{keys('⌘K')}</kbd></button>
               <nav aria-label={t('Workspace')}>{links.map(nav)}
-                <IncomingShortcuts route={route} navigate={navigate} />
+                <IncomingShortcuts ids={incoming} navigate={navigate} />
                 <ContactsLink active={route === '/contacts'} navigate={navigate} />
               </nav>
               <FoldersNav folders={folders} route={route} go={navigate} />
@@ -161,6 +162,7 @@ export function Workspace({ route, meeting, folders, go, back, forward, search, 
       </div>
       <div id="workspace-agenda-actions" className="workspace-toolbar-actions" />
       </header>
+      <IncomingNotice ids={incoming} navigate={navigate} />
       <WorkspaceFolders value={folders}>{children}</WorkspaceFolders>
       {!note && route !== '' && route !== '/meetings' && route !== '/chat' && !route.startsWith('/folder/') && <StartRecording />}
       <AudioUploadHost />

@@ -320,6 +320,22 @@
 .workspace .medical-incoming-shortcut { color: var(--accent); background: var(--accent-soft); }
 .medical-incoming-shortcut .medical-live-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .medical-incoming-shortcut > svg { flex-shrink: 0; }
+.medical-incoming-notice {
+  position: absolute; bottom: 76px; right: 16px; z-index: 15; max-width: calc(100% - 32px);
+  display: flex; align-items: center; background: var(--reading-surface); color: var(--accent);
+  border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 16px #0002;
+}
+.medical-incoming-notice button {
+  display: flex; gap: 8px; align-items: center; font-size: 13px; padding: 11px; min-width: 0;
+  background: none; color: inherit; border: 0; border-radius: inherit; cursor: pointer;
+}
+.medical-incoming-notice button:hover { background: var(--accent-soft); }
+.medical-incoming-notice button:last-child { font-size: 18px; line-height: 1; flex-shrink: 0; }
+.medical-incoming-notice .medical-live-label {
+  display: block; max-width: 22ch; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.medical-incoming-notice strong { font-weight: 600; white-space: nowrap; }
+.medical-incoming-notice svg { flex-shrink: 0; }
 .medical-pause {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
   padding: 7px 9px 7px 13px; margin-block: 10px; border-radius: 8px;

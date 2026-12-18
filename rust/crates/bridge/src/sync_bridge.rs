@@ -105,6 +105,7 @@ pub struct SyncStatusDto {
     pub online: bool,
     pub disabled: bool,
     pub pending: usize,
+    pub inactive_contacts: Vec<String>,
     pub error: Option<String>,
     pub at: i64,
 }
@@ -772,9 +773,18 @@ fn still_enabled(v: &UnlockedVault, identity: &Identity) -> Result<bool, String>
 
 fn paused_sync(events: Vec<SyncEventDto>, pending: usize) -> SyncTickResult {
     SyncTickResult {
-        status: SyncStatusDto { online: false, disabled: true, pending, error: None, at: now_ms() },
+        status: SyncStatusDto { online: false, disabled: true, pending, inactive_contacts: vec![], error: None, at: now_ms() },
         events,
     }
+}
+
+// Resolve a failed mailbox to local contact IDs only. Never expose mailbox
+// addresses or mark an unrelated live session as interrupted.
+fn inactive_ids(contacts: &[Contact], failed: &HashSet<(String, String)>) -> Vec<String> {
+    contacts.iter()
+        .filter(|c| failed.contains(&(c.relay_url.clone(), c.identity.mailbox_id())))
+        .map(|c| c.id.to_string())
+        .collect()
 }
 
 /// Un ciclo completo de sincronización E2EE contra el relay:
@@ -815,6 +825,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
     let mut pending = outbox.len();
     let mut failed_dest: HashSet<(String, String)> = HashSet::new();
     let mut send_error: Option<String> = None;
+    let mut inactive = HashSet::new();
 
     for item in outbox {
         let dest = (item.relay_url.clone(), item.mailbox.clone());
@@ -849,7 +860,9 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
                 })?;
             }
             Err(e) => {
-                if !matches!(e, ClientError::RecipientInactive) {
+                if matches!(e, ClientError::RecipientInactive) {
+                    inactive.insert(dest.clone());
+                } else {
                     send_error.get_or_insert_with(|| e.to_string());
                 }
                 failed_dest.insert(dest);
@@ -860,6 +873,14 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
     if !with_vault(|s| still_enabled(&s.vault, &identity))? {
         return Ok(paused_sync(split_events, pending));
     }
+    let inactive_contacts = if inactive.is_empty() {
+        Vec::new()
+    } else {
+        with_vault(|s| {
+            let contacts = s.vault.contacts().map_err(|e| e.to_string())?;
+            Ok(inactive_ids(&contacts, &inactive))
+        })?
+    };
     let messages = match client.fetch(&settings.relay_url, &identity).await {
         Ok(msgs) => msgs,
         Err(e) => {
@@ -868,6 +889,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
                     online: false,
                     disabled: false,
                     pending,
+                    inactive_contacts,
                     error: Some(e.to_string()),
                     at: now_ms(),
                 },
@@ -878,6 +900,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
 
     let mut events = split_events;
     let mut slots_to_delete: Vec<(String, String)> = Vec::new();
+    let mut acknowledgements = Vec::new();
     for m in messages {
         let Some(processed) = with_vault(|s| {
             if !still_enabled(&s.vault, &identity)? {
@@ -889,7 +912,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
         };
         match processed {
             Ok(ev) => {
-                let _ = client.ack(&settings.relay_url, &identity, &m.id).await;
+                acknowledgements.push(m.id);
                 match ev {
                     Incoming::DeliveryConfirmed => {}
                     Incoming::ContactNameChanged { contact_id } => {
@@ -949,10 +972,30 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
             Err(e) if e.is_transient() => {} // esperar la clave, el corte o la base local
             Err(_) => {
                 // Un ACK perdido o un sobre inválido no deben bloquear la página siguiente.
-                let _ = client.ack(&settings.relay_url, &identity, &m.id).await;
+                acknowledgements.push(m.id);
             }
         }
     }
+
+    // Apply everything in order first. A backlog of 100 envelopes should not
+    // delay the reader by 100 network round trips. A missing ACK is safe to
+    // retry on the next fetch because the vault deduplicates signed envelopes.
+    let acknowledge = async {
+        for batch in acknowledgements.chunks(4) {
+            if !with_vault(|s| still_enabled(&s.vault, &identity)).unwrap_or(false) {
+                break;
+            }
+            let base = &settings.relay_url;
+            let signer = &identity;
+            let ack = |i: usize| async move {
+                if let Some(id) = batch.get(i) {
+                    let _ = client.ack(base, signer, id).await;
+                }
+            };
+            tokio::join!(ack(0), ack(1), ack(2), ack(3));
+        }
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), acknowledge).await;
 
     for (invite_id, delete_token) in slots_to_delete {
         let _ = client
@@ -965,6 +1008,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
             online: send_error.is_none(),
             disabled: false,
             pending,
+            inactive_contacts,
             error: send_error,
             at: now_ms(),
         },
@@ -1019,6 +1063,20 @@ mod tests {
         let bruno_id = va.contacts().unwrap()[0].id;
 
         (dir, va, vb, bruno_id)
+    }
+
+    #[test]
+    fn inactive_recipient_is_scoped_to_the_matching_relay_and_contact() {
+        let (dir, va, _vb, bruno) = paired();
+        let contacts = va.contacts().unwrap();
+        let c = &contacts[0];
+        let mailbox = c.identity.mailbox_id();
+        let mut failed = HashSet::from([("https://other.example".into(), mailbox.clone())]);
+        assert!(inactive_ids(&contacts, &failed).is_empty());
+        failed.insert((c.relay_url.clone(), mailbox));
+        assert_eq!(inactive_ids(&contacts, &failed), vec![bruno.to_string()]);
+        drop((va, _vb));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn deliver(sender: &UnlockedVault, receiver: &UnlockedVault) -> usize {

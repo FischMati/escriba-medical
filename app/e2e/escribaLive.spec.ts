@@ -1,6 +1,7 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -87,6 +88,8 @@ test('dos bóvedas reciben frases antes del cierre, recuperan un corte y respeta
     expect(first.safetyNumber === second.safetyNumber && !!first.safetyNumber).toBe(true)
     await a.evaluate(id => window.escriba.contacts.verify(id, true), first.id)
     await b.evaluate(id => window.escriba.contacts.verify(id, true), second.id)
+    await b.getByTestId('sidebar-collapse').click()
+    await b.mouse.move(500, 320)
     await a.getByTestId('new-note').click()
     await expect(a.getByTestId('medical-confirm-start')).toHaveText('Grabar en privado')
     await a.getByTestId('medical-start').getByText('Lucía', { exact: true }).click()
@@ -100,7 +103,11 @@ test('dos bóvedas reciben frases antes del cierre, recuperan un corte y respeta
     await expect(b.getByTestId('incoming-live')).toBeVisible({ timeout: 13_000 })
     await expect(b.getByTestId('incoming-shortcut')).toContainText('Martina')
     await snapshot(b, '02-sesiones')
-    await b.getByTestId('incoming-live').click()
+    await expect(b.getByTestId('sidebar-expand')).toBeVisible()
+    await expect(b.getByTestId('incoming-open')).toContainText('Martina')
+    await b.getByTestId('incoming-open').click()
+    await expect(b.getByTestId('incoming-open')).toHaveCount(0)
+    await b.getByTestId('sidebar-expand').click()
     await expect(b.getByTestId('note-transcript-toggle')).toHaveAttribute('aria-selected', 'true')
     await expect(b.getByTestId('session-sync')).toContainText('Recibiendo de Martina')
     await expect(b.getByTestId('incoming-shortcut')).toHaveCount(0)
@@ -134,6 +141,26 @@ test('dos bóvedas reciben frases antes del cierre, recuperan un corte y respeta
     await expect.poll(async () => (await transcript(a, id)).length, { timeout: 14_000 }).toBeGreaterThanOrEqual(4)
     await expect(a.getByTestId('session-sync')).toContainText('Sin conexión', { timeout: 12_000 })
     await snapshot(a, '05-sin-conexion')
+    // After a long absence the relay may still be online but reject the
+    // recipient's mailbox until their app registers it again.
+    const inactive = createServer((req, res) => {
+      req.resume()
+      res.writeHead(req.method === 'POST' ? 404 : 200, { Connection: 'close' })
+      res.end('[]')
+    })
+    inactive.listen(Number(new URL(url).port), '127.0.0.1')
+    await once(inactive, 'listening')
+    try {
+      await expect(a.getByTestId('session-sync')).toContainText('Envío pendiente · Lucía', { timeout: 15_000 })
+      const state = await a.evaluate(() => window.escriba.sync.status())
+      expect(state.online).toBe(true)
+      expect(state.inactiveContacts).toEqual([first.id])
+      expect(state.pending).toBeGreaterThan(0)
+      await snapshot(a, '05-pendiente')
+    } finally {
+      inactive.close()
+      await once(inactive, 'close')
+    }
     await startRelay(new URL(url).host)
     await expect.poll(() => transcript(b, id), { timeout: 24_000 }).toEqual(await transcript(a, id))
     await expect(a.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
@@ -166,6 +193,9 @@ test('dos bóvedas reciben frases antes del cierre, recuperan un corte y respeta
     await a.getByTestId('medical-confirm-start').click()
     await expect(a.getByTestId('session-sync')).toContainText('En vivo con Lucía')
     await expect(reopened.getByTestId('incoming-live')).toBeVisible({ timeout: 13_000 })
+    await expect(reopened.getByTestId('incoming-open')).toBeVisible()
+    await reopened.getByRole('button', { name: 'Cerrar aviso', exact: true }).click()
+    await expect(reopened.getByTestId('incoming-open')).toHaveCount(0)
     await reopened.getByTestId('incoming-shortcut').click()
     await expect(reopened.getByTestId('session-sync')).toContainText('Recibiendo de Martina')
     await expect(reopened.getByTestId('nav-home')).toBeVisible()

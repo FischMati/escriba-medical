@@ -141,6 +141,7 @@ export type SyncStatusDto = {
   online: boolean
   disabled: boolean
   pending: number
+  inactiveContacts?: string[]
   error: string | null
   at: number
 }

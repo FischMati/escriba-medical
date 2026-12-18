@@ -39,7 +39,7 @@ function useSession(id: string, state?: string) {
 
 /** A resumed session can be months back in the library. Keep it one click away
  * while the receiver browses other notes, without navigating on their behalf. */
-export function IncomingShortcuts({ route, navigate }: { route: string; navigate: (route: string) => void }) {
+export function useIncomingSessions() {
   const enabled = !!useContext(MedicalContext)
   const [ids, setIds] = useState<string[]>([])
   useEffect(() => {
@@ -52,14 +52,40 @@ export function IncomingShortcuts({ route, navigate }: { route: string; navigate
       }).catch(() => { if (active && request === version) setIds([]) })
     }
     const off = window.yogurt.meetings.onChange(refresh)
+    window.addEventListener('focus', refresh)
     refresh()
-    return () => { active = false; off() }
+    return () => { active = false; off(); window.removeEventListener('focus', refresh) }
   }, [enabled])
-  return enabled && ids.filter(id => route !== '/note/' + id).map(id =>
+  return enabled ? ids : []
+}
+
+type IncomingProps = { ids: string[]; navigate: (route: string) => void }
+
+export function IncomingShortcuts({ ids, navigate }: IncomingProps) {
+  return ids.map(id =>
     <button key={id} type="button" className="workspace-nav medical-incoming-shortcut" data-sidebar="menu-button"
       data-testid="incoming-shortcut" onClick={() => navigate('/note/' + id)}>
       <AudioLines size={16} aria-hidden="true" /><IncomingLive id={id} shortcut />
     </button>)
+}
+
+// Keep the invitation inside the unlocked window. Closing it never declines
+// the share, and an open transcript must not be interrupted by each new line.
+export function IncomingNotice({ ids, navigate }: IncomingProps) {
+  const [dismissed, dismiss] = useState<string[]>([])
+  useEffect(() => {
+    dismiss(previous => previous.some(id => !ids.includes(id)) ? previous.filter(id => ids.includes(id)) : previous)
+  }, [ids])
+  const id = ids.find(id => !dismissed.includes(id))
+  if (!id) return null
+  return <div role="status" className="medical-incoming-notice no-drag" key={id}>
+    <button type="button" data-testid="incoming-open" onClick={() => navigate('/note/' + id)}>
+      <AudioLines size={16} aria-hidden="true" />
+      <IncomingLive id={id} shortcut />
+      <strong>Ver transcripción</strong>
+    </button>
+    <button type="button" aria-label="Cerrar aviso" onClick={() => dismiss(previous => [...previous, id])}>×</button>
+  </div>
 }
 
 export function IncomingLive({ id, shortcut }: { id: string; shortcut?: boolean }) {
@@ -79,11 +105,12 @@ export function SessionLink({ id, state }: { id: string; state: string }) {
   const ids = session?.planned ? [session.planned] : linked
   const names = ids.map(cid => contacts.find(c => c.id === cid)?.displayName || 'Contacto no disponible').join(', ')
   const disabled = !!medical?.sync?.disabled && !!medical.sync.at
-  const offline = !!medical?.sync?.error || disabled
+  const waiting = session?.mine && !medical?.sync?.error && linked.some(id => medical?.sync?.inactiveContacts?.includes(id))
+  const offline = !!medical?.sync?.error || disabled || waiting
   const label = error ? 'Revisar conexión' : !session ? 'Compartir'
     : session.inactive ? 'Sin actividad · ' + names
     : session.partial && state !== 'recording' ? 'Transcripción parcial' : session.live
-    ? disabled ? 'En pausa · ' + names : offline ? 'Sin conexión · ' + names : (session.mine ? 'En vivo con ' : 'Recibiendo de ') + names
+    ? disabled ? 'En pausa · ' + names : waiting ? 'Envío pendiente · ' + names : offline ? 'Sin conexión · ' + names : (session.mine ? 'En vivo con ' : 'Recibiendo de ') + names
     : session.planned || (state === 'recording' && linked.length)
       ? (state === 'recording' ? 'Al terminar · ' : 'Pendiente · ') + names
       : linked.length ? 'Con ' + names : state === 'recording' && !session.deferred ? 'Compartir en vivo' : 'Solo para mí'
@@ -120,6 +147,7 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
   }, [id])
   const recording = meeting?.state === 'recording'
   const disabled = !!sync?.disabled && !!sync.at
+  const waiting = session?.mine && !sync?.error && session.contacts.some(cid => sync?.inactiveContacts?.includes(cid))
   const live = recording && wantsLive && !disabled && !session?.deferred
   const linked = session?.contacts ?? []
   const current = contacts.filter(c => linked.includes(c.id) || session?.planned === c.id)
@@ -153,12 +181,15 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
           <span><strong>{c.displayName}</strong><small>{contactDetail(c)}</small></span>
         </div>)}
         {current.length < (session.planned ? 1 : linked.length) && <p>Hay un contacto que ya no está disponible.</p>}
-        {session.live && <div className="medical-scope">
+        {session.live && !waiting && <div className="medical-scope">
           <p>{session.mine
             ? 'Mientras grabás, la otra persona puede leer cada frase. Al detener la grabación, termina la transmisión.'
             : 'La transcripción se actualiza sola. Tu micrófono está apagado.'}</p>
           <p>{scope}</p>
         </div>}
+        {session.live && waiting && !disabled && <p role="status" className="escriba-alert">
+          El servidor todavía no acepta el envío. La otra persona tiene que abrir Escriba y desbloquear su bóveda con la sincronización activa. Escriba volverá a intentarlo.
+        </p>}
         {session.live && (disabled || sync?.error) && <p role="status" className="escriba-alert">
           {disabled ? 'Activá la sincronización en Contactos para continuar.' : 'Las frases pendientes se sincronizarán cuando vuelva la conexión.'}
         </p>}
