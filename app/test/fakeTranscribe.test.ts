@@ -19,6 +19,15 @@ describe('fake transcription', () => {
     ])
   })
 
+  it('keeps partials after a pause on the current words instead of restarting the sentence', async () => {
+    const read = async (startMs: number) => (await fakeTranscribe(
+      { track: 'me', startMs, samples: new Float32Array(800 * 16) }, { partial: true },
+    ))[0]?.text
+    expect(await read(640)).toBe('Hi, thanks')
+    expect(await read(3140)).toBe('plan for')
+    expect(await read(60000)).toBe('Great. Who')
+  })
+
   it('keeps resumed fixture recordings transcribing at arbitrary later meeting offsets', async () => {
     expect(await fakeTranscribe({ track: 'me', startMs: 60000, samples: new Float32Array(1500 * 16) })).toEqual([
       { track: 'me', startMs: 60000, endMs: 61500, text: 'Great. Who is writing the release notes?' },

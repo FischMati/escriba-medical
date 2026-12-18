@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isEncryptedDb } from '../escriba/encryptedDb'
+import { vaultAudioForBackup } from '../escriba/encryptedAudio'
 import { isId } from './ipcArgs'
 import { pack, unpack } from './zip'
 
@@ -172,7 +173,8 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
       if (!existsSync(src)) continue
       // a clone on the Mac's disk: instant, and no extra space until one side changes
       try {
-        await cp(src, join(work, 'meetings', id), { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (s) => !scratch(s) })
+        const filter = isEncryptedDb(o.db) ? (path: string) => vaultAudioForBackup(src, path) : (path: string) => !scratch(path)
+        await cp(src, join(work, 'meetings', id), { recursive: true, mode: constants.COPYFILE_FICLONE, filter })
       } catch (e) {
         // Recordings can be deleted during export; the saved text still makes a complete backup.
         if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e

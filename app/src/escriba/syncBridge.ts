@@ -308,7 +308,10 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       try {
         const { closed, failed } = live.flush()
         if (failed) localError = 'Faltan frases por enviar. Escriba va a reintentar.'
-        for (const id of closed) flushMeetingUpdate(id, true)
+        for (const id of closed) {
+          flushMeetingUpdate(id, true)
+          deps.broadcast('escriba:division:changed', id)
+        }
         if (closed.length) deps.onMeetingsChanged()
       } catch { localError = 'No se pudo preparar la transcripción. Escriba va a reintentar.' }
       try {
@@ -742,7 +745,10 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       const broadcasting = live.finish(id, partial)
       if (!broadcasting) syncMeetingUpdate(id)
       getBridge().syncLocalCapture(id, false)
+      // Stop can render before the final lines enter the signed timeline.
+      // For a live recording, the cut is safe only after live.flush closes it.
       if (broadcasting) void syncNow()
+      else deps.broadcast('escriba:division:changed', id)
     },
     syncNow,
     syncMeetingUpdate,

@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs'
+import { lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { AUDIO_SCHEME, createAudioHandler, parseRange, playbackFile, trackFile, type AudioExt } from '../main/audio'
 import { CLEAN_MIC } from '../main/asr/cleanMic'
 import { loadEscribaBridge, type EscribaNativeBridge } from './bridge'
@@ -20,6 +21,21 @@ const notFound = () => new Response(null, { status: 404 })
 
 export function isEncryptedAudioPath(path: string | null | undefined): path is string {
   return !!path && path.endsWith(ENCRYPTED_SUFFIX)
+}
+
+/** Export only finished tracks from this meeting. Do not descend into original/ or staging folders. */
+export async function vaultAudioForBackup(dir: string, path: string): Promise<boolean> {
+  if (path === dir) return (await lstat(path)).isDirectory()
+  const file = basename(path)
+  if (dirname(path) !== dir || !/^(?:(?:me|them)\.(?:m4a|ogg|wav)|me-clean\.wav)\.enc$/.test(file)) return false
+  const stat = await lstat(path)
+  if (!stat.isFile()) return false
+  // An extension alone does not make a leftover hard link safe to export.
+  const meta = loadEscribaBridge().audioEncMeta(path)
+  // ESCAUD01 in audio_crypto.rs has a 48-byte header and a 24-byte nonce plus 16-byte tag per chunk.
+  const bytes = 48 + meta.plainSize + 40 * Math.ceil(meta.plainSize / meta.chunkSize)
+  if (!file.endsWith('.' + meta.ext + '.enc') || stat.size !== bytes) throw new Error('El audio cifrado no coincide con su cabecera.')
+  return true
 }
 
 /** Incluye siempre `wav` (p. ej. audios importados `them.wav` o migrados de bóveda legacy) junto a las extensiones nativas. */
@@ -222,7 +238,8 @@ export function createEncryptedAudioHandler(
     if (url.protocol !== `${AUDIO_SCHEME}:` || !UUID.test(id) || !(TRACKS as readonly string[]).includes(track) || !p.known(id)) {
       return notFound()
     }
-    await p.ready(id)
+    try { await p.ready(id) } catch { return notFound() }
+    if (!p.known(id)) return notFound()
     const file = encryptedPlaybackFile(p.dirOf(id), track, p.exts)
     if (!file) return notFound()
     if (!isEncryptedAudioPath(file)) {

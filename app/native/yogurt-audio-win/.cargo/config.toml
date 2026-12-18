@@ -1,3 +1,0 @@
-# The C runtime goes inside the exe, so a PC without the Visual C++ redistributable still records.
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]

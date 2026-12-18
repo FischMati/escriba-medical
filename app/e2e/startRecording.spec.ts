@@ -27,6 +27,30 @@ const stop = async (page: Page) => {
   await expect(page.getByTestId('note-state')).not.toHaveAttribute('data-state', 'recording')
 }
 
+test('Medical checks stale Resume requests and returns from a tray recording to its transcript', async () => {
+  const { app, page } = await launch()
+  try {
+    expect(await page.evaluate(() => window.yogurt.capabilities.calendar)).toBe(false)
+    // A stale Resume choice must not turn into a new session without a privacy decision.
+    expect(await page.evaluate(() => window.yogurt.meetings.start(null, undefined, '00000000-0000-4000-8000-000000000000'))).toEqual({ error: 'gone' })
+    expect(await page.evaluate(() => window.yogurt.widget.state())).toBeNull()
+    await app.evaluate(() => (globalThis as unknown as { __fake__: { trayClick(action: string): void } }).__fake__.trayClick('new'))
+    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+    const id = await meetingId(page)
+    await expect(page.getByTestId('note-transcript-toggle')).toHaveAttribute('aria-selected', 'true')
+    await page.getByTestId('nav-home').click()
+    await expect(page.getByTestId('home')).toBeVisible()
+    await app.evaluate(() => (globalThis as unknown as { __fake__: { warn(code: string): void } }).__fake__.warn('no-mic'))
+    await expect(page.getByTestId('recording-warning')).toBeVisible()
+    await page.getByTestId('recording-warning-open').click()
+    await expect(page.getByTestId('rec-hint')).toBeVisible()
+    await expect(page.getByTestId('recording-warning')).toHaveCount(0)
+    await expect(page.getByTestId('recording-return')).toHaveAttribute('aria-current', 'page')
+    expect(await meetingId(page)).toBe(id)
+    await stop(page)
+  } finally { await app.close() }
+})
+
 test('a live event resumes the same note from the title bar and menu, keeping the edited-summary safeguard', async () => {
   test.setTimeout(90_000)
   const { app, page } = await launch()
@@ -132,6 +156,7 @@ test('a folder note can record later in the same folder; Meetings and Chat creat
     await page.getByTestId('note-start').click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
     expect(await meetingId(page)).toBe(id)
+    await page.getByTestId('note-notes-tab').click()
     await expect(editor).toHaveText('Written before recording.')
     expect(await foldersOf(page, id)).toMatchObject([{ id: folder.id }])
     await stop(page)
@@ -152,7 +177,7 @@ test('a folder note can record later in the same folder; Meetings and Chat creat
     const chat = await page.evaluate(() => window.yogurt.conversations.ask(null, 'What was discussed?'))
     await page.evaluate(id => window.yogurt.nav.go(`/chat/${id}`), chat)
     await expect(page.getByTestId('chat-page')).toBeVisible()
-    await expect(page.getByTestId('start-recording')).toHaveCount(0)
+    await expect(page.getByTestId('start-recording')).toBeEnabled()
   } finally { await app.close() }
 })
 

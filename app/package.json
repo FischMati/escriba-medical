@@ -5,12 +5,12 @@
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
-    "dev": "node scripts/dev.mjs",
-    "build": "node scripts/escriba-native.mjs && electron-vite build",
-    "test": "vitest run",
-    "e2e": "node scripts/escriba-native.mjs && electron-vite build && playwright test",
-    "native": "node scripts/escriba-native.mjs",
-    "typecheck": "tsc -p ."
+    "dev": "node ../scripts/recording-core.mjs && node scripts/dev.mjs",
+    "build": "node ../scripts/recording-core.mjs && node scripts/escriba-native.mjs && electron-vite build",
+    "test": "node ../scripts/recording-core.mjs && vitest run",
+    "e2e": "node ../scripts/recording-core.mjs && node scripts/escriba-native.mjs && electron-vite build && playwright test",
+    "native": "node ../scripts/recording-core.mjs && node scripts/escriba-native.mjs",
+    "typecheck": "node ../scripts/recording-core.mjs && tsc -p ."
   },
   "dependencies": {
     "@ennuicastr/webrtcaec3.js": "0.3.0",

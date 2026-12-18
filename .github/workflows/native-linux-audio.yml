@@ -6,10 +6,12 @@ on:
   push:
     branches: [main]
     paths:
+      - vendor/escriba-core
       - app/native/yogurt-audio-linux/**
       - .github/workflows/native-linux-audio.yml
   pull_request:
     paths:
+      - vendor/escriba-core
       - app/native/yogurt-audio-linux/**
       - .github/workflows/native-linux-audio.yml
   workflow_dispatch:
@@ -30,6 +32,9 @@ jobs:
         working-directory: app/native/yogurt-audio-linux
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: ./.github/actions/recording-core
+        with:
+          token: ${{ secrets.ESCRIBA_CORE_READ_TOKEN }}
 
       - name: Build tools and libpulse headers
         run: |

@@ -1,6 +1,7 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { EscribaContact } from '../../../escriba/preload'
 import type { StartResult } from '../../../shared/types'
+import { t } from '../../../shared/i18n'
 import { Check, Lock, Mic, Plus } from '../components/Icons'
 import { toasts } from '../components/TrashToast'
 import { MedicalDialog } from './MedicalDialog'
@@ -11,15 +12,15 @@ export function contactDetail(c: EscribaContact) {
   return status + ' · Seguridad ' + c.safetyNumber.split(' ').slice(0, 2).join(' ')
 }
 
-export function useSessionStart() {
+function useStartWithPrivacy() {
   const medical = useContext(MedicalContext)
-  return async (eventId: string | null, folder?: string, initial?: string, prepared?: string, existing = false) => {
+  return async (start: () => Promise<StartResult | undefined>, { initial, prepared, existing }: {
+    initial?: string; prepared?: string; existing?: boolean
+  }) => {
     const choice = medical && !existing ? await medical.choose(initial) : null
     if (choice === undefined) return
-    const result: StartResult = prepared
-      ? await window.yogurt.meetings.startPrepared(prepared)
-      : await window.yogurt.meetings.start(eventId, folder)
-    if (choice && !('error' in result)) {
+    const result = await start()
+    if (choice && result && !('error' in result)) {
       if (result.alreadyRecording || result.resumeRequested || (prepared && prepared !== result.id)) {
         toasts.add({ title: 'La sesión ya existía. Revisá con quién se sincroniza en la sesión.' })
       } else {
@@ -34,6 +35,45 @@ export function useSessionStart() {
     }
     return result
   }
+}
+
+export function useSessionStart() {
+  const start = useStartWithPrivacy()
+  return (eventId: string | null, folder?: string, initial?: string, prepared?: string, existing?: string) =>
+    start(() => prepared ? window.yogurt.meetings.startPrepared(prepared)
+      : existing ? window.yogurt.meetings.start(eventId, folder, existing) : window.yogurt.meetings.start(eventId, folder),
+      { initial, prepared, existing: !!existing })
+}
+
+/** Listen only after the Medical vault has opened. A new main window can miss the original notification. */
+export function useRecordingFromMenu() {
+  const start = useStartWithPrivacy()
+  const seen = useRef(0)
+  const fromMenu = useEffectEvent(async () => {
+    const nav = window.yogurt.nav
+    let cancel: (() => Promise<unknown>) | undefined
+    try {
+      const request = await nav.recordingRequest()
+      if (!request || request.token <= seen.current) return
+      seen.current = request.token
+      cancel = () => nav.confirmRecording(request.token, false)
+      const result = await start(() => {
+        cancel = undefined
+        return nav.confirmRecording(request.token, true)
+      }, { existing: request.existing })
+      if (result && 'error' in result) {
+        if (result.error === 'gone') toasts.add({ type: 'warning', title: t('That meeting is no longer on your calendar.') })
+        else toasts.add({ type: 'error', title: t("Yogurt couldn't start the notes. Try again in a moment.") })
+      }
+    } catch {
+      toasts.add({ type: 'error', title: t("Yogurt couldn't start the notes. Try again in a moment.") })
+    } finally { await cancel?.().catch(() => {}) }
+  })
+  useEffect(() => {
+    const off = window.yogurt.nav.onRecordingRequest(fromMenu)
+    void fromMenu()
+    return off
+  }, [])
 }
 
 export function Recipients({ contacts, selected, select, allowPrivate = true }: {

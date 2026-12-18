@@ -1,0 +1,3 @@
+[submodule "escriba-core"]
+	path = vendor/escriba-core
+	url = https://github.com/FischMati/escriba-core.git

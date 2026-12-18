@@ -1,3 +1,4 @@
+import { newWindow } from './windows'
 import { BrowserWindow, ipcMain, Notification, screen, nativeTheme } from 'electron'
 import { join } from 'node:path'
 import type { Prompt } from './detect'
@@ -19,7 +20,7 @@ function createCard(kind: PromptView['kind'], os = 'darwin'): BrowserWindow {
   // A Mac: the Take notes card is a non-activating panel like the widget, so clicking it (its X included) never makes
   // Yogurt the active app and brings its window forward. The stop card takes keyboard focus, so it stays a plain window.
   const type = floatingType(os, kind !== 'stop' ? 'panel' : undefined, kind === 'stop')
-  const w = new BrowserWindow({
+  const w = newWindow({
     ...(type ? { type } : {}),
     width, height, x: workArea.x + workArea.width - width - 16, y: workArea.y + 12,
     frame: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,

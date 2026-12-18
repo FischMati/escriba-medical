@@ -41,6 +41,9 @@ asarUnpack:
   - "**/node_modules/node-llama-cpp/**"
   - "**/node_modules/@node-llama-cpp/**"
 mac:
+  extraResources:
+    - { from: build/icons/512x512.png, to: dock.png }
+    - { from: resources/dock-recording.png, to: dock-recording.png }
   files:
     - out/**
     - package.json
@@ -75,6 +78,7 @@ win:
     - "!**/node_modules/node-llama-cpp/bins/{linux,mac,win-arm64}*/**"
   extraResources:
     - { from: resources/dict, to: dict }
+    - { from: resources, to: ., filter: ["recording-overlay*.png"] }
     - { from: resources, to: ., filter: ["tray-color*.png", "tray-recording*.png"] }
   artifactName: Escriba_${version}_x64-setup.${ext}
   signExts: [".dll", ".node"]

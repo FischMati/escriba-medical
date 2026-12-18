@@ -80,14 +80,15 @@ if (mac) {
   run(process.execPath, [join(here, 'notification-native.mjs')])
   for (const name of ['yogurt-mac', 'yogurt-audio']) {
     const src = join(appDir, 'native', name, 'main.swift')
+    const sources = name === 'yogurt-mac' ? [src, join(appDir, 'native', name, 'Clipboard.swift')] : [src]
     const plist = join(appDir, 'native', name, 'Info.plist')
     const out = join(binDir, name)
-    if (existsSync(out) && statSync(out).mtimeMs >= statSync(src).mtimeMs && statSync(out).mtimeMs >= statSync(plist).mtimeMs) {
+    if (existsSync(out) && [...sources, plist].every(file => statSync(out).mtimeMs >= statSync(file).mtimeMs)) {
       console.log(`${name} is up to date`)
       continue
     }
     run('xcrun', [
-      'swiftc', '-O', '-target', 'arm64-apple-macos14.4', src, '-o', out,
+      'swiftc', '-O', '-target', 'arm64-apple-macos14.4', ...sources, '-o', out,
       '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', plist,
     ])
     console.log(`built ${out}`)

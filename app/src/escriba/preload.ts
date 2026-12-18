@@ -137,6 +137,7 @@ export type EscribaApi = {
     shareMeeting: (meetingId: string, contactIds: string[]) => Promise<boolean>
   }
   division: {
+    onPausesChanged: (cb: (meetingId: string) => void) => () => void
     pauses: (meetingId: string) => Promise<{ seq: number; startMs: number; pauseMs: number }[]>
     info: (meetingId: string) => Promise<EscribaDivisionInfo | null>
     split: (meetingId: string, seq: number, stopRecording?: boolean) => Promise<string>
@@ -213,6 +214,11 @@ export const escribaPreloadApi: EscribaApi = {
     shareMeeting: (meetingId, contactIds) => ipcRenderer.invoke('escriba:meetings:share', { meetingId, contactIds }),
   },
   division: {
+    onPausesChanged: (cb) => {
+      const fn = (_e: unknown, id: string) => cb(id)
+      ipcRenderer.on('escriba:division:changed', fn)
+      return () => { ipcRenderer.removeListener('escriba:division:changed', fn) }
+    },
     pauses: (meetingId) => ipcRenderer.invoke('escriba:division:pauses', { meetingId }),
     info: (meetingId) => ipcRenderer.invoke('escriba:division:info', { meetingId }),
     split: (meetingId, seq, stopRecording = false) => ipcRenderer.invoke('escriba:division:split', { meetingId, seq, stopRecording }),

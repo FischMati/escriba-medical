@@ -24,12 +24,15 @@ export async function fakeTranscribe(c: Chunk, o?: { partial?: boolean }, prompt
   fakePrompts.languages.push(language ?? 'auto')
   fakePrompts.engines.push(engine)
   const near = SAYS[c.track].reduce((a, b) => (Math.abs(b.at - c.startMs) < Math.abs(a.at - c.startMs) ? b : a))
-  // a partial: the first words, about as many as have been said so far
   const words = near.text.split(' ')
   const endMs = c.startMs + Math.round((c.samples.length / 16000) * 1000)
   // Resumed fixture audio can have a meeting offset beyond the script; keep its existing nearest-phrase stand-in.
   const overlaps = c.startMs < near.end && endMs > near.at
-  const text = o?.partial ? words.slice(0, Math.max(2, Math.min(words.length - 1, Math.round(words.length * (c.samples.length / 16000) / 5)))).join(' ')
+  // Pause can split the same sentence into two chunks. The second partial starts at its
+  // own word, not at the beginning of the phrase already emitted before the pause.
+  const offset = overlaps ? Math.max(0, Math.floor((c.startMs - near.at) * words.length / (near.end - near.at))) : 0
+  const count = Math.max(2, Math.min(words.length - 1, Math.round(words.length * (c.samples.length / 16000) / 5)))
+  const text = o?.partial ? words.slice(offset, offset + count).join(' ')
     : !overlaps ? near.text : words.filter((_, i) => { const at = near.at + (i + 0.5) / words.length * (near.end - near.at); return at >= c.startMs && at < endMs }).join(' ')
   return text ? [{ track: c.track, startMs: c.startMs, endMs, text }] : []
 }

@@ -7,6 +7,19 @@ import { LevelBars } from '../src/renderer/src/components/LevelBars'
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), useEffect: vi.fn(), useRef: vi.fn() }))
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
+it.each([14, 15, 16])('starts the %s px meter with five 1.75 by 4 px resting ticks', height => {
+  const tree = LevelBars({ height, testId: 'meter' })
+  const group = tree.props.children
+  expect(group.props.strokeWidth).toBe(1.75)
+  expect(group.props.strokeLinecap).toBe('round')
+  expect(group.props.children).toHaveLength(5)
+  for (const line of group.props.children) {
+    const scale = Number(line.props.style.transform.slice(7, -1))
+    expect(1.75 + scale * (height - 1.75)).toBe(4)
+    expect(line.props.style.opacity).toBe(.45)
+  }
+})
+
 it.each([14, 16])('provides the %s px reduced-motion marker before effects or media-change handlers run', height => {
   const tree = LevelBars({ height, testId: 'meter', stillBars: true })
   expect(tree.props['data-still-bars']).toBe(true)
@@ -20,6 +33,7 @@ it.each([14, 16])('provides the %s px reduced-motion marker before effects or me
 it.each([
   { testId: 'widget-wave', restOpacity: undefined, expectedRest: .45 },
   { testId: 'note-wave', restOpacity: .7, expectedRest: .7 },
+  { testId: 'opaque-meter', restOpacity: 1, expectedRest: 1 },
 ])('interpolates between level packets and settles at the resting opacity for $testId', ({ testId, restOpacity, expectedRest }) => {
   vi.useFakeTimers(); vi.setSystemTime(0)
   vi.stubGlobal('performance', { now: () => Date.now(), timeOrigin: 0 })
@@ -144,7 +158,7 @@ it.each([
   // Maximum smoothstep-envelope and wave velocity over one 60 Hz frame, with sampling tolerance.
   expect.soft(maxOpacity, 'opacity step between consecutive display frames').toBeLessThan((1 - props.restOpacity) * 1.5 / 300 * (1000 / 60) + .002)
   expect.soft(maxHeight, 'height step between consecutive display frames').toBeLessThan((props.height - 3) * .7 * (1.5 / 300 + .89 * Math.PI / 900) * (1000 / 60) + .02)
-  for (const bar of meter.read()) { expect(bar.height).toBeCloseTo(3); expect(bar.opacity).toBeCloseTo(props.restOpacity) }
+  for (const bar of meter.read()) { expect(bar.height).toBeCloseTo(4); expect(bar.opacity).toBeCloseTo(props.restOpacity) }
   if (typeof meter.cleanup === 'function') meter.cleanup()
   expect(vi.getTimerCount()).toBe(0)
 })

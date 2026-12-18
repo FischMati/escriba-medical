@@ -3,6 +3,9 @@
   "private": true,
   "packageManager": "pnpm@10.7.0",
   "scripts": {
+    "core": "node scripts/recording-core.mjs",
+    "core:check": "node scripts/recording-core.mjs --check",
+    "postinstall": "node scripts/recording-core.mjs",
     "test": "pnpm -r test",
     "dev": "pnpm --filter @yogurt/app dev"
   },

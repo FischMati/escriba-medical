@@ -13,6 +13,7 @@ import type { Segment, TranscriptPartial } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 import { useLanguage } from '../i18n'
 import { transcriptRowKey, transcriptSpeaker, bubbles, clock, echoRuns, lineAt, recentRuns, stableKeys, turns, withLive, type LiveSaid } from '../../../shared/transcript'
+import { transcriptLineKey as key } from '../../../shared/transcriptFind'
 import { TranscriptFind } from './TranscriptFind'
 import { copyAsShown } from '../transcriptCopy'
 import { Player, type PlayerHandle } from './Player'
@@ -24,7 +25,6 @@ import { afterFinal, joinWords } from '../../../shared/liveWords'
 import { isMine } from '../../../shared/micVoice'
 
 type Line = Omit<Segment, 'id'> & { id?: number; previous?:boolean }
-const key = (l: { track: string; startMs: number }) => `${l.track}:${l.startMs}`
 /** this close to the bottom still counts as reading the latest lines */
 const STICK_PX = 24
 /** after their own scroll, playing waits this long before it moves the list, so it never takes over mid-gesture */
@@ -56,35 +56,42 @@ function useLines(id: string,replacing:boolean) {
   const [loaded, setLoaded] = useState(false)
   const live = useRef(new Set<string>())
   useEffect(() => {
-    let active = true,epoch=0
+    let active = true, loading = false, queued = false
+    let arrivals: Line[] = []
     setFailed(false); setLoaded(false); setLines([]); live.current = new Set()
-    const add = (more: Line[], arriving: boolean) => setLines((cur) => {
+    const append = (cur: Line[], more: Line[]) => {
       const seen = new Set(cur.map(key))
-      const fresh = more.filter((l) => l.meetingId === id && !seen.has(key(l)))
-      if (arriving) for (const l of fresh) live.current.add(key(l))
+      const fresh = more.filter(l => !seen.has(key(l)))
       return fresh.length ? [...cur, ...fresh].sort((a, b) => a.startMs - b.startMs) : cur
-    })
-    const off = window.yogurt.transcript.onSegment((l) => add([l], true))
-    const load = (replace = false) => {
-      const request = ++epoch
-      retry.current = () => load(replace)
-      void window.yogurt.transcript.get(id, { hidden: true }).then(saved => {
-        if (!active || request !== epoch) return
-        setFailed(false); setLoaded(true)
-        if (replace) setLines(saved)
-        else setLines(cur => {
-          const fresh = new Map(saved.map(l => [key(l), l]))
-          const have = new Set(cur.map(key))
-          return [...cur.map(l => fresh.get(key(l)) ?? l), ...saved.filter(l => !have.has(key(l)))].sort((a, b) => a.startMs - b.startMs)
-        })
-      }, () => { if (active && request === epoch) setFailed(true) })
     }
+    const off = window.yogurt.transcript.onSegment(l => {
+      if (l.meetingId !== id) return
+      live.current.add(key(l))
+      if (loading) arrivals.push(l)
+      setLines(cur => append(cur, [l]))
+    })
+    // Una corrección de hablantes puede llegar durante la división de una
+    // frase. Usar la misma instantánea para ambos avisos, sin revivir el padre.
+    const load = () => {
+      if (loading) { queued = true; return }
+      loading = true
+      arrivals = []
+      void window.yogurt.transcript.get(id, { hidden: true }).then(saved => {
+        if (!active || queued) return
+        setFailed(false); setLoaded(true)
+        setLines(append(saved, arrivals))
+      }, () => { if (active && !queued) setFailed(true) }).finally(() => {
+        loading = false
+        if (active && queued) { queued = false; load() }
+      })
+    }
+    retry.current = load
     load()
     const offSpeakers = window.yogurt.transcript.onSpeakers(m => { if (m === id) load() })
     const offReplaced = window.yogurt.transcript.onReplaced?.(changed => {
       if (changed !== id) return
       if (draftRef.current.length) setLines(draftRef.current)
-      load(true)
+      load()
     })
     return () => { active = false; off(); offSpeakers();offReplaced?.() }
   }, [id])

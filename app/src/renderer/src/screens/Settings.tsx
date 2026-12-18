@@ -1,3 +1,6 @@
+import { MicShortcutSetting } from '../components/MicShortcutSetting'
+import { RecordingShortcutSetting } from '../components/RecordingShortcutSetting'
+import { OpenShortcutSetting } from '../components/OpenShortcutSetting'
 import { AgentSetting } from '../escriba/AgentAccess'
 import { MedicalContext } from '../escriba/MedicalTools'
 import { MeetingReminderSetting } from '../components/MeetingReminderSetting'
@@ -265,6 +268,28 @@ export function Settings({ revision = 0, indexing = false, focus, shortcuts }: {
                 <ChevronDown size={14} aria-hidden="true" />
               </span>
             </div>
+            {/* Linux has no way to keep a window out of a capture */}
+            {(window.yogurt.platform === 'darwin' || window.yogurt.platform === 'win32') && <div className="settings-row">
+              <div className="settings-row-copy">
+                <label htmlFor="hide-when-sharing" className="settings-label">{t('Hide Yogurt from screen shares during calls')}</label>
+                <p id="hide-when-sharing-description" className="settings-description">{osWords({
+                  mac: t('Works while a call app is using your mic or Yogurt is recording. The menu bar icon hides then too. Screenshots and screen recordings outside calls still show Yogurt.'),
+                  other: t('Works while a call app is using your mic or Yogurt is recording. The notification area icon hides then too. Screenshots and screen recordings outside calls still show Yogurt.'),
+                })}</p>
+              </div>
+              <SettingsToggle id="hide-when-sharing" data-testid="hide-when-sharing-toggle" role="switch" aria-checked={!!prefs?.hideWhenSharing} aria-describedby="hide-when-sharing-description"
+                disabled={!prefs} className="settings-toggle" onClick={() => {
+                  if (!prefs) return
+                  const on = !prefs.hideWhenSharing
+                  return general.save(async () => {
+                    await window.yogurt.settings.setHideWhenSharing(on)
+                    setPrefs(p => p && { ...p, hideWhenSharing: on })
+                  }, 'hide-when-sharing-retry')
+                }}><span className="settings-toggle-knob" /></SettingsToggle>
+            </div>}
+            <RecordingShortcutSetting />
+            <MicShortcutSetting />
+            <OpenShortcutSetting />
           </LoadingContent></div>
           <button data-testid="settings-shortcuts" className="settings-row settings-group" onClick={shortcuts}>
             <span className="settings-label settings-row-copy">{t('Keyboard shortcuts')}</span>

@@ -67,6 +67,8 @@ Si no hay envíos pendientes, el servidor recibió los cambios. Al abrir la bóv
 
 ## Desarrollo rápido
 
+La compilación requiere acceso de lectura al [Core de grabación privado](docs/GRABACION-COMPARTIDA.md). La app instalada no necesita acceso a GitHub para grabar.
+
 ```bash
 pnpm install --frozen-lockfile
 pnpm --filter @yogurt/app build

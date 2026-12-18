@@ -1,7 +1,7 @@
 import { segmentSpeaker, speakerName } from './speakerName'
 import type { CallSample } from './callNames/attribute'
 import type { TranscriptionState } from '../shared/transcription'
-import { eventIds, type CalEvent } from './calendar'
+import { eventIds, matchesEvent, type CalEvent } from './calendar'
 import { matchSearchPeople, uniqueSearchPeople } from '../shared/searchPeople'
 import { oneEdit, parseSearchQuery, searchWords, type SearchOptions } from '../shared/searchQuery'
 import { echoConfidence } from './asr/echo'
@@ -463,11 +463,28 @@ export class Store {
   rememberEvent(event: CalEvent): Meeting[] {
     this.rememberOwnEmail(event.ownEmail)
     const ids = eventIds(event)
+    // A one-off event that moved has a new id: its notes take it, as if they were linked after the move. Notes under two
+    // or more old ids were a series later set to not repeat (EventKit keeps its identifier): they are left as they were.
+    for (const item of event.items ?? []) {
+      const moved = (this.db.prepare('SELECT id, event_id FROM meetings WHERE event_id > ? AND event_id < ?').all(item, `${item}\u{10FFFF}`) as Row[])
+        .filter(r => !ids.includes(String(r.event_id)) && matchesEvent(event, String(r.event_id)))
+      if (new Set(moved.map(r => String(r.event_id))).size !== 1) continue
+      for (const r of moved) this.db.prepare('UPDATE meetings SET event_id = ? WHERE id = ?').run(event.id, String(r.id))
+    }
+    // A moved occurrence EventKit gave its own identifier: notes linked to it before end with its series and original date.
+    // ponytail: a LIKE scan of the notes, so only for an occurrence that moved; an index on the id's end if that ever drags
+    if (event.externalId && event.occurrence && Date.parse(event.occurrence) !== event.start) {
+      const like = `%:${`${event.externalId}:${event.occurrence}`.replace(/[\\%_]/g, '\\$&')}`
+      for (const r of this.db.prepare("SELECT id, event_id FROM meetings WHERE event_id LIKE ? ESCAPE '\\'").all(like) as Row[]) {
+        if (!ids.includes(String(r.event_id)) && matchesEvent(event, String(r.event_id))) this.db.prepare('UPDATE meetings SET event_id = ? WHERE id = ?').run(event.id, String(r.id))
+      }
+    }
     const values = [event.start, event.end, event.title, event.calendar?.name ?? null, event.calendar?.source ?? null, normalizedEmail(event.ownEmail)]
     const columns = ['event_started_at', 'event_ended_at', 'event_title', 'event_calendar_name', 'event_calendar_source', 'own_email']
-    const rows = this.db.prepare(`UPDATE meetings SET ${columns.map(c => `${c} = ?`).join(', ')}
+    // a prepared note is tidied a day after its event: after the event's new end
+    const rows = this.db.prepare(`UPDATE meetings SET ${columns.map(c => `${c} = ?`).join(', ')}, prepared_event_end = CASE WHEN prepared_event_end IS NOT NULL THEN ? END
       WHERE event_id IN (${ids.map(() => '?').join(', ')}) AND (${columns.map(c => `${c} IS NOT ?`).join(' OR ')}) RETURNING *`)
-      .all(...values, ...ids, ...values) as Row[]
+      .all(...values, event.end, ...ids, ...values) as Row[]
     return rows.map(r => this.readMeeting(r))
   }
   /** Gone for good: its lines, notes and chat go with it (ON DELETE CASCADE; the search tables follow by trigger) */
@@ -589,14 +606,17 @@ export class Store {
     } catch(error) { this.db.exec('ROLLBACK'); throw error }
   }
   addSegments(segs: Omit<Segment, 'id'>[]) {
+    const ids: number[] = []
     const ins = this.db.prepare('INSERT INTO segments (meeting_id, track, start_ms, end_ms, text, speaker, hidden, echo_confident) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     this.writeAtomically(() => {
       for (const s of segs) {
         const r = ins.run(s.meetingId, s.track, s.startMs, s.endMs, s.text, segmentSpeaker(s.speaker), s.hidden ? 1 : 0, s.hidden && s.echoConfident ? 1 : 0)
+        ids.push(Number(r.lastInsertRowid))
         // a hidden line is not for search
         if (s.hidden) this.db.prepare("INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', ?, ?)").run(r.lastInsertRowid, s.text)
       }
     })
+    return ids
   }
   /** the meeting's lines in order; hidden echo lines left out unless asked for */
   /** last: only the latest lines (the recorder's hover reads a recent tail, however long the meeting runs) */

@@ -57,9 +57,9 @@ function rig(order: 'capture-first' | 'transcription-first', t: { transcriber?: 
   const onStart = (fn: (m: Meeting) => void) => { starts.push(fn); return () => {} }
   const onStop = (fn: (m: Meeting) => void) => { stops.push(fn); return () => {} }
   const procs: ReturnType<typeof fakeProc>[] = []
-  const sent: string[] = [], warns: string[] = []
+  const sent: string[] = [], warns: string[] = [], committed: (number | undefined)[] = []
   const hookT = () => disposers.push(hookTranscription({
-    store, modelPath: t.modelPath ?? (() => '/model.bin'), send: (s) => sent.push(`${s.track}:${s.text}`), warn: (c) => warns.push(c),
+    store, modelPath: t.modelPath ?? (() => '/model.bin'), send: (s) => { committed.push(s.id); sent.push(`${s.track}:${s.text}`) }, warn: (c) => warns.push(c),
     sendPartial: t.sendPartial, refresh: t.refresh, holdMs: t.holdMs, queued: t.queued, transcriber: 'transcriber' in t ? t.transcriber : async (c) => says(c), onStart, onStop, pidFile: undefined,
   }))
   const hookC = () => hookCapture({
@@ -68,7 +68,7 @@ function rig(order: 'capture-first' | 'transcription-first', t: { transcriber?: 
   })
   if (order === 'capture-first') { hookC(); hookT() } else { hookT(); hookC() }
   return {
-    procs, sent, warns,
+    procs, sent, warns, committed,
     begin: (m: Meeting) => starts.forEach((f) => f(m)),
     stop: async (m: Meeting) => { stops.forEach((f) => f(m)); procs.at(-1)!.exit(0); await recordingFinished(m.id); await settleTranscription(5000) },
     /** the way the app stops: the recorder is asked to, flushes its last audio and exits on its own */
@@ -77,6 +77,33 @@ function rig(order: 'capture-first' | 'transcription-first', t: { transcriber?: 
 }
 
 describe('live transcription of a meeting', () => {
+  it('emits the stored segment IDs so the recording widget can reconcile its live tail', async () => {
+    const r = rig('transcription-first')
+    const m = meeting()
+    r.begin(m)
+    r.procs[0].say('them', 250)
+    r.procs[0].say('them', 3500)
+    await r.stopGently(m)
+    const saved = store.segments(m.id)
+    expect(saved).toHaveLength(2)
+    expect(r.committed).toEqual(saved.map(row => row.id))
+  })
+
+  it('does not emit uncommitted final lines to the widget or the sharing adapter', async () => {
+    const r = rig('transcription-first')
+    const m = meeting()
+    const fail = vi.spyOn(store, 'addSegments').mockImplementation(() => { throw new Error('disk full') })
+    try {
+      r.begin(m)
+      r.procs[0].say('them', 250)
+      await r.stopGently(m)
+      expect(fail).toHaveBeenCalled()
+      expect(r.sent).toEqual([])
+      expect(r.warns).toContain('transcribe-failed')
+      expect(store.segments(m.id)).toEqual([])
+    } finally { fail.mockRestore() }
+  })
+
   it('keeps the visible mic words until a delayed final replaces them while muted', async () => {
     const shown: string[] = []
     let finish!: (lines: Line[]) => void

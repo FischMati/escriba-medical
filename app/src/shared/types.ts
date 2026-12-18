@@ -35,7 +35,34 @@ export type FolderMeetingChoice = Pick<Meeting, 'id' | 'title' | 'startedAt'> & 
 export type MeetingCard = StoredMeetingCard & { paused?: true }
 
 /** What the window sees of the app: window.yogurt (the preload bridge, contextIsolation on) */
+export type MicShortcutSettings = { shortcut: string; taken: boolean; available: boolean }
 export type YogurtApi = {
+  recordingShortcut: {
+    settings(): Promise<import('./dictation').RecordingShortcutSettings>
+    set(shortcut: string): Promise<import('./dictation').RecordingShortcutSettings>
+    pick(start: boolean): void
+    onSettings(fn: () => void): () => void
+  }
+  /** Settings: a global shortcut that brings the main window forward */
+  openShortcut: {
+    settings(): Promise<import('./dictation').RecordingShortcutSettings>
+    set(shortcut: string): Promise<import('./dictation').RecordingShortcutSettings>
+    pick(start: boolean): void
+    onSettings(fn: () => void): () => void
+  }
+  micShortcut: {
+    settings(): Promise<MicShortcutSettings>
+    set(patch: { shortcut: string }): Promise<MicShortcutSettings>
+    pick(start: boolean): void
+    onSettings(fn: () => void): () => void
+  }
+  /** Keyboard picker compatibility. Standalone dictation is disabled in Medical. */
+  dictation: {
+    onLevel(cb: (lv: MeterPacket) => void): () => void
+    pick(start: boolean): void
+    onFnPicked(fn: (valid: boolean) => void): () => void
+    fnSystemAction(): Promise<boolean | null>
+  }
   reportRendererError(report: RendererError): void
   platform: NodeJS.Platform
   /** the computer the screens are for: the real one, or in fake mode the one YOGURT_FAKE_PLATFORM pretends to be (shortcut keys follow it) */
@@ -100,7 +127,7 @@ export type YogurtApi = {
     /** creates a written note without starting the microphone */
     createFolderNote(folderId: string): Promise<string>
     /** starts notes or opens the event's existing note with a guarded resume request */
-    start(eventId: string | null, folderId?: string): Promise<StartResult>
+    start(eventId: string | null, folderId?: string, expectedNoteId?: string): Promise<StartResult>
     /** opens the note for this occurrence, creating a prepared note if needed; never records */
     prepare(eventId: string, day: number): Promise<StartResult>
     /** records into an existing prepared note, keeping its title, people and typed notes */
@@ -147,7 +174,7 @@ export type YogurtApi = {
     /** brings hidden lines back: the ones given, or all of the meeting's */
     restore(meetingId: string, ids?: number[]): Promise<void>
     /** each line as it is saved (a me line a couple of seconds after it was said); returns the way to stop listening */
-    onSegment(cb: (s: Omit<Segment, 'id'>) => void): () => void
+    onSegment(cb: (s: Omit<Segment, 'id'> & { id?: number }) => void): () => void
     /** the meeting's saved lines changed (names from the call after it, echo lines shown again): read them again with get */
     onSpeakers(cb: (meetingId: string) => void): () => void
     /** current unfinished words are replayed on subscribe, then updated live (text empty: the partial is over) */
@@ -305,6 +332,7 @@ export type YogurtApi = {
   }
   /** the Mac's calendar: what is still to come today and tomorrow */
   calendar: {
+    onEventsChange?(cb: () => void): () => void
     /** status: any calendar at all; systemStatus: the Mac's own calendars, apart from calendar links. link: a calendar link (removable) */
     list(): Promise<{ status: CalendarStatus; systemStatus?: CalendarStatus; calendars: (CalendarSource & { enabled: boolean; link?: boolean })[]; hideEventsWithoutCallLink: boolean }>
     setEnabled(id: string, enabled: boolean): Promise<boolean>
@@ -350,13 +378,14 @@ export type YogurtApi = {
     /** myName: what the person is called in meetings (their Mac's full name, macName, when they never changed it) */
     setMeetingReminders(value: MeetingReminders): Promise<void>
     setDetectMeetingsAutomatically(on: boolean): Promise<void>
-    get(): Promise<{ meetingReminders: MeetingReminders; detectMeetingsAutomatically: boolean; theme: Theme; openAtLogin: boolean; showInMenuBar: boolean; showNextMeeting: boolean; recordingIndicator: RecordingIndicator; notchAvailable: boolean; appVisibility: AppVisibility; /** the language picked; '' follows the Mac */ language: string; /** the language in use */ locale: string; /** the Mac's language, among Yogurt's */ systemLocale: string; myName: string; macName: string; /** a recording stops by itself when its call ends (off: ask first) */ stopWhenCallEnds: boolean; recordingReminder: boolean; liveTranscript: boolean; transcriptionTiming: TranscriptionTiming; summaryTiming: SummaryTiming; includeRecordingCredit: boolean; /** Settings → Beta: which of the things still being worked on are switched on */ beta: Record<import('./beta').BetaKey, boolean>; keepRecordings: boolean; /** personal jargon, spelled as typed */ jargon: string[]; /** the language people speak in meetings */ spoken: import('./spoken').Spoken; /** default summary language; '' follows the meeting */ summaryLanguage: string }>
+    get(): Promise<{ meetingReminders: MeetingReminders; detectMeetingsAutomatically: boolean; theme: Theme; openAtLogin: boolean; showInMenuBar: boolean; showNextMeeting: boolean; hideWhenSharing: boolean; recordingIndicator: RecordingIndicator; notchAvailable: boolean; appVisibility: AppVisibility; /** the language picked; '' follows the Mac */ language: string; /** the language in use */ locale: string; /** the Mac's language, among Yogurt's */ systemLocale: string; myName: string; macName: string; /** a recording stops by itself when its call ends (off: ask first) */ stopWhenCallEnds: boolean; recordingReminder: boolean; liveTranscript: boolean; transcriptionTiming: TranscriptionTiming; summaryTiming: SummaryTiming; includeRecordingCredit: boolean; /** Settings → Beta: which of the things still being worked on are switched on */ beta: Record<import('./beta').BetaKey, boolean>; keepRecordings: boolean; /** personal jargon, spelled as typed */ jargon: string[]; /** the language people speak in meetings */ spoken: import('./spoken').Spoken; /** default summary language; '' follows the meeting */ summaryLanguage: string }>
     /** blank goes back to the Mac's full name */
     setName(name: string): Promise<void>
     setTheme(v: Theme): Promise<void>
     setOpenAtLogin(on: boolean): Promise<void>
     setShowInMenuBar(on: boolean): Promise<void>
     setShowNextMeeting(on: boolean): Promise<void>
+    setHideWhenSharing(on: boolean): Promise<void>
     setRecordingIndicator(value: RecordingIndicator): Promise<void>
     onNotchAvailable(cb: (available: boolean) => void): () => void
     setAppVisibility(choice: AppVisibility): Promise<void>
@@ -413,6 +442,9 @@ export type YogurtApi = {
     onToggle(cb: () => void): () => void
   }
   nav: {
+    recordingRequest(): Promise<{ token: number; existing: boolean } | undefined>
+    onRecordingRequest(cb: () => void): () => void
+    confirmRecording(token: number, confirmed: boolean): Promise<StartResult | undefined>
     takeAsk(): Promise<boolean>
     onAsk(cb: () => void): () => void
     /** shows a page in this window: '' for home, /note/<id> */

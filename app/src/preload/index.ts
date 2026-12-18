@@ -94,7 +94,7 @@ const api: YogurtApi = {
     takeRecordingReminder: () => ipcRenderer.invoke('meetings:take-recording-reminder'),
     get: (id) => ipcRenderer.invoke('meetings:get', id),
     cards: (o) => ipcRenderer.invoke('meetings:cards', o),
-    start: (eventId, folderId) => ipcRenderer.invoke('meetings:start', eventId, folderId),
+    start: (eventId, folderId, expectedNoteId) => ipcRenderer.invoke('meetings:start', eventId, folderId, expectedNoteId),
     createFolderNote: folderId => ipcRenderer.invoke('meetings:folder-note', folderId),
     prepare: (eventId, day) => ipcRenderer.invoke('meetings:prepare', eventId, day),
     startPrepared: (id) => ipcRenderer.invoke('meetings:start-prepared', id),
@@ -242,6 +242,32 @@ const api: YogurtApi = {
     addLink: (url) => ipcRenderer.invoke('calendar:add-link', url),
     removeLink: (id) => ipcRenderer.invoke('calendar:remove-link', id),
   },
+  // The shared key picker suspends every global key listener. Medical
+  // never registers a standalone dictation listener or an Fn shortcut.
+  dictation: {
+    onLevel: () => () => {},
+    pick: () => {},
+    fnSystemAction: async () => null,
+    onFnPicked: () => () => {},
+  },
+  recordingShortcut: {
+    settings: () => ipcRenderer.invoke('recording-shortcut:settings'),
+    set: shortcut => ipcRenderer.invoke('recording-shortcut:set', shortcut),
+    pick: start => ipcRenderer.send('recording-shortcut:pick', start),
+    onSettings: fn => { const changed = () => fn(); ipcRenderer.on('recording-shortcut:settings-changed', changed); return () => { ipcRenderer.off('recording-shortcut:settings-changed', changed) } },
+  },
+  openShortcut: {
+    settings: () => ipcRenderer.invoke('open-shortcut:settings'),
+    set: shortcut => ipcRenderer.invoke('open-shortcut:set', shortcut),
+    pick: start => ipcRenderer.send('open-shortcut:pick', start),
+    onSettings: fn => { const changed = () => fn(); ipcRenderer.on('open-shortcut:settings-changed', changed); return () => { ipcRenderer.off('open-shortcut:settings-changed', changed) } },
+  },
+  micShortcut: {
+    settings: () => ipcRenderer.invoke('mic-shortcut:settings'),
+    set: patch => ipcRenderer.invoke('mic-shortcut:set', patch),
+    pick: start => ipcRenderer.send('mic-shortcut:pick', start),
+    onSettings: fn => { const changed = () => fn(); ipcRenderer.on('mic-shortcut:settings-changed', changed); return () => { ipcRenderer.off('mic-shortcut:settings-changed', changed) } },
+  },
   permissions: {
     status: () => ipcRenderer.invoke('permissions:status'),
     request: (k) => ipcRenderer.invoke('permissions:request', k),
@@ -324,6 +350,7 @@ const api: YogurtApi = {
     setTheme: (v) => ipcRenderer.invoke('settings:theme', v),
     setShowInMenuBar: (on) => ipcRenderer.invoke('settings:menu-bar', on),
     setShowNextMeeting: (on) => ipcRenderer.invoke('settings:next-meeting', on),
+    setHideWhenSharing: (on) => ipcRenderer.invoke('settings:hide-when-sharing', on),
     setRecordingIndicator: (value) => ipcRenderer.invoke('settings:recording-indicator', value),
     onNotchAvailable: (cb) => {
       const on = (_e: unknown, available: boolean) => cb(available)
@@ -384,6 +411,13 @@ const api: YogurtApi = {
     },
   },
   nav: {
+    recordingRequest: () => ipcRenderer.invoke('nav:recording-request'),
+    onRecordingRequest: cb => {
+      const notify = () => cb()
+      ipcRenderer.on('nav:recording-request', notify)
+      return () => { ipcRenderer.off('nav:recording-request', notify) }
+    },
+    confirmRecording: (token, confirmed) => ipcRenderer.invoke('nav:confirm-recording', token, confirmed),
     takeAsk: () => ipcRenderer.invoke('nav:take-ask'),
     onAsk: (cb) => { const fn = () => cb(); ipcRenderer.on('nav:ask', fn); return () => { ipcRenderer.off('nav:ask', fn) } },
     go: (r) => { ipcRenderer.send('nav:go', r) },

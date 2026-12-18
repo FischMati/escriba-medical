@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openStore, type Meeting, type Store } from '../src/main/store'
 import { hookCallNames, watchIds, type WatchLine } from '../src/main/callNames'
+import { medicalCallStore } from '../src/main/callNames/medical'
 import { readCall, type AxNode } from '../src/main/callNames/parse'
 import { attendeeMembership } from '../src/shared/people'
 
@@ -60,7 +61,7 @@ function setup(o: { app?: string | null; attendees?: Meeting['attendees']; micPi
   let transcribed!: () => void
   const done = new Promise<void>((r) => { transcribed = r })
   const hook = hookCallNames({
-    store, myNames: () => o.myNames ?? ['Alex Morgan'], transcribed: () => done, changed: (id) => changed.push(id), log: (s) => logs.push(s), now: () => clock, every: () => {},
+    store: medicalCallStore(store), myNames: () => o.myNames ?? ['Alex Morgan'], transcribed: () => done, changed: (id) => changed.push(id), log: (s) => logs.push(s), now: () => clock, every: () => {},
     watch: (ids, onLine, pids) => { watched.push(ids); watchedPids.push(pids); emit = onLine; return { stop: () => { stopped++ } } },
     micPids: (app) => micPids[app] ?? [],
     onStart: (fn) => starts.push(fn), onStop: (fn) => stops.push(fn), onCapture: (fn) => captures.push(fn), onBind: (fn) => binds.push(fn),
@@ -111,7 +112,7 @@ describe('Zoom tiles', () => {
     expect(readCall('zoom', zoomTiles(
       'Alex Morgan, Computer audio muted, Video on',
       'Dana Smith, Computer audio unmuted, Video on, Reaction: Raise hand',
-    )!)).toEqual({ speaking: [], participants: ['Alex Morgan', 'Dana Smith'], me: null })
+    )!)).toMatchObject({ speaking: [], participants: ['Alex Morgan', 'Dana Smith'], me: null })
   })
 
   it('a tile with a reaction and the active-speaker mark still reads as talking, in either order', () => {
@@ -120,11 +121,50 @@ describe('Zoom tiles', () => {
     expect(readCall('zoom', tiles('Dana Smith, Computer audio unmuted, Video on, Reaction: Raise hand, Active speaker')).speaking).toEqual(['Dana Smith'])
   })
 
+  // Zoom 7.2.5 marks nobody as talking any more, in gallery or speaker view (#230; measured on a live 7.2.5 call: tiles
+  // and the participants panel say only name, audio and video). A muted person can't be heard, so with exactly one
+  // other person unmuted, the other side's sound is theirs, as in Teams meetings.
+  describe('nobody marked talking (Zoom 7.2.5)', () => {
+    const call = (...others: string[]) => zoomTiles('Alex Morgan, Computer audio muted, Video off', ...others)!
+    it('the one other person unmuted is the one talking', () => {
+      expect(readCall('zoom', call('Dana Smith, Computer audio unmuted, Video on', 'Ann Lee, Computer audio muted, Video off'), { myNames: ['Alex Morgan'] }))
+        .toMatchObject({ speaking: ['Dana Smith'], participants: ['Alex Morgan', 'Dana Smith', 'Ann Lee'], me: null, byMute: true })
+    })
+    it('two others unmuted, or one whose audio Zoom does not say, name nobody', () => {
+      const me = { myNames: ['Alex Morgan'] }
+      expect(readCall('zoom', call('Dana Smith, Computer audio unmuted, Video on', 'Ann Lee, Computer audio unmuted, Video off'), me).speaking).toEqual([])
+      expect(readCall('zoom', call('Dana Smith, Computer audio unmuted, Video on', 'Bo Park, No audio connected, Video off'), me).speaking).toEqual([])
+    })
+    it('without knowing which tile is mine, nobody is named by mute', () => {
+      expect(readCall('zoom', call('Dana Smith, Computer audio unmuted, Video on', 'Ann Lee, Computer audio muted, Video off')).speaking).toEqual([])
+    })
+    it('a real active-speaker mark still wins over mute', () => {
+      expect(readCall('zoom', call('Dana Smith, Computer audio unmuted, Video on', 'Ann Lee, Computer audio unmuted, Video off, Active speaker'), { myNames: ['Alex Morgan'] }))
+        .toMatchObject({ speaking: ['Ann Lee'], participants: ['Alex Morgan', 'Dana Smith', 'Ann Lee'], me: null })
+    })
+  })
+
+  // The participants panel lists the waiting room above the meeting, each under a group row ("Waiting Room (1)",
+  // "In the Meeting (2)"). Read as people, a call of two read as four for its first minute (a live 7.2.5 call), and
+  // a call of two that looks like four names nobody.
+  it('the waiting room and the panel group rows are not people in the call', () => {
+    const row = (id: string, text: string): AxNode => ({ r: 'AXRow', k: [{ r: 'AXCell', i: id, k: [{ r: 'AXStaticText', v: text }] }] })
+    const windows = [{ id: 'zm.meeting.window.main', tree: { r: 'AXWindow', k: [
+      { r: 'AXTabGroup', d: 'Alex Morgan, Computer audio muted', k: [{ r: 'AXOutline', d: 'Participants list', k: [
+        row('ZMHCTableItemType_WAITINGLIST_Group', 'Waiting Room (1)'),
+        row('ZMHCTableItemType_WAITINGLIST', 'Dana Smith'),
+        row('ZMHCTableItemType_PANELIST_Group', 'In the Meeting (1)'),
+        row('ZMHCTableItemType_PANELIST', 'Alex Morgan (Host, me)'),
+      ] }] },
+    ] } }] as WatchLine['windows']
+    expect(readCall('zoom', windows!)).toMatchObject({ speaking: [], participants: ['Alex Morgan'], me: 'Alex Morgan' })
+  })
+
   // "No audio connected" was 170 of 1744 tiles read on a real call: someone who never joined audio is in it as much
   // as the muted and unmuted people, and dropping them broke the counts the same way the reaction did
   it('a person who never connected their audio is a person in the call', () => {
     expect(readCall('zoom', zoomTiles('Alex Morgan, Computer audio muted, Video on', 'Bo Park, No audio connected, Video off')!))
-      .toEqual({ speaking: [], participants: ['Alex Morgan', 'Bo Park'], me: null })
+      .toMatchObject({ speaking: [], participants: ['Alex Morgan', 'Bo Park'], me: null })
   })
 })
 
@@ -229,7 +269,7 @@ describe('hookCallNames', () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {})
     const starts: Array<(m: Meeting) => void> = []
     try {
-      hookCallNames({ store, myNames: () => [], transcribed: async () => {}, changed: () => {}, watch: () => ({ stop() {} }),
+      hookCallNames({ store: medicalCallStore(store), myNames: () => [], transcribed: async () => {}, changed: () => {}, watch: () => ({ stop() {} }),
         onStart: (fn) => starts.push(fn), onStop: () => {}, onCapture: () => {} })
       starts.forEach((f) => f(m))
       expect(info.mock.calls.flat().join('\n')).toContain("call names: FaceTime can't be read")
@@ -244,6 +284,7 @@ describe('hookCallNames', () => {
     for (let t = 2_000_000; t < 2_010_000; t += 500) s.emit(zoomLine(t, ['Bo Park'], 'Bo Park'))
     s.stop(); s.transcribed(); await s.hook.finished(s.m.id)
     expect(s.store.segments(s.m.id).map((line) => line.speaker)).toEqual(['Ann Lee', 'Bo Park'])
+    expect(s.store.recordingSpeakers(s.m.id)).toEqual([])
   })
 
   it('reads the meeting\'s app while it records, and a line of the other side gets the name talking then', () => {
@@ -266,6 +307,9 @@ describe('hookCallNames', () => {
     s.audio(0, 1_005_100)
     for (let t = 1_006_000; t < 1_014_000; t += 500) s.emit(zoomLine(t, ['Alex Morgan', 'Dana Smith', 'Ann Lee'], t < 1_010_000 ? 'Dana Smith' : 'Ann Lee'))
     s.stop(); s.transcribed(); await s.hook.finished(s.m.id)
+    const saved = s.store.recordingSpeakers(s.m.id)
+    expect(saved.length).toBeGreaterThan(0)
+    expect(saved.every(sample => !('unmuted' in sample))).toBe(true)
     const insert = s.store.db.prepare('INSERT INTO recording_speakers (meeting_id,samples) VALUES (?,?)')
     insert.run(s.m.id, '[{"ms":1500,"participants":[5]}]')
     insert.run(s.m.id, 'broken')
@@ -793,10 +837,27 @@ describe('callWindow: the call window seen, then gone', () => {
     s.at(1_040_000); s.emit({ t: 1_040_000, error: 'not-trusted' })
     expect(s.hook.callWindow(s.m.id)).toEqual({ goneMs: 0 })
   })
-  it('a Meet tab is not followed: switching tabs hides the call from the reader, and the browser lets go of the mic as soon as the call ends', () => {
+  // 12-09: a Meet call in Chrome ended (its tab went away, "no-call-window") and the recording ran on until stopped by
+  // hand: the Meet tab was not followed, and the browser leaving the mic alone waits for a quiet minute
+  const meetTile = (name: string): AxNode => { let n: AxNode = { r: 'AXStaticText', v: name }; for (let i = 0; i < 7; i++) n = { r: 'AXGroup', k: [n] }; return n }
+  const meetCall = (t: number, names: string[]): WatchLine => ({ t, app: 'com.google.Chrome', windows: [{ title: 'Meet - abc-defg-hij', tree: { r: 'AXWindow', k: [{ r: 'AXWebArea', k: names.map(meetTile) }] } }] })
+  it('a Meet tab with people that goes away is followed like a Zoom window, and said to be a tab (another tab in front hides it too)', () => {
     const s = setup({ app: 'Chrome' })
     s.start()
-    s.at(1_000_000); s.emit({ t: 1_000_000, app: 'com.google.Chrome', windows: [{ title: 'Meet - abc-defg-hij', tree: { r: 'AXWindow', k: [] } }] })
+    for (let t = 1_000_000; t <= 1_005_000; t += 500) { s.at(t); s.emit(meetCall(t, ['Dana Smith', 'Ann Lee'])) }
+    expect(s.hook.callWindow(s.m.id)).toEqual({ goneMs: 0, tab: true })
+    s.at(1_005_500); s.emit(meetCall(1_005_500, []))
+    for (let t = 1_006_000; t <= 1_016_000; t += 500) { s.at(t); s.emit({ t, app: 'com.google.Chrome', error: 'no-call-window' }) }
+    expect(s.hook.callWindow(s.m.id)).toEqual({ goneMs: 10_000, tab: true })
+    expect(s.logs).toContain('call names: the meet call window went away')
+    // back in front: not gone
+    s.at(1_016_500); s.emit(meetCall(1_016_500, ['Dana Smith', 'Ann Lee']))
+    expect(s.hook.callWindow(s.m.id)).toEqual({ goneMs: 0, tab: true })
+  })
+  it('a Meet tab never seen with people (the pre-join screen) is no evidence either way', () => {
+    const s = setup({ app: 'Chrome' })
+    s.start()
+    s.at(1_000_000); s.emit(meetCall(1_000_000, []))
     for (let t = 1_000_500; t <= 1_060_000; t += 500) { s.at(t); s.emit({ t, app: 'com.google.Chrome', error: 'no-call-window' }) }
     expect(s.hook.callWindow(s.m.id)).toBeNull()
   })

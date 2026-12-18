@@ -158,8 +158,6 @@
 .workspace .note-metadata .note-chip:is(:hover, [aria-expanded="true"]) { background: var(--control); color: var(--ink); }
 .workspace .note-metadata .note-date-chip { margin-inline-start: -6px; }
 .workspace .note-header-actions { gap: 6px; }
-.workspace .note-recording-group .note-finish-action::before { background: var(--danger); }
-.workspace .note-recording-group[data-paused=false][data-recording=true] { color: var(--ink); }
 .workspace .note-content .transcript-turn .line-who { visibility: visible; }
 .workspace .settings-row-copy > .settings-description { display: block; }
 .workspace [data-testid="medical-sync-settings"] { text-align: start; }
@@ -171,11 +169,6 @@
   .workspace .note-metadata { column-gap: 0; }
   .workspace .note-header-actions { margin-inline-start: 0; }
   .workspace .note-footer-bar { padding-inline: 14px; }
-}
-
-@container (min-width: 760px) {
-  .workspace .note-recording-group[data-recording=true] .note-finish-action { width: auto; padding-inline: 10px; gap: 6px; }
-  .workspace .note-stop-label { display: inline; }
 }
 
 .medical-directory .library-page-heading { align-items: center; gap: 12px; flex-wrap: wrap; }

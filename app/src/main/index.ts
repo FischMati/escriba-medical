@@ -20,13 +20,17 @@ import { createNotificationPermission } from './notificationPermission'
 import { createRecordingReminder } from './recordingReminder'
 import { closeAction, keepMainWindow } from './mainWindow'
 import { setDockVisible } from './dock'
+import { hookRecordingIcon } from './recordingIcon'
 import { titleBarOverlay, windowChrome } from './windowChrome'
 import { x11Relaunch } from './display'
 import { isAppRoute } from '../shared/routes'
 import { resumesNote } from '../shared/agendaNote'
 import { relaunchOptions, stripAppImageEnv } from './relaunch'
 import { capabilities, micListHelper, platformOf, supportedKinds } from '../shared/platform'
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell } from 'electron'
+import { newWindow, createShareGuard } from './windows'
+import { callOnMic } from './detect'
+import { attachRecordingShortcuts } from './recordingShortcuts'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { basename, join } from 'node:path'
@@ -51,6 +55,7 @@ import { loginItemOn, openedAtLogin, setLoginItem, syncLoginItem } from './login
 import { createMedia } from './media'
 import { createTray, linuxTrayHost } from './tray'
 import { trayWindowEnd } from './trayMenu'
+import { createRecordingMenu } from '../escriba/recordingMenu'
 import { asrFor, SetupController } from './setup'
 import { fakeMeasure, fakeParakeetMeasure, fakeParakeetTry, measureParakeet, measureSpeed, speedClipPath, speedStore, stopTiming } from './asr/speedCheck'
 import { killStale, parakeetServerPath, vadModelPath, whisperServerPath } from './asr/server'
@@ -61,8 +66,9 @@ import { calendars, eventIds, matchesEvent, setCalendarSelection, setCalendarOwn
 import { createCalendarLinks } from './calendarLink'
 import { getCalendar } from './calendarLink/get'
 import { createSignals } from './detectSignals'
-import { createMicWatch, spawnMicWatch } from './micWatch'
-import { Watcher } from './watch'
+import { createMicWatch, spawnHelperWatch } from './micWatch'
+import { Watcher } from '../escriba-work/audioScribe/workWatcher'
+import { hookRecordingContinuity } from './recordingContinuity'
 import { createPrompts } from './prompts'
 import { activeMeeting, bindMeetingApp, changeAttendee, getMeeting, initMeetings, onMeetingBound, onMeetingChange, onMeetingStart, onMeetingStop, onMeetingStopSaved, createFolderNote, publishMeetingChange, refreshEventSnapshots, linkEvent, unlinkEvent, prepareMeeting, startPreparedMeeting, resumeMeeting, pauseMeetingClock, renameMeeting, retryStopSave, setAttendees, startMeeting, stopMeeting, stopSavePending, withStopState } from './meeting'
 import { deleteMeeting } from './deleteMeeting'
@@ -70,10 +76,12 @@ import { emptyTrash, moveToTrash, purgeTrash } from './trash'
 import { isId, text, rewriteNote } from './ipcArgs'
 import { hookMics } from './mics'
 import { createMicReader } from './micReader'
-import { activeCapture, audioHelperPath, hookCapture, joinParts, onCaptureStart, onRecordingEvent, prepareAppend, recordingFinished, recordingPaused, recordingSettled, rejoinInterrupted, setMicMuted, setRecordingPaused, settleRecording, tell, type WarnCode } from './capture'
+import { activeCapture, audioHelperPath, hookCapture, onCaptureStart, onRecordingEvent, recordingFinished, recordingPaused, recordingSettled, setMicMuted, setRecordingPaused, settleRecording, tell, type WarnCode } from './capture'
 import { createWidget } from './widget'
-import { liveSilentMs, hookTranscription, transcribing, transcribeRecorded, onWhisperGpuOff, meetingLanguage, settleTranscription, speechLocaleFor, spokenChanged, transcriptionBacklogMs, stopTranscriptionServer, releaseIdleSpeech, transcriptFinished, transcriptOpen, transcriptPartials } from './asr'
+import { hookTranscription, transcribing, transcribeRecorded, onWhisperGpuOff, meetingLanguage, settleTranscription, speechLocaleFor, spokenChanged, transcriptionBacklogMs, stopTranscriptionServer, releaseIdleSpeech, transcriptFinished, transcriptOpen, transcriptPartials, registerAsrBackend } from './asr/recordingBackend'
+import { medicalAsr } from '../escriba/medicalAsr'
 import { hookCallNames, type Watch } from './callNames'
+import { medicalCallStore } from './callNames/medical'
 import { helperWatch, killAllWatches } from './callNames/watch'
 import { macFullName } from './user'
 import { setJargon, setOwnerName } from './vocab'
@@ -125,7 +133,9 @@ import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaGranolaEnable
 import { loadEscribaBridge } from '../escriba/bridge'
 import { createVaultGate } from '../escriba/vaultGate'
 import { SessionPlans } from '../escriba/sessionPlans'
-import { createEncryptedAudioHandler, decryptedTrackIterable, decryptMeetingAudioForAppend, encryptedTrackFile, encryptFinishedMeetingsInDir, encryptMeetingAudio } from '../escriba/encryptedAudio'
+import { createEncryptedAudioHandler, decryptedTrackIterable, encryptedTrackFile } from '../escriba/encryptedAudio'
+import { createCaptureStorage, discardAbandonedJoins } from '../escriba/captureStorage'
+import { resumeOffset } from '../escriba-work/audioScribe/recordingAppend'
 import { medicalMcp } from '../escriba/medicalMcp'
 import { registerEscribaIpc, reconcileVaultIntoStore } from '../escriba/syncBridge'
 import { copyFile, mkdir, rename } from 'node:fs/promises'
@@ -189,6 +199,13 @@ function openExternally(url: string) {
 }
 
 let updateWidgetVisibility = () => {}
+const shareGuard = createShareGuard({
+  now: () => isFake() ? fakeNow() : Date.now(),
+  graceMs: CALL_GONE_MS,
+  changed: on => { menuBar?.stepAside(on); updateWidgetVisibility() },
+})
+let shareMicChanged = () => {}
+let updateRecordingIcon = () => {}
 let detectionChanged = (_on: boolean) => {}
 let recordingIndicatorChanged = (_value: RecordingIndicator) => {}
 let displayNotch: DisplayNotch | null = null
@@ -199,7 +216,7 @@ function createWindow() {
   const remember = !isFake()
   const stateFile = join(userDataDir(), 'window.json')
   const place = placeWindow(remember ? loadWindowState(stateFile) : null, screen.getAllDisplays().map((d) => d.workArea), { width: 1100, height: 760, minWidth: 720, minHeight: 520 })
-  win = new BrowserWindow({
+  win = newWindow({
     x: place.x, y: place.y, width: place.width, height: place.height, minWidth: 720, minHeight: 520,
     title: 'Escriba Medical',
     ...windowChrome(process.platform, nativeTheme.shouldUseDarkColors),
@@ -235,14 +252,14 @@ function createWindow() {
   })
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else win.loadFile(join(__dirname, '../renderer/index.html'))
-  const visibilityChanged = () => { updateWidgetVisibility(); updateMainMenu() }
+  const visibilityChanged = () => { updateWidgetVisibility(); updateMainMenu(); updateRecordingIcon() }
   win.on('focus', visibilityChanged)
   win.on('blur', visibilityChanged)
   win.on('show', visibilityChanged)
   win.on('hide', visibilityChanged)
   win.on('minimize', visibilityChanged)
   win.on('restore', visibilityChanged)
-  win.on('closed', () => { win = undefined; visibilityChanged() })
+  win.on('closed', () => { win = undefined; recordingMenu.clear(); visibilityChanged() })
   // a page still loading misses a go-to sent to it: tell it again once it is up
   win.webContents.on('did-finish-load', () => { if (route) win?.webContents.send('nav:go', route, resumeRequested) })
   presentMain()
@@ -303,6 +320,8 @@ const audioHelper = createHelperRunner(audioHelperPath)
 let micBlocked = false
 onCaptureStart(() => { micBlocked = false })
 onRecordingEvent((e) => { if (e.t === 'warn' && e.code === 'no-mic') micBlocked = true })
+const continuity = hookRecordingContinuity(powerSaveBlocker)
+app.on('will-quit', continuity.dispose)
 
 /**
  * Microphone, call audio, calendar and Accessibility (names from calls) through the Mac helper.
@@ -336,6 +355,18 @@ function askFromMenu() {
   pendingAsk = true
   showMain()
   win?.webContents.send('nav:ask')
+}
+const recordingMenu = createRecordingMenu()
+function existingRecording(event: CalEvent) {
+  const note = eventIds(event).map(id => storeRef?.meetingForEvent(id)).find(Boolean)
+  return note && (resumesNote(note) || note.source === 'audio-file') ? note.id : undefined
+}
+function requestRecordingFromMenu(event?: CalEvent, join = false) {
+  const active = activeMeeting()
+  if (active) { goTo(`/note/${active.id}`); return }
+  recordingMenu.request(event?.id, event && existingRecording(event), join)
+  showMain()
+  win?.webContents.send('nav:recording-request')
 }
 function goTo(next: string, resume = false) {
   quietStart?.opened()
@@ -398,7 +429,7 @@ let micPidsNow: (app: string) => number[] = () => []
 /** the meeting's call window as the call names reader sees it (set once call names start). Mac and Windows: their
  * readers also say when the call window is just minimised or on another desktop, so that is never taken for the call
  * ending (#83: on Windows a recording started from the agenda never ended by itself) */
-let callWindowOf: (meetingId: string) => { goneMs: number } | null = () => null
+let callWindowOf: (meetingId: string) => { goneMs: number; tab?: boolean } | null = () => null
 let lookForCallOf: (app: string, back: () => void) => void = () => {}
 
 /** fake mode's hooks reach the store and the notes through these */
@@ -406,7 +437,7 @@ let storeRef: Store | undefined
 let indexerRef: { schedule(): Promise<unknown> } | undefined
 
 /** Notice calls, offer to take notes, stop when the call ends (or ask, with that setting off). Starts nothing without a click. */
-function startDetection(refreshCalendarLinks: () => void) {
+function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeof hookMics>) {
   if (isFake()) setHelper(fakeHelper)
   // Start the native watcher on the first authorized read, including after a quiet launch or re-enabling detection.
   const windowsMic = process.platform === 'win32' && !isFake() ? createMicReader(helperPath, 'mic-apps', 10_000) : undefined
@@ -419,14 +450,14 @@ function startDetection(refreshCalendarLinks: () => void) {
     },
   }),
     micApps: process.platform === 'darwin' && !isFake() ? () => {
-      micWatch ??= createMicWatch({ start: spawnMicWatch(helperPath), poll: () => runHelper(['mic-apps']), recording: () => !!activeMeeting() })
+      micWatch ??= createMicWatch({ start: spawnHelperWatch(helperPath, 'mic-watch'), poll: () => runHelper(['mic-apps']), recording: () => !!activeMeeting() })
       return micWatch.read()
     } : windowsMic?.read,
   })
   let signals = makeSignals()
   app.on('will-quit', () => { micWatch?.stop(); windowsMic?.stop() })
   refreshCalendarConsumers = () => signals.invalidateCalendar()
-  let lastReading: { micApps: MicApp[]; runningApps?: string[] } | undefined
+  let lastReading: { micApps: MicApp[]; runningApps?: string[] } | undefined, readings = 0
   // yogurt-system (Windows, Linux) reads no single process yet; the Mac helper does
   if (process.platform === 'darwin') micPidsNow = (app) => (lastReading ? micPids(lastReading.micApps, lastReading.runningApps, app) : [])
   const now = isFake() ? fakeNow : Date.now
@@ -435,13 +466,21 @@ function startDetection(refreshCalendarLinks: () => void) {
     read: async at => {
       const current = signals
       const reading = await current.read(at)
-      if (signals === current) { lastReading = reading; await preCall.tick(reading) }
+      if (signals === current) {
+        readings++
+        lastReading = reading
+        shareGuard.call(callOnMic(reading))
+        await preCall.tick(reading)
+      }
       return reading
     }, now, active: activeMeeting, bindApp: bindMeetingApp,
     offer: (p) => { if (!preCall.armed()) prompts.offer(p) }, askStop: (m) => prompts.askStop(m), hide: () => prompts.hide(),
     // the call ended: the same stop as the widget's Stop button, then say so
     autoStop: (m) => { widget.callEnded(m.id); stopMeeting(m.id, 'call-ended'); prompts.stopped(m) },
-    silentMs: () => { if (isFake() && fakeSilence !== undefined) return fakeSilence; const m = activeMeeting(); return m ? liveSilentMs(m.id) : 0 },
+    silentMs: () => fakeSilence ?? continuity.silentMs(),
+    inactiveMs: () => fakeSilence ?? continuity.inactiveMs(),
+    manualIdleStopMs: isFake() ? undefined : 20 * 60_000,
+    onIdleStop: (m) => { widget.callEnded(m.id); stopMeeting(m.id, 'recorder'); prompts.stopped(m) },
     autoStopOn: () => stopsWhenCallEnds(loadSettings(join(userDataDir(), 'settings.json'))),
     // no "Take notes?" while onboarding is still on screen
     ready: () => !onboardingShowing(),
@@ -509,20 +548,27 @@ function startDetection(refreshCalendarLinks: () => void) {
   })
   ipcMain.handle('pre-call:state', () => preCall.state())
   ipcMain.handle('pre-call:cancel', (_e, id: unknown) => { if (typeof id === 'string' && preCall.state()?.meetingId === id) preCall.cancel() })
-  powerMonitor.on('suspend', () => { suspended = true; preCall.cancel() })
+  powerMonitor.on('suspend', () => {
+    suspended = true
+    try { preCall.cancel() } catch { console.warn('CALL suspend-stop could not cancel a reminder') }
+    continuity.suspend(widget.callEnded)
+  })
   powerMonitor.on('lock-screen', () => { locked = true; preCall.cancel() })
   powerMonitor.on('resume', () => { suspended = false; signals.invalidateCalendar() })
   powerMonitor.on('unlock-screen', () => { locked = false; signals.invalidateCalendar() })
   onMeetingStart(() => preCall.clear())
   app.on('will-quit', () => preCall.clear())
   const preferences = loadSettings(join(userDataDir(), 'settings.json'))
+  let detecting = false
+  // the mic watch stays while call detection or hide when sharing needs it
+  const releaseMic = () => { if (!detecting && !shareGuard.wanted()) { windowsMic?.stop(); micWatch?.stop(); micWatch = undefined } }
+  shareMicChanged = releaseMic
   detectionChanged = on => {
+    detecting = on
     preCall.cancel()
     watcher.setDetectionEnabled(on)
     if (on) return
-    windowsMic?.stop()
-    micWatch?.stop()
-    micWatch = undefined
+    releaseMic()
     signals = makeSignals()
     lastReading = undefined
   }
@@ -530,6 +576,7 @@ function startDetection(refreshCalendarLinks: () => void) {
   if (!isFake() && process.platform === 'darwin' && meetingRemindersSetting(preferences) === 'before-calendar') void notificationPermission.status()
   const visibility = visibilityOf(preferences, platform)
   let recordingIndicator = visibility.recordingIndicator
+  updateRecordingIcon = hookRecordingIcon({ show: !BACKGROUND, indicator: () => recordingIndicator, window: () => win, os: process.platform })
   const widget = createWidget({
     recordingIndicator: () => recordingIndicator,
     notch: () => displayNotch,
@@ -563,7 +610,7 @@ function startDetection(refreshCalendarLinks: () => void) {
   // home: Start notes for a calendar event (looked up here, never taken from the page), or New note with none; an AI
   // app's start_recording the same way, with its own title if it gave one
   // gone: the event left the calendar since the page showed it (moved, cancelled); failed: anything else, in plain words on the page
-  const startNotes = async (o: { eventId?: string; title?: string; folderId?: string }): Promise<StartResult> => {
+  const startNotes = async (o: { eventId?: string; title?: string; folderId?: string; expectedNoteId?: string }): Promise<StartResult> => {
     try {
       const cur = activeMeeting()
       if (cur) { goTo(`/note/${cur.id}`); return { id: cur.id, alreadyRecording: true } }
@@ -572,15 +619,18 @@ function startDetection(refreshCalendarLinks: () => void) {
         event = (await comingUp()).find((e) => matchesEvent(e, o.eventId!)) ?? null
         if (!event) return { error: 'gone' }
       }
+      // A click on Resume/Open skipped the new-session choice. Do not start if the note disappeared.
+      if (o.expectedNoteId && (!event || existingRecording(event) !== o.expectedNoteId)) return { error: 'gone' }
       return begin({ title: o.title ?? event?.title ?? '', event, app: null, folderId: o.folderId })
     } catch (e) {
       console.error('start notes failed', e)
       return { error: 'failed' }
     }
   }
-  ipcMain.handle('meetings:start', (_e, eventId: unknown, folderId?: unknown): Promise<StartResult> | StartResult => {
+  ipcMain.handle('meetings:start', (_e, eventId: unknown, folderId?: unknown, expectedNoteId?: unknown): Promise<StartResult> | StartResult => {
     if (folderId !== undefined && !isId(folderId)) return { error: 'failed' }
-    return startNotes({ eventId: typeof eventId === 'string' ? eventId : undefined, folderId })
+    if (expectedNoteId !== undefined && !isId(expectedNoteId)) return { error: 'gone' }
+    return startNotes({ eventId: typeof eventId === 'string' ? eventId : undefined, folderId, expectedNoteId })
   })
   ipcMain.handle('meetings:folder-note', (_e, folderId: unknown) => {
     if (!isId(folderId)) throw new Error('Invalid folder')
@@ -625,42 +675,68 @@ function startDetection(refreshCalendarLinks: () => void) {
     return isId(id) && typeof muted === 'boolean' && activeMeeting()?.id === id && setMicMuted(id, muted, e.sender === win?.webContents ? 'note' : 'widget')
   })
   recordingControls = { start: startNotes, pause: pauseRecording }
+  // Register only after unlocking. The shortcut uses the same private start as the tray.
+  const shortcuts = attachRecordingShortcuts({
+    settingsFile: join(userDataDir(), 'settings.json'),
+    open: showMain,
+    start: () => requestRecordingFromMenu(),
+  })
+  app.on('will-quit', shortcuts)
   ipcMain.handle('meetings:retry-stop-save', (_e, id: unknown) => isId(id) && retryStopSave(id))
-  // the menu bar: open, new note or stop, quit; Yogurt stays there with its window closed
+  const trayEvents = () => {
+    const at = now(), from = new Date(at)
+    from.setHours(0, 0, 0, 0)
+    return readCalendar(from.getTime(), trayWindowEnd(at), undefined, undefined, { fullRange: true })
+  }
+  ipcMain.handle('nav:recording-request', e => {
+    if (e.sender === win?.webContents && e.senderFrame === e.sender.mainFrame) return recordingMenu.current()
+  })
+  ipcMain.handle('nav:confirm-recording', (e, token: unknown, confirmed: unknown) => {
+    if (e.sender !== win?.webContents || e.senderFrame !== e.sender.mainFrame) return
+    return recordingMenu.respond(token, confirmed, {
+      active: () => activeMeeting()?.id, events: trayEvents, now, existing: existingRecording,
+      begin: event => begin({ title: event?.title ?? '', event, app: null }),
+      join: (id, url) => { watcher.joined(id); openExternally(url) },
+    })
+  })
+  // The menu and the workspace use the same Medical privacy choice before opening the microphone.
   const tray = createTray({
+    idleTooltip: 'Escriba Medical',
     show: !BACKGROUND, visible: visibility.showInMenuBar, showNextMeeting: caps.calendar && preferences.showNextMeeting,
+    namesHidden: shareGuard.wanted,
+    mics,
     recordingIndicatorVisible: () => recordingIndicator !== 'off',
     open: () => { presented++; showMain() },
-    newNote: () => { if (!activeMeeting()) begin({ title: '', event: null, app: null }) },
+    newNote: () => requestRecordingFromMenu(),
     stop: (id) => { stopMeeting(id, 'menu') },
     pause: pauseRecording,
     ask: askFromMenu, settings: () => goTo('/settings'),
     openNote: (id) => { const note = storeRef?.meeting(id); if (note && note.trashedAt == null) goTo(`/note/${id}`) },
     recent: () => storeRef?.meetingCards({ limit: 5 }) ?? [],
-    events: () => {
-      const at = now()
-      return readCalendar(at, trayWindowEnd(at), undefined, undefined, { fullRange: true })
-    },
+    events: trayEvents,
     now,
     elapsed: widget.elapsed,
     os: platform,
     host: process.platform === 'linux' && !BACKGROUND ? linuxTrayHost : undefined,
-    event: (event, join) => {
-      const m = begin({ title: event.title, event, app: null })
-      if (join && m) watcher.joined(m.id)
-      if (join && event.url) openExternally(event.url.trim())
-    },
+    event: requestRecordingFromMenu,
   })
   refreshCalendarConsumers = () => { signals.invalidateCalendar(); void tray.refreshCalendar() }
   menuBar = tray
   recordingIndicatorChanged = (value) => {
     recordingIndicator = value
+    updateRecordingIcon()
     widget.visibilityChanged()
     tray.refresh()
   }
   // cheap, and only while Yogurt runs; more often while recording, so the end of a quiet call is noticed promptly
   let timer: NodeJS.Timeout | undefined
-  const watchLoop = () => { timer = setTimeout(() => { void quietStart!.detect(() => watcher.tick()).catch((e) => console.error('detect failed', e)).finally(watchLoop) }, watchEveryMs(!!activeMeeting())) }
+  const watchRound = async () => {
+    const before = readings
+    await quietStart!.detect(() => watcher.tick())
+    // hide when sharing reads the mic itself when call detection is off (or Yogurt started quietly)
+    if (readings === before && shareGuard.wanted()) shareGuard.call(callOnMic(await signals.read(now(), { micOnly: true })))
+  }
+  const watchLoop = () => { timer = setTimeout(() => { void watchRound().catch((e) => console.error('detect failed', e)).finally(watchLoop) }, watchEveryMs(!!activeMeeting())) }
   watchLoop()
   app.on('will-quit', () => clearTimeout(timer))
   if (isFake()) {
@@ -749,6 +825,7 @@ app.whenReady().then(async () => {
   // set once the voice model's download exists, further down
   let speakersApartChanged: (() => void) | undefined
   const preferences = hookPreferences({
+    hideWhenSharingChanged: on => { shareGuard.setting(on); shareMicChanged(); menuBar?.refresh() },
     betaChanged: (key) => { if (key === 'tellSpeakersApart') speakersApartChanged?.(); },
     detectionChanged: on => detectionChanged(on),
     usedGranola,
@@ -796,8 +873,14 @@ app.whenReady().then(async () => {
   // Hasta que se pueda leer la sesión, y otra vez al bloquear, no se ofrece ninguna pista.
   let serveAudio: ReturnType<typeof createEncryptedAudioHandler> | undefined
   protocol.handle(AUDIO_SCHEME, request => serveAudio?.(request) ?? new Response(null, { status: 404 }))
+  const meetingsDir = join(userDataDir(), 'meetings')
+  discardAbandonedJoins(meetingsDir)
   await vaultGate.waitForUnlock({ ensureWindow: () => { if (!win || win.isDestroyed()) createWindow(); else presentMain() } })
   const store = openStore(join(userDataDir(), 'yogurt.db'), vaultGate.dbFactory())
+  shareGuard.setting(settings.hideWhenSharing === true)
+  const recordingNow = () => shareGuard.recording(!!activeMeeting())
+  onMeetingStart(recordingNow)
+  onMeetingStop(recordingNow)
   storeRef = store
   store.markInterrupted()
   if (vaultGate.isVaultActive()) {
@@ -818,7 +901,7 @@ app.whenReady().then(async () => {
   setJargon(() => cleanJargon(loadSettings(settingsFile).jargon))
   // names from the call: the call app is read while a meeting records, and each line of the other side gets the name talking then
   const callNames = hookCallNames({
-    store, watch: !caps.callNames ? () => ({ stop() {} }) : isFake() ? fakeCallWatch : helperWatch(helperPath), myNames: () => [me(), macName()],
+    store: medicalCallStore(store), watch: !caps.callNames ? () => ({ stop() {} }) : isFake() ? fakeCallWatch : helperWatch(helperPath), myNames: () => [me(), macName()],
     transcribed: async (id) => { await recordingFinished(id); await transcriptFinished(id) },
     // people seen in the call joined the meeting: unedited notes already written get written again for them
     changed: (id) => { win?.webContents.send('transcript:speakers', id); sendWidgetTranscript('transcript:speakers', id); win?.webContents.send('meetings:changed'); notes.applyPeople(id) },
@@ -847,35 +930,45 @@ app.whenReady().then(async () => {
   // Abort notes before any recording path can warm speech (including capture restarts and Resume).
   onMeetingStart(() => queue.recordingChanged())
   let liveSync: ReturnType<typeof registerEscribaIpc> | undefined
+  const audioKinds: AudioExt[] = isFake() && process.env.YOGURT_FAKE_AUDIO_M4A === '1' ? ['m4a'] : audioExts(process.platform, isFake())
+  const meetingDir = (id: string) => join(meetingsDir, id)
+  let finishing = false, discardUnsaved = false, lockingVault = false
+  const closingAudio = () => finishing || lockingVault
+  const captureStorage = createCaptureStorage({ meetingsDir, encrypted: vaultGate.isVaultActive(), format: audioKinds[0] })
+  registerAsrBackend(medicalAsr({
+    transcriber: isFake() ? undefined : qwen3Asr.transcriber,
+    nameOf: (id, a, b) => callNames.nameFor(id, a, b),
+    savedNames: id => callNames.savedNames(id),
+    speech: isFake() && process.env.YOGURT_FAKE_SPEECH === '1' ? {
+      host: { platform: process.platform, arch: process.arch, osRelease: '25.4.0' }, binary: audioHelperPath(),
+      ui: () => localeOf(loadSettings(join(userDataDir(), 'settings.json')), systemLocale()), last: () => store.lastLanguage(),
+      locales: async () => ({ available: true, supported: ['en-US', 'es-ES'], installed: ['en-US'] }), install: async () => true,
+    } : undefined,
+  }))
   hookTranscription({ store, modelPath: () => asrNow()?.path, smallerModels: () => setup.installed()?.smallerAsr ?? [],
     beforeLoad: () => queue.beforeSpeech(),
-    transcriber: isFake() ? undefined : qwen3Asr.transcriber,
     parakeet: () => undefined,
     parakeetOff: () => 'Qwen3-ASR (Escriba Medical)',
     wantWhisper: () => {},
     weakWhisper: (id) => rereads?.note(id),
     uncovered: () => {},
     cpuOnly: () => false, afterMeeting: () => false, send: (seg) => {
+    continuity.transcript(seg)
     liveSync?.transcriptSaved(seg.meetingId)
     const order = seg.track === 'them' && seg.speaker ? store.speakerOrder(seg.meetingId, seg.speaker) : []
     const colored = { ...seg, speakerColor: speakerColor(seg.track, seg.speaker, order) }
     win?.webContents.send('transcript:segment', colored); sendWidgetTranscript('transcript:segment', colored)
   },
-    nameOf: (id, a, b) => callNames.nameFor(id, a, b),
     refresh: (id) => { win?.webContents.send('transcript:speakers', id); sendWidgetTranscript('transcript:speakers', id) },
-    sendPartial: (part) => { win?.webContents.send('transcript:partial', part); sendWidgetTranscript('transcript:partial', part) },
+    sendPartial: (part) => { continuity.transcript(part); win?.webContents.send('transcript:partial', part); sendWidgetTranscript('transcript:partial', part) },
     warn: (code) => tell({ t: 'warn', code }), pidFile: join(userDataDir(), 'whisper-server.pid'),
     // whisper-server went down mid-meeting (#127): the rest is read from the saved recording once the transcript is settled
     queued: () => { void savedTranscriptions.pump() },
     // the mic without the other side's echo is kept beside the recording, for listening back (#166)
-    meetingDir: (id) => join(userDataDir(), 'meetings', id),
+    meetingDir: (id) => captureStorage.writerDir(meetingDir(id)),
     // Spanish default for Escriba unless overridden in Settings
     spoken: () => loadSettings(settingsFile).spoken ?? 'es',
-    speech: isFake() && process.env.YOGURT_FAKE_SPEECH === '1' ? {
-      host: { platform: process.platform, arch: process.arch, osRelease: '25.4.0' }, binary: audioHelperPath(),
-      ui: () => localeOf(loadSettings(join(userDataDir(), 'settings.json')), systemLocale()), last: () => store.lastLanguage(),
-      locales: async () => ({ available: true, supported: ['en-US', 'es-ES'], installed: ['en-US'] }), install: async () => true,
-    } : undefined })
+  })
   ipcMain.handle('transcript:draft',(e,id:unknown)=>{
     if(e.sender!==win?.webContents||!isId(id)||!store.meeting(id)?.transcriptionAgain)return []
     const order=store.speakerOrder(id)
@@ -901,8 +994,20 @@ app.whenReady().then(async () => {
     sendWidgetTranscript('transcript:speakers', id)
     notes.refresh(id)
   })
-  // each meeting's audio lives in its own folder; a crash keeps what was recorded up to the last 5 s flush
-  hookCapture({ dirOf: (id) => join(userDataDir(), 'meetings', id), onStart: onMeetingStart, onStop: onMeetingStop, speech: (id) => speechLocaleFor(id),
+  hookCapture({ dirOf: meetingDir, start: captureStorage.start, join: captureStorage.join,
+    onStart: start => onMeetingStart(m => {
+      if (closingAudio()) {
+        queueMicrotask(() => { if (activeMeeting()?.id === m.id) stopMeeting(m.id, 'quit') })
+        return
+      }
+      try { start(m) } catch (e) {
+        // An unwritable private directory must not leave the meeting recording without a helper.
+        console.error('Could not start recording', e)
+        queueMicrotask(() => {
+          if (activeMeeting()?.id === m.id) { tell({ t: 'gave-up' }); stopMeeting(m.id, 'recorder') }
+        })
+      }
+    }), onStop: onMeetingStop, speech: (id) => speechLocaleFor(id),
     beforeSpeech: () => queue.beforeSpeech(),
     mic: () => loadSettings(settingsFile).mic ?? null,
     // recording that can't go on ends the meeting, with the notes kept
@@ -965,25 +1070,37 @@ app.whenReady().then(async () => {
   })
   const folderSuggestions = createFolderSuggestions({ store, queue, model, changed: () => win?.webContents.send('folders:changed') })
   let resumingId: string | null = null
+  let preparingAudio: ReturnType<typeof captureStorage.prepareAppend> | undefined
+  let recoveringAudio = true
   const deleting = new Set<string>()
   const audioWrites = new Map<string, Promise<void>>()
   const secureAudio = (id: string, settled: Promise<unknown> = Promise.resolve()) => {
     const previous = audioWrites.get(id)
     // A failed transcription must not strand the recording as plaintext.
     const write = Promise.allSettled([settled, previous]).then(async () => {
-      if (vaultGate.isVaultActive()) await encryptMeetingAudio(meetingDir(id), audioKinds)
+      await captureStorage.close(meetingDir(id), transcriptFinished(id))
     }).finally(() => {
       if (audioWrites.get(id) === write) audioWrites.delete(id)
     })
     audioWrites.set(id, write)
     return write
   }
+  const settledAudio = async (id: string) => {
+    await rejoined
+    await recordingFinished(id)
+    await audioWrites.get(id)
+    captureStorage.assertComplete(meetingDir(id))
+  }
+  const drainAudio = async () => {
+    await Promise.allSettled([rejoined, preparingAudio])
+    while (audioWrites.size) await Promise.allSettled(audioWrites.values())
+  }
   const removeRecording = (id: string, automatic = false) => deleteRecording(id, {
     store, dirOf: id => join(userDataDir(), 'meetings', id),
     busy: id => resumingId === id || deleting.has(id) || stopSavePending(id) || savedTranscriptions.owns(id),
     removeVaultAudio: id => { if (vaultGate.isVaultActive()) loadEscribaBridge().vaultDeleteLocalData(id, true) },
     // the voices are told apart from the recording: it stays until that is done
-    settle: async id => { await rejoined; await recordingFinished(id); await transcriptFinished(id); await voices.settled(id); await audioWrites.get(id) },
+    settle: async id => { await settledAudio(id); await transcriptFinished(id); await voices.settled(id) },
     removed: id => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('audio:deleted', id) },
     ...(automatic ? { keep: endedAt => keepsRecording(loadSettings(settingsFile), endedAt) } : {}),
   })
@@ -1016,7 +1133,10 @@ app.whenReady().then(async () => {
     changed: (id) => { win?.webContents.send('transcript:speakers', id); sendWidgetTranscript('transcript:speakers', id); win?.webContents.send('meetings:changed'); notes.applyPeople(id) },
   })
   let syncSharedMeetingUpdate = (_id: string, _debounceMs?: number) => {}
-  // Al cerrar la grabación (en vivo o diferida), descargar `escriba-llm-worker`, cifrar pistas en disco y sincronizar sesiones compartidas.
+  // Stop runs once even if saving the meeting fails. The helper and the echo-free mic must both be closed.
+  onMeetingStop(m => {
+    void secureAudio(m.id, recordingFinished(m.id)).catch(e => console.error('audio-encrypt after meeting failed', e))
+  })
   onMeetingStopSaved((m) => {
     const transcript = m.transcriptionDeferred ? Promise.resolve() : recordingFinished(m.id).then(() => transcriptFinished(m.id))
     if (!m.transcriptionDeferred) {
@@ -1025,13 +1145,8 @@ app.whenReady().then(async () => {
         () => liveSync?.transcriptSettled(m.id, true),
       ).catch(e => console.error('escriba live close failed', e))
     }
-    const settle = m.transcriptionDeferred
-      ? recordingSettled(m.id)
-      : transcript.catch(() => undefined).then(async () => {
-          await qwen3Asr.unloadIfIdle(transcribing).catch(e => console.warn('ASR unload failed', e))
-          await recordingSettled(m.id)
-        })
-    void secureAudio(m.id, settle).catch((e) => console.error('audio-encrypt after meeting failed', e))
+    if (!m.transcriptionDeferred) void transcript.catch(() => undefined)
+      .then(() => qwen3Asr.unloadIfIdle(transcribing)).catch(e => console.warn('ASR unload failed', e))
   })
   const notes = hookNotes({
     privateNotes: vaultGate.isVaultActive(),
@@ -1047,13 +1162,12 @@ app.whenReady().then(async () => {
     // the notes are written: the meeting goes into the library for chat across meetings
     changed: () => { win?.webContents.send('meetings:changed'); void indexer.schedule() },
   })
-  let finishing = false, discardUnsaved = false
   // transcribing a saved recording (an upload, a meeting transcribed after the call) counts too: quitting lost it (#241)
   busyNow = () => !!activeMeeting() || transcribing() || queue.busy() || setup.state.phase === 'checking' || setup.state.phase === 'downloading'
   const savedTranscriptions = createSavedTranscriptions({
-    store, ready: () => !!setup.installed()?.asr, recording: () => !!activeMeeting() || !!resumingId || finishing, live: transcriptOpen,
+    store, ready: () => !!setup.installed()?.asr, recording: () => !!activeMeeting() || !!resumingId || closingAudio(), live: transcriptOpen,
     tracks: async id => {
-      await recordingSettled(id)
+      await settledAudio(id)
       const tracks: Partial<Record<'me'|'them',AsyncIterable<Float32Array>>> = {}
       for(const track of ['me','them'] as const) {
         const file=encryptedTrackFile(meetingDir(id),track,audioKinds)
@@ -1065,7 +1179,7 @@ app.whenReady().then(async () => {
     transcribe: async (id, tracks, options) => {
       await callNames.finished(id)
       try {
-        return await transcribeRecorded(id, tracks, undefined, { ...options, nameOf: callNames.savedNames(id) })
+        return await transcribeRecorded(id, tracks, undefined, options)
       } finally {
         await qwen3Asr.unloadIfIdle(transcribing).catch(e => console.error('ESCRIBA ASR', e))
       }
@@ -1087,7 +1201,7 @@ app.whenReady().then(async () => {
   })
   const uploads = hookAudioUploads({
     root: join(userDataDir(), 'meetings'), store, window: () => win, exiting: () => allowQuit,
-    recording: () => !!activeMeeting() || !!resumingId || finishing,
+    recording: () => !!activeMeeting() || !!resumingId || closingAudio(),
     prepared: id => {
       void secureAudio(id)
         .catch((e) => console.error('audio upload encrypt failed', id, e))
@@ -1133,10 +1247,10 @@ app.whenReady().then(async () => {
     // shortcut: imports keep one WAV; add a safe native-recording merge before offering Resume.
     if (existing && vaultGate.isVaultActive() && loadEscribaBridge().divisionInfo(id, true)?.mine === false) return { error: 'gone' }
     if (!existing || deleting.has(id) || existing.source === 'audio-file' || uploads.owns(id) || existing.trashedAt != null || (existing.state !== 'stopped' && existing.state !== 'done')) return { error: 'gone' }
-    if (transcriptionBusy(existing.transcriptionState) || resumingId || stopSavePending(id) || finishing || !notes.retryDrafts(id)) return { error: 'failed' }
+    if (transcriptionBusy(existing.transcriptionState) || resumingId || stopSavePending(id) || closingAudio() || !notes.retryDrafts(id)) return { error: 'failed' }
     resumingId = id
     const analysis = notes.suspendForResume(id)
-    let started = false, decryptedForResume = false, timer: NodeJS.Timeout | undefined
+    let started = false, timer: NodeJS.Timeout | undefined
     try {
       await Promise.race([
         Promise.all([recordingFinished(id), transcriptFinished(id), callNames.finished(id), analysis.settled, audioWrites.get(id)]),
@@ -1144,16 +1258,14 @@ app.whenReady().then(async () => {
       ])
       clearTimeout(timer)
       await rejoined
-      if (finishing || !store.meeting(id)) return { error: 'failed' }
-      if (vaultGate.isVaultActive()) {
-        decryptedForResume = true
-        await decryptMeetingAudioForAppend(meetingDir(id), audioKinds)
-      }
-      const append = await prepareAppend(join(userDataDir(), 'meetings', id))
-      // Deleted audio must not restart a retained transcript at zero.
-      if (!append.startMs) append.startMs = store.segments(id, { hidden: true }).reduce((end, s) => Math.max(end, s.endMs), Math.max(append.startMs, store.meeting(id)?.durationMs ?? 0))
+      if (closingAudio() || !store.meeting(id)) return { error: 'failed' }
+      preparingAudio = captureStorage.prepareAppend(meetingDir(id))
+      const append = await preparingAudio
       // Another explicit start may have happened while the old files were settling.
-      if (finishing || activeMeeting()) return { error: 'failed' }
+      if (closingAudio() || activeMeeting()) return { error: 'failed' }
+      const previous = store.meeting(id)
+      if (!previous || previous.trashedAt != null) return { error: 'failed' }
+      append.startMs = resumeOffset(append.startMs, previous, store.segments(id, { hidden: true }))
       const m = resumeMeeting(id, append)
       if (!m) return { error: 'failed' }
       started = true
@@ -1166,10 +1278,7 @@ app.whenReady().then(async () => {
       return { error: 'failed' }
     } finally {
       clearTimeout(timer)
-      if (decryptedForResume && !started && vaultGate.isVaultActive()) {
-        await secureAudio(id)
-          .catch((e) => console.error('re-encrypt after failed resume failed', id, e))
-      }
+      preparingAudio = undefined
       resumingId = null; analysis.release(!started)
     }
   })
@@ -1246,15 +1355,13 @@ app.whenReady().then(async () => {
   ipcMain.handle('conversations:rename', (_e, id: unknown, title: unknown) => { if (isId(id) && typeof title === 'string') conversations.rename(id, title) })
   ipcMain.handle('conversations:delete', (_e, id: unknown) => { if (isId(id)) conversations.remove(id) })
   // a meeting's two tracks, once recording has finished them (fake mode writes wav stand-ins)
-  const audioKinds: AudioExt[] = isFake() && process.env.YOGURT_FAKE_AUDIO_M4A === '1' ? ['m4a'] : audioExts(process.platform, isFake())
-  const meetingDir = (id: string) => join(userDataDir(), 'meetings', id)
-  const finishedMeeting = (id: string) => { const m = store.meeting(id); return !!m && m.state !== 'recording' }
-  serveAudio = createEncryptedAudioHandler({ dirOf: meetingDir, known: finishedMeeting, ready: async (id) => { await rejoined; await recordingSettled(id); if (isFake()) await waitForFakeAudioMetadata() }, exts: audioKinds })
+  const finishedMeeting = (id: string) => { const m = store.meeting(id); return !!m && m.state !== 'recording' && id !== resumingId }
+  serveAudio = createEncryptedAudioHandler({ dirOf: meetingDir, known: finishedMeeting, ready: async (id) => { await settledAudio(id); if (isFake()) await waitForFakeAudioMetadata() }, exts: audioKinds })
   ipcMain.handle('audio:delete', (_e, id: unknown) => isId(id) ? removeRecording(id) : 'missing')
   ipcMain.handle('audio:tracks', async (_e, id: unknown) => {
     if (!isId(id) || !finishedMeeting(id)) return []
-    // a join (after the meeting, or left over from a crash and redone at launch) rewrites the files: wait for it, 30 s at most
-    await Promise.all([recordingSettled(id), rejoined])
+    try { await settledAudio(id) } catch { return [] }
+    if (!finishedMeeting(id)) return []
     return (['me', 'them'] as const).filter((t) => !!encryptedTrackFile(meetingDir(id), t, audioKinds))
   })
   // the mic picker under the note's bar: the mics, the chosen one, and switching while recording
@@ -1262,7 +1369,7 @@ app.whenReady().then(async () => {
   const picker = !isFake() && (process.platform === 'darwin' || process.platform === 'win32')
     ? createMicReader(listWithSystem ? helperPath : audioHelperPath, 'mic-devices', 5000) : undefined
   app.on('will-quit', () => picker?.stop())
-  hookMics({ helper: picker?.read ?? (listWithSystem || isFake() ? runHelper : audioHelper.run), settingsFile, send: (channel, payload) => win?.webContents.send(channel, payload) })
+  const mics = hookMics({ helper: picker?.read ?? (listWithSystem || isFake() ? runHelper : audioHelper.run), settingsFile, send: (channel, payload) => win?.webContents.send(channel, payload) })
   hookShare({ store, window: () => win, includeRecordingCredit: () => includesRecordingCredit(loadSettings(settingsFile)) })
   const foldersChanged = () => { win?.webContents.send('folders:changed'); folderSuggestions.refresh() }
   hookFolders({ store, changed: foldersChanged })
@@ -1273,7 +1380,8 @@ app.whenReady().then(async () => {
     return (['me', 'them'] as const).flatMap((track) => { const path = trackFile(meetingDir(id), track, audioKinds); return path ? [{ track, path }] : [] })
   }
   hookBackup({ getRecordingIndicator: () => visibilityOf(loadSettings(settingsFile), platform).recordingIndicator,
-    setRecordingIndicator: preferences.setRecordingIndicator, db: store.db, meetingsDir: join(userDataDir(), 'meetings'), window: () => win, recording: () => !!activeMeeting() || !!resumingId,
+    setRecordingIndicator: preferences.setRecordingIndicator, db: store.db, meetingsDir, window: () => win,
+    recording: () => !!activeMeeting() || !!resumingId || closingAudio() || recoveringAudio || audioWrites.size > 0,
     changed: () => { win?.webContents.send('meetings:changed'); win?.webContents.send('conversations:list', conversations.list()); void indexer.refresh(); folderSuggestions.refresh() },
     beforeExport: () => { notes.retryDrafts(); return notes.pendingDraftId() } })
   // Auto-export en plano desactivado por defecto en Escriba (bóveda cifrada).
@@ -1362,20 +1470,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('notes:write-again', (_e, id: unknown, note: unknown) => { writeAgain(id, note) })
   app.on('will-quit', () => engine.dispose())
   // an earlier quit or crash may have left parts unjoined: try again now, and re-encrypt any leftover plaintext audio
-  const rejoined = rejoinInterrupted(join(userDataDir(), 'meetings'), async dir => {
-    const id = basename(dir), meeting = store.meeting(id)
-    if (!meeting || meeting.trashedAt != null || activeMeeting() || resumingId) return
-    await joinParts(dir)
-    if (vaultGate.isVaultActive()) await encryptMeetingAudio(dir, audioKinds)
-  }).finally(async () => {
-    if (vaultGate.isVaultActive()) {
-      await encryptFinishedMeetingsInDir(
-        join(userDataDir(), 'meetings'),
-        (id) => id !== resumingId && activeMeeting()?.id !== id && store.meeting(id)?.state !== 'recording',
-        audioKinds,
-      ).catch((e) => console.error('startup plaintext audio sweep failed', e))
-    }
-  })
+  const rejoined = captureStorage.recover(
+    id => { const meeting = store.meeting(id); return !!meeting && meeting.trashedAt == null },
+    id => id === resumingId || activeMeeting()?.id === id || store.meeting(id)?.state === 'recording',
+  ).finally(() => { recoveringAudio = false })
   // meetings whose notes a quit or crash cut short: caught up once the models are ready, one at a time
   let caughtUp = false
   // and meetings not in the library yet (or changed since) are indexed, once nothing else is waiting
@@ -1466,7 +1564,7 @@ app.whenReady().then(async () => {
       // the companion says goodbye on the network (so the phone sees the computer leave), for half a second at most
       const companionStopped = Promise.race([companion?.stop(), new Promise((r) => setTimeout(r, 500))])
       await Promise.all([media.resume(), settleRecording().then(() => settleTranscription()), companionStopped])
-      await Promise.allSettled([...audioWrites.values(), liveSync?.drainBeforeClose()])
+      await Promise.allSettled([drainAudio(), liveSync?.drainBeforeClose()])
       allowQuit = true
       finishQuit()
     })().catch((err) => console.error('quit was cancelled because saving or shutdown failed', err)).finally(() => {
@@ -1563,7 +1661,7 @@ app.whenReady().then(async () => {
         cancel: (id) => { queue.cancel(id); conversations.forgetMeeting(id); indexer.forget(id) },
         // Actual writer completion: deleteMeeting refuses deletion if this wait times out.
         settle: async (id) => {
-          await Promise.all([rejoined, recordingFinished(id), transcriptFinished(id), audioWrites.get(id)])
+          await Promise.all([settledAudio(id), transcriptFinished(id)])
         },
         removeVaultCopy: id => { if (vaultGate.isVaultActive()) loadEscribaBridge().vaultDeleteLocalData(id, false) },
         removed: (id) => {
@@ -1747,12 +1845,13 @@ app.whenReady().then(async () => {
   app.on('will-quit', () => escribaIpc.stop())
   const closeMedicalMcp = medicalMcp(store, userDataDir(), vaultGate.isVaultActive)
   vaultGate.setLockTeardown(async () => {
+    lockingVault = true
     closeMedicalMcp()
     serveAudio = undefined
     const rec = activeMeeting()
     if (rec) stopMeeting(rec.id, 'quit')
     await settleRecording().then(() => settleTranscription())
-    await Promise.allSettled([...audioWrites.values(), escribaIpc.drainBeforeClose()])
+    await Promise.allSettled([drainAudio(), escribaIpc.drainBeforeClose()])
     escribaIpc.stop()
     await Promise.all([qwen3Asr.unload(), model.unload().catch(() => {}), embedder.unload().catch(() => {})])
     try { store.close() } catch { /* already closed */ }
@@ -1761,7 +1860,7 @@ app.whenReady().then(async () => {
   // opened at login: just the menu bar, until a call or a click
   // opened by an AI app's yogurt-mcp: the same, so no window jumps in front of it, and no call watching either (#147)
   if (quietStart!.window() && (!win || win.isDestroyed())) createWindow()
-  startDetection(() => calendarLinks?.invalidate())
+  startDetection(() => calendarLinks?.invalidate(), mics)
   void setup.start()
   // new versions from GitHub Releases, downloaded in the background and installed on quit
   const updatesAvailable = updatesOn({ packaged: app.isPackaged, fake: isFake(), profile: !!process.env.YOGURT_USER_DATA, platform: process.platform, appImage: !!process.env.APPIMAGE,

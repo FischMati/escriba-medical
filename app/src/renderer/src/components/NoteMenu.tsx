@@ -5,6 +5,7 @@ import { AudioLines, ChevronRight, Ellipsis, Folder as FolderIcon, Mic, Pencil, 
 import { RegenerateForm } from './RegenerateForm'
 import { t } from '../../../shared/i18n'
 import { RecordingMenuItems, type RecordingMenuActions } from './RecordingMenuItems'
+import { MicrophoneSubmenu } from './MicMenu'
 
 /** Only show generation when it can produce a summary; explain temporary waits. */
 export function summaryAction({ hasSummary, hasContent, recording, busy, downloading, trashed }: {
@@ -109,6 +110,7 @@ export function NoteMenu({ onDivide, recordingActions, onResume, resumeDisabled,
               {savePending && <span className="text-xs text-muted">{t('Finish saving first')}</span>}
             </span>
           </button>
+          {(recordingActions || onResume) && <><div role="separator" className="workspace-menu-divider" /><MicrophoneSubmenu onClose={close} /></>}
           </>}
         </div>
       )}

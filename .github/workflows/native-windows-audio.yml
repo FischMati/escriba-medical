@@ -6,11 +6,13 @@ on:
   push:
     branches: [main]
     paths:
+      - vendor/escriba-core
       - app/native/yogurt-audio-win/**
       - app/e2e/fixtures/meeting-*.wav
       - .github/workflows/native-windows-audio.yml
   pull_request:
     paths:
+      - vendor/escriba-core
       - app/native/yogurt-audio-win/**
       - .github/workflows/native-windows-audio.yml
   workflow_dispatch:
@@ -36,6 +38,9 @@ jobs:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: ./.github/actions/recording-core
+        with:
+          token: ${{ secrets.ESCRIBA_CORE_READ_TOKEN }}
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: |

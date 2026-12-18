@@ -32,9 +32,9 @@ it('uses one saturated fill and white ink for controls while standalone accents 
   expect(values('--pill-accent')).toEqual(['#B780FF'])
 })
 
-it('retains the recording primary gradient, pressed depth and divider', () => {
+it('retains the primary gradient and split divider, with pressed depth only on standalone buttons', () => {
   expect(styles).toMatch(/\.workspace-button\.primary \{[^}]*background-image:linear-gradient\(180deg,#FFFFFF14,transparent 55%,#0000000A\);border-color:#00000014;/)
-  expect(styles).toMatch(/\.workspace-button\.primary:active:not\(:disabled\) \{[^}]*box-shadow:inset 0 1px 2px #00000033;/)
+  expect(styles).toMatch(/\.workspace-button\.primary:active:not\(:disabled\):not\(:where\(\.recording-split \*\)\) \{[^}]*box-shadow:inset 0 1px 2px #00000033;/)
   expect(styles).toMatch(/\.primary\.recording-chevron \{[^}]*border-inline-start:1px solid #FFFFFF26;/)
 })
 

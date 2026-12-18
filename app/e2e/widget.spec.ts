@@ -72,11 +72,12 @@ test('the widget is a compact horizontal recorder with one live wave and no exte
     await expect(w.getByTestId('widget-stop')).toHaveCount(0)
     await expect(w.getByTestId('widget-resume')).toHaveCount(0)
     await expect(w.getByTestId('logo')).toBeVisible()
-    await expect(w.getByTestId('logo').locator('path')).toHaveCSS('fill', 'rgb(255, 255, 255)')
+    await expect(w.getByTestId('logo')).toHaveAttribute('aria-label', 'Escriba Medical')
+    await expect(w.getByTestId('logo').locator(':scope > rect')).toHaveCSS('fill', 'rgb(255, 255, 255)')
     for (const colorScheme of ['light', 'dark'] as const) {
       await w.emulateMedia({ colorScheme })
-      // The charcoal recorder keeps the light brand purple in both appearances.
-      const accent = 'rgb(183, 128, 255)'
+      // The charcoal recorder keeps the Medical accent in both appearances.
+      const accent = 'rgb(177, 207, 227)'
       await expect(w.getByTestId('widget-wave')).toHaveCSS('color', accent)
     }
     await pill.hover()
@@ -254,12 +255,12 @@ test('the header and expanded card share confirmed mute, across collapse, reload
           : name === 'off-collapsed' ? ['logo', 'widget-wave', 'widget-mic-off'] : ['logo', 'widget-wave']
         if (expanded) {
           await expect(pill).toHaveCSS('width', '340px')
-          await expect(pill.getByTestId('logo').locator('path')).toHaveCSS('fill', 'rgb(255, 255, 255)')
+          await expect(pill.getByTestId('logo').locator(':scope > rect')).toHaveCSS('fill', 'rgb(255, 255, 255)')
         } else {
           await expect(pill.getByTestId('widget-time')).toHaveCSS('width', '0px')
           await expect(pill).toHaveCSS('width', name === 'off-collapsed' ? '128px' : '79px')
         }
-        await expect(pill.getByTestId('widget-wave')).toHaveCSS('color', 'rgb(183, 128, 255)')
+        await expect(pill.getByTestId('widget-wave')).toHaveCSS('color', 'rgb(177, 207, 227)')
         await expect.poll(() => pill.evaluate((el, ids) => {
           const boxes = ids.map(id => el.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect())
           if (!boxes.every((box, i) => box && (i === 0 || box.left > boxes[i - 1]!.right))) return { check: 'header order', boxes }
@@ -267,7 +268,7 @@ test('the header and expanded card share confirmed mute, across collapse, reload
           const pill = el.getBoundingClientRect()
           const [mark, wave, mic] = boxes
           // Check the painted mark, not the 1px blank inset in its 20px SVG canvas.
-          const ink = el.querySelector('[data-testid="logo"] path')!.getBoundingClientRect()
+          const ink = el.querySelector('[data-testid="logo"] > rect')!.getBoundingClientRect()
           const compact = { markWidth: mark!.width, leftInset: ink.left - pill.left, gap: wave!.left - mark!.right }
           if (Math.abs(compact.markWidth - 20) > .5 || Math.abs(compact.leftInset - 14) > .5 || Math.abs(compact.gap - 16.5) > .5) return { check: 'compact mark', ...compact }
           if (!mic) return Math.abs(pill.right - wave!.right - 14) <= 0.5 ? null : { check: 'right inset', inset: pill.right - wave!.right }
@@ -390,10 +391,10 @@ test('a failed unmute keeps the mic off and the separate call audio warning visi
     await fake(app, 'warn', 'no-system-audio')
     const card = w.getByRole('button', { name: 'Unmute my mic', exact: true })
     await card.click()
-    await expect(w.getByText('Mic is still off. Try again.', { exact: true })).toBeVisible()
+    await expect(w.getByText('Mic is still off.', { exact: true })).toBeVisible()
     await expect(card).toBeEnabled()
     await expect(page.getByTestId('note-mic')).toHaveAttribute('aria-pressed', 'true')
-    await expect(w.getByTestId('widget-note')).toHaveText('Mic off. Yogurt can’t hear call audio.')
+    await expect(w.getByTestId('widget-note')).toHaveText('Mic off. Escriba Medical can’t hear call audio.')
     await expect(w.getByTestId('logo')).toBeVisible()
   } finally { await app.close() }
 })
@@ -475,7 +476,9 @@ test('a failed Resume stays paused and hidden until a successful retry in the me
     })
     const bounds = (await snap(app)).bounds!
     await page.getByTestId('note-pause').click()
-    await expect(page.getByText("Couldn't resume the recording. Try again.", { exact: true })).toBeVisible()
+    const failure = page.getByTestId('app-toast').filter({ hasText: "Couldn't resume the recording." })
+    await expect(failure).toBeVisible()
+    await expect(failure).toContainText('Try again.')
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-paused', 'true')
     await expect(w.getByTestId('widget')).toHaveCount(0)
     expect((await snap(app)).visible).toBe(false)
@@ -602,9 +605,9 @@ test('hints retain both unavailable recording inputs', async () => {
     const before = (await snap(app)).bounds!
     await fake(app, 'warn', 'no-system-audio')
     const preview = await windowOf(app, '#widget')
-    await expect(preview.getByTestId('widget-note')).toHaveText("Yogurt can't hear the call audio. Allow it in System Settings.")
+    await expect(preview.getByTestId('widget-note')).toHaveText("Escriba Medical can't hear the call audio. Allow it in System Settings.")
     await fake(app, 'warn', 'no-mic')
-    await expect(preview.getByTestId('widget-note')).toContainText("Yogurt can't hear your microphone or the call.")
+    await expect(preview.getByTestId('widget-note')).toContainText("Escriba Medical can't hear your microphone or the call.")
     // Warnings expand the recorder without changing its saved pill bounds.
     expect((await snap(app)).bounds).toEqual(before)
     await w.mouse.move(0, 0)
@@ -615,7 +618,7 @@ test('hints retain both unavailable recording inputs', async () => {
     await expect(preview.getByTestId('widget')).toHaveCount(0)
     expect((await snap(app)).visible).toBe(false)
     expect((await snap(app)).bounds).toEqual(before)
-    await expect(page.getByTestId('rec-hint')).toContainText("Yogurt can't hear your microphone or the call.")
+    await expect(page.getByTestId('rec-hint')).toContainText("Escriba Medical can't hear your microphone or the call.")
   } finally { await app.close() }
 })
 
@@ -686,9 +689,14 @@ test('hover stays stationary and pointer-down movement drags immediately without
     await w.mouse.move(box.x + 20, box.y + 35)
     expect((await snap(app)).bounds).toEqual(before)
     expect((await fake<{ presented: number }>(app, 'main')).presented).toBe(presented)
-    await w.mouse.move(box.x + 50, box.y + 20)
+    // In the expanded card the former pill position overlaps the microphone button.
+    // Drag from the logo, which remains part of the movable surface.
+    await expect(widget).toHaveCSS('width', '340px')
+    const logo = (await w.getByTestId('logo').boundingBox())!
+    const x = logo.x + logo.width / 2, y = logo.y + logo.height / 2
+    await w.mouse.move(x, y)
     await w.mouse.down()
-    await w.mouse.move(box.x + 20, box.y + 35)
+    await w.mouse.move(x - 30, y + 15)
     await w.mouse.up()
     await expect.poll(async () => (await snap(app)).bounds!.x).toBe(before.x - 30)
     expect((await snap(app)).bounds!.y).toBe(before.y + 15)

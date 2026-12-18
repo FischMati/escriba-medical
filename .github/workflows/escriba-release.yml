@@ -21,6 +21,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/recording-core
+        with:
+          token: ${{ secrets.ESCRIBA_CORE_READ_TOKEN }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -71,6 +74,9 @@ jobs:
       VULKAN_VERSION: 1.4.363.1
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/recording-core
+        with:
+          token: ${{ secrets.ESCRIBA_CORE_READ_TOKEN }}
       - name: Entorno MSVC (cl.exe en PATH para Ninja y OpenSSL)
         uses: ilammy/msvc-dev-cmd@v1
       - name: Instalar Ninja, Strawberry Perl, NASM y LLVM/Clang (SQLCipher + OpenSSL + llama.cpp)

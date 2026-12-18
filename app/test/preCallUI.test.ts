@@ -2,13 +2,22 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MeetingReminderSetting } from '../src/renderer/src/components/MeetingReminderSetting'
-import { PreCallStatus, PreparedRecording, preCallStatus } from '../src/renderer/src/components/PreparedRecording'
+import { PreparedRecording } from '../src/renderer/src/components/PreparedRecording'
+import { PreCallStatus, preCallStatus } from '../src/renderer/src/escriba/PreCallStatus'
+import { RecorderContext } from '../src/renderer/src/recorder'
 import { LOCALES, setLanguage } from '../src/shared/i18n'
 import { preCallCopy, type PreCallState } from '../src/shared/preCall'
 
 const state: PreCallState = { meetingId: 'note', start: 180_000, phase: 'countdown', earlyStart: true }
+// In production the prepared note publishes its props for the persistent button in Workspace.
+vi.mock('../src/renderer/src/components/StartRecording', async original => {
+  const actual = await original<typeof import('../src/renderer/src/components/StartRecording')>()
+  return { ...actual, StartRecording: actual.RecordingButton }
+})
 afterEach(() => { setLanguage('en'); vi.useRealTimers() })
-const render = (state: PreCallState | null) => renderToStaticMarkup(createElement(PreparedRecording, { state, starting: false, onStart() {}, onCancel() {} }))
+const render = (state: PreCallState | null) => renderToStaticMarkup(createElement(RecorderContext.Provider,
+  { value: { view: null, recording: false, stop: () => false, stopped: undefined } },
+  createElement(PreparedRecording, { state, starting: false, onStart() {}, onCancel() {} })))
   + (state ? renderToStaticMarkup(createElement(PreCallStatus, { state })) : '')
 
 it('counts actual seconds without negative time or repeated screen reader announcements', () => {
@@ -18,8 +27,8 @@ it('counts actual seconds without negative time or repeated screen reader announ
   expect(preCallStatus(state, 190_000)).toBe('Waiting for your call.')
   const html = render(state)
   expect(html).toContain('role="timer" aria-live="off"')
-  expect(html).toContain('Cancel automatic recording')
-  expect(html).toContain('Start now')
+  expect(html).toContain('data-testid="recording-choices"')
+  expect(html).toContain('aria-label="Starts in 3:00. Start now"')
 })
 
 it('keeps the normal prepared note action and makes early-start guidance truthful without Accessibility', () => {
@@ -28,7 +37,7 @@ it('keeps the normal prepared note action and makes early-start guidance truthfu
   expect(render(null)).not.toContain('pre-call-status')
   expect(render({ ...state, earlyStart: false })).toContain('Recording waits for a detected call.')
   expect(render({ ...state, earlyStart: false })).not.toContain('Recording can start early')
-  expect(render({ ...state, phase: 'cancelled' })).not.toContain('Cancel automatic recording')
+  expect(render({ ...state, phase: 'cancelled' })).not.toContain('Start now')
 })
 
 it.each(['notDetermined', 'denied', 'error'] as const)('keeps the calendar connection path available for %s', calendar => {

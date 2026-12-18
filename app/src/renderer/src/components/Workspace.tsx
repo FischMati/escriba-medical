@@ -6,17 +6,23 @@ import { Tooltip } from '@base-ui/react/tooltip'
 import { ActionTooltipPopup } from './ActionTooltipPopup'
 import { useSidebarPeek } from '../useSidebarPeek'
 import * as Sidebar from '@animate-ui/react/primitives/sidebar'
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { SIDEBAR_WIDTH, useSidebarWidth } from '../sidebarWidth'
 import { ChevronLeft, ChevronRight, MeetingFile, AskBubble, Search, SidebarToggle } from './Icons'
-import type { MeetingView, Folder, WidgetView } from '../../../shared/types'
+import type { MeetingView, Folder } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 import { command, keys, onMac } from '../keys'
 import { RecordingReturn } from './RecordingReturn'
+import { RecordingProvider, StartRecording, WorkspaceRecorder } from './StartRecording'
+import { RecorderContext, useRecorder } from '../recorder'
+import { useSwapGuard } from '../useSwapGuard'
+import { useRecorderSwap } from '../useRecorderSwap'
 import { FoldersNav } from './FoldersNav'
 import { Announcements } from './Announcements'
 import { FinishSetup } from './FinishSetup'
 import { NotesSetup } from './NotesSetup'
+import { useRecordingFromMenu } from '../escriba/SessionStart'
+import { useRecordingNotice } from '../escriba/useRecordingNotice'
 import { IncomingShortcuts } from '../escriba/SessionDialog'
 import { ContactsLink, VaultTools } from '../escriba/MedicalTools'
 import { CornerMenu } from './CornerMenu'
@@ -31,13 +37,19 @@ export function Workspace({ route, meeting, folders, go, back, forward, search, 
   collapsed: boolean; sidebarMotion: boolean; toggleSidebar: (animate?: boolean) => void
 }) {
   const [setupOpen, setSetupOpen] = useState(false)
-  const [recording, setRecording] = useState<WidgetView | null>(null)
-  useEffect(() => {
-    let active = true, updated = false
-    const off = window.yogurt.widget.onState((view) => { updated = true; setRecording(view) })
-    void window.yogurt.widget.state().then((view) => { if (active && !updated) setRecording(view) })
-    return () => { active = false; off() }
-  }, [])
+  useRecordingFromMenu()
+  const recorder = useRecorder()
+  useRecordingNotice(recorder.view, route)
+  const recording = recorder.recording ? recorder.view : null
+  // Starting or restoring a recording must leave Pause, Mic and Stop immediately usable.
+  const guard = useSwapGuard(!!recording, !recording, route)
+  const actions = useRef<HTMLDivElement>(null)
+  useRecorderSwap(actions)
+  useLayoutEffect(() => {
+    if (!recorder.stopped || recorder.stopped.pointer) return
+    const frame = requestAnimationFrame(() => actions.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true }))
+    return () => cancelAnimationFrame(frame)
+  }, [recorder.stopped])
   const peek = useSidebarPeek(collapsed, route)
   const sidebarVisible = !collapsed || peek.open
   const sidebarLabel = collapsed ? t('Show sidebar') : t('Hide sidebar')
@@ -47,7 +59,6 @@ export function Workspace({ route, meeting, folders, go, back, forward, search, 
   const note = route.startsWith('/note/')
   // a saved chat (/chat/<id>) is still under Chat
   const section = route.startsWith('/settings/') ? '/settings' : route.startsWith('/chat/') ? '/chat' : route
-  const returnToRecording = recording?.kind === 'recording' && route !== `/note/${recording.meetingId}`
   useEffect(() => {
     const dialogs = () => askOverDialogs([...document.querySelectorAll<HTMLElement>('[aria-modal="true"], [role="alertdialog"]')].map(d => d.dataset.testid))
     let waiting = 0
@@ -91,7 +102,9 @@ export function Workspace({ route, meeting, folders, go, back, forward, search, 
     <link.Icon size={16} aria-hidden="true" /><span>{link.label}</span>
   </button>
 
-  return <div className={`workspace ${collapsed ? 'sidebar-collapsed' : ''}`} data-testid="workspace" {...peek.buttonPathHandlers} data-sidebar-motion={sidebarMotion} data-peeking={peek.open} data-peek-motion={peek.pointerMotion}>
+  return <RecordingProvider><RecorderContext value={recorder}><div className={`workspace ${collapsed ? 'sidebar-collapsed' : ''}`} data-testid="workspace" {...peek.buttonPathHandlers} data-sidebar-motion={sidebarMotion} data-peeking={peek.open} data-peek-motion={peek.pointerMotion}
+    onClickCapture={e => { if (actions.current?.contains(e.target as Node)) guard.onClickCapture(e) }}
+    onKeyDownCapture={e => { if (actions.current?.contains(e.target as Node)) guard.onKeyDownCapture(e) }}>
     <Sidebar.Gap className="workspace-sidebar-gap" transition={sidebarTransition} ref={sidebar.gap} style={{ '--sidebar-width': `${sidebar.width}px` } as CSSProperties}>
       <div className="workspace-window-bar" onPointerEnter={peek.cancel} onPointerLeave={peek.leave}>
         <div className="workspace-drag-region drag" data-testid="titlebar" aria-hidden="true" />
@@ -132,7 +145,7 @@ export function Workspace({ route, meeting, folders, go, back, forward, search, 
       </div>
     </Sidebar.Gap>
     <div className="workspace-content" {...peek.edgeHandlers}>
-      <header className="workspace-toolbar" data-note={note} data-recording-return={returnToRecording}>
+      <header className="workspace-toolbar" data-note={note}>
         <div className="workspace-breadcrumb drag">
           <span className="workspace-history">
             <button data-testid="nav-back" className="ghost-btn workspace-icon no-drag" disabled={!back && !note} onClick={back ?? (() => go(''))} aria-label={t('Back')} title={`${t('Back')} (${keys('⌘[')})`}><ChevronLeft size={14} className="rtl:-scale-x-100" aria-hidden="true" /></button>
@@ -141,13 +154,17 @@ export function Workspace({ route, meeting, folders, go, back, forward, search, 
           <span data-testid="workspace-heading" aria-current="page" title={label}>{label}</span>
         </div>
       <NotesSetup go={go} />
-      {returnToRecording && <RecordingReturn view={recording} go={go} />}
-      <div id="workspace-actions" className="workspace-toolbar-actions" />
+      <div id="workspace-note-actions" className="workspace-toolbar-actions" />
+      <div ref={actions} id="workspace-actions" className="workspace-toolbar-actions">
+        <WorkspaceRecorder />
+        {recording && <RecordingReturn view={recording} go={go} here={route === `/note/${recording.meetingId}`} stop={recorder.stop} />}
+      </div>
       <div id="workspace-agenda-actions" className="workspace-toolbar-actions" />
       </header>
       <WorkspaceFolders value={folders}>{children}</WorkspaceFolders>
+      {!note && route !== '' && route !== '/meetings' && route !== '/chat' && !route.startsWith('/folder/') && <StartRecording />}
       <AudioUploadHost />
 
     </div>
-  </div>
+  </div></RecorderContext></RecordingProvider>
 }

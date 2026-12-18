@@ -205,7 +205,7 @@ export function hookTranscription(p: {
   beforeLoad?: () => Promise<void> | undefined
   /** smaller speech models already on disk, best first: one takes over when the processor is too slow for the model (#156) */
   smallerModels?: () => string[]
-  send: (seg: Omit<Segment, 'id'>) => void
+  send: (seg: Omit<Segment, 'id'> & { id?: number }) => void
   /** saved echoes changed during recording or the final sweep: the window reads them again */
   refresh?: (meetingId: string) => void
   /** a quick reading of what is being said right now; none: no partials */
@@ -276,6 +276,9 @@ export function hookTranscription(p: {
     const pendingBefore = later ? false : p.store.meeting?.(id)?.transcriptionPending
     p.store.updateMeeting(id, { transcriptionPending: true })
     let saveFailed = false
+    // The pipeline may emit even after a failed save. Only committed rows should
+    // reach the widget or trigger a live transcript update.
+    const committed = new WeakMap<Omit<Segment, 'id'>, number>()
     const warned = new Set<TranscribeWarn>()
     const warnOnce = (k: TranscribeWarn) => { if (!warned.has(k)) { warned.add(k); p.warn(k) } }
     let transcribe: Transcribe | undefined
@@ -428,11 +431,23 @@ export function hookTranscription(p: {
       complete: () => !!transcribe && !pendingBefore && !saveFailed && !warned.has('transcribe-failed') && !s.failed && !options?.signal?.aborted && !s.pipeline?.paused() && !Object.keys(s.pipeline?.gaps() ?? {}).length,
       replacement: !!options?.save, liveEngine: !later && !!transcribe, store: p.store, refresh: p.refresh, speech: later ? null : speechLocaleFor(id), priorLines: new Set(p.store.segments?.(id).map((s) => s.id) ?? []),
       pipeline: transcribe ? createPipeline({ meetingId: id, transcribe, save: (segs) => {
-        try { if(options?.save) options.save(segs); else p.store.addSegments(segs) } catch (e) { saveFailed = true; throw e }
+        try {
+          if (options?.save) options.save(segs)
+          else {
+            const ids = p.store.addSegments(segs)
+            segs.forEach((seg, i) => committed.set(seg, ids[i]))
+          }
+        } catch (error) {
+          saveFailed = true
+          warnOnce('transcribe-failed')
+          throw error
+        }
         if (segs.some(s => s.hidden)) p.refresh?.(id)
       }, emit: options?.save ? () => {} : seg => {
+        const id = committed.get(seg)
+        if (id === undefined) return
         if (s.live && seg.text.trim()) s.live.quietSince = Date.now()
-        p.send(seg)
+        p.send({ ...seg, id })
       }, emitPartial: options?.save || !p.sendPartial ? undefined : part => {
         if (s.live && part.text.trim()) s.live.quietSince = Date.now()
         p.sendPartial?.(part)

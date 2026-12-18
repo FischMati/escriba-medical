@@ -27,9 +27,12 @@ export function useSessionPauses(id: string, ready: boolean, count: number) {
         if (active && request === revision) setPauses(new Map(rows.map(row => [row.startMs, row])))
       }).catch(() => { /* The session may have been removed or locked. */ })
     }
-    load()
+    const off = window.escriba.division.onPausesChanged(meetingId => {
+      if (meetingId === id) load()
+    })
     window.addEventListener(refreshPauses, load)
-    return () => { active = false; window.removeEventListener(refreshPauses, load) }
+    load()
+    return () => { active = false; off(); window.removeEventListener(refreshPauses, load) }
   }, [medical, id, ready, count])
   return pauses
 }

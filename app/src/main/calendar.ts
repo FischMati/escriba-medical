@@ -1,3 +1,4 @@
+import { eventIds } from '../shared/calendarIdentity'
 import { execFile, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,7 +10,7 @@ import { noteOwnEmail } from './vocab'
 import { normalizedEmail } from '../shared/people'
 
 /** One meeting on the calendar, times in ms */
-export type CalEvent = { id: string; title: string; start: number; end: number; attendees: Person[]; url: string | null; calendar?: CalendarSource; aliases?: string[]; ownEmail?: string | null; declined?: boolean; solo?: boolean }
+export type CalEvent = { id: string; title: string; start: number; end: number; attendees: Person[]; url: string | null; calendar?: CalendarSource; aliases?: string[]; items?: string[]; externalId?: string; occurrence?: string; allDay?: boolean; ownEmail?: string | null; declined?: boolean; solo?: boolean }
 export type CalendarSource = { id: string; name: string; source: string; color?: string }
 export { eventIds, matchesEvent } from '../shared/calendarIdentity'
 /** error: the Mac helper failed, so Yogurt can't tell (not the same as access turned off). unsupported: no calendar on this computer (Windows, Linux) */
@@ -139,11 +140,13 @@ export function parseEvents(raw: unknown, hidden: string[] = []): CalEvent[] {
       return name || email ? [{ name: name ?? email!, email }] : []
     }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || (a.email ?? '').localeCompare(b.email ?? ''))
     // Server IDs identify copies across calendars; recurring occurrences must keep their own times.
-    const identity = str(r.externalId), calendarId = str(r.calendarId)
+    const identity = str(r.externalId), calendarId = str(r.calendarId), item = str(r.item), occurrence = str(r.occurrence)
     const key = identity ? JSON.stringify([identity, start, end]) : id
     const copies = groups.get(key) ?? []
+    // a moved occurrence's id before it moved, and what a one-off event is wherever it moves (the helper's main.swift)
+    const aliases = Array.isArray(r.aliases) ? r.aliases.flatMap((a) => str(a) ?? []) : []
     copies.push({
-      id, ...(ownEmail ? { ownEmail } : {}), ...(r.declined === true ? { declined: true } : {}), ...(r.solo === true ? { solo: true } : {}), title: str(r.title) ?? '', start, end, attendees,
+      id, ...(aliases.length ? { aliases } : {}), ...(item ? { items: [item] } : {}), ...(identity ? { externalId: identity } : {}), ...(occurrence ? { occurrence } : {}), ...(ownEmail ? { ownEmail } : {}), ...(r.declined === true ? { declined: true } : {}), ...(r.solo === true ? { solo: true } : {}), ...(r.allDay === true ? { allDay: true } : {}), title: str(r.title) ?? '', start, end, attendees,
       url: meetingLink(str(r.url)) ?? meetingLink(str(r.conference)) ?? meetingLink(str(r.location)) ?? meetingLink(str(r.notes)),
       ...(calendarId ? { calendar: { id: calendarId, name: str(r.calendar) ?? '', source: str(r.calendarSource) ?? '' } } : {}),
     })
@@ -153,8 +156,9 @@ export function parseEvents(raw: unknown, hidden: string[] = []): CalEvent[] {
     const visible = copies.filter((e) => !e.calendar || !hidden.includes(e.calendar.id))
     const [event] = visible
     if (!event) return []
-    const aliases = [...new Set(copies.map((e) => e.id))].filter((id) => id !== event.id)
-    return [{ ...event, ...(aliases.length ? { aliases } : {}), ...(visible.some(copy => copy.declined) ? { declined: true } : {}) }]
+    const aliases = [...new Set(copies.flatMap(eventIds))].filter((id) => id !== event.id)
+    const items = [...new Set(copies.flatMap((e) => e.items ?? []))]
+    return [{ ...event, ...(aliases.length ? { aliases } : {}), ...(items.length ? { items } : {}), ...(visible.some(copy => copy.declined) ? { declined: true } : {}) }]
   })
 }
 

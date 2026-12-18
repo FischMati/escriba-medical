@@ -1,17 +1,23 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { RecorderContext } from '../src/renderer/src/recorder'
+import { RecordingReturn } from '../src/renderer/src/components/RecordingReturn'
 import { Ask } from '../src/renderer/src/components/Chat'
 import { NoteMenu } from '../src/renderer/src/components/NoteMenu'
 import { Note, ManualSummary } from '../src/renderer/src/screens/Note'
-import type { MeetingView, NoteView, SetupState } from '../src/shared/types'
+import type { MeetingView, NoteView, SetupState, WidgetView } from '../src/shared/types'
 
 // Run the note's effects and handlers without mounting editors, a browser, or capture.
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], refs: [] as { current: unknown }[],
   memos: [] as unknown[], effects: [] as { deps?: unknown[]; run: () => void | (() => void); cleanup?: () => void; pending: boolean }[],
   state: 0, ref: 0, memo: 0, effect: 0 }))
-vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
-  useContext: () => null,
+vi.mock('react', async original => {
+  const effect = (run: () => void | (() => void), deps?: unknown[]) => {
+    const i = hooks.effect++, prev = hooks.effects[i]
+    hooks.effects[i] = { run, deps, cleanup: prev?.cleanup, pending: !prev || !deps || deps.some((dep, index) => dep !== prev.deps?.[index]) }
+  }
+  return { ...await original<typeof import('react')>(), useContext: (context: unknown) => context === RecorderContext ? session : null,
   useState: (initial: unknown) => {
     const i = hooks.state++
     if (!(i in hooks.values)) hooks.values[i] = typeof initial === 'function' ? initial() : initial
@@ -19,14 +25,14 @@ vi.mock('react', async original => ({ ...await original<typeof import('react')>(
   },
   useRef: (initial: unknown) => hooks.refs[hooks.ref++] ?? (hooks.refs[hooks.ref - 1] = { current: initial }),
   useMemo: (make: () => unknown) => { const i = hooks.memo++; return hooks.memos[i] ?? (hooks.memos[i] = make()) },
-  useLayoutEffect: () => {},
-  useEffect: (run: () => void | (() => void), deps?: unknown[]) => {
-    const i = hooks.effect++, prev = hooks.effects[i]
-    hooks.effects[i] = { run, deps, cleanup: prev?.cleanup, pending: !prev || !deps || deps.some((dep, index) => dep !== prev.deps?.[index]) }
-  },
-}))
+  useLayoutEffect: effect, useEffect: effect,
+  }
+})
+vi.mock('react-dom', async original => ({ ...await original<typeof import('react-dom')>(), createPortal: (node: unknown) => node }))
 vi.mock('../src/renderer/src/motion', async original => ({ ...await original<typeof import('../src/renderer/src/motion')>(), useReducedMotion: () => true }))
 let meeting: MeetingView, notes: NoteView
+const session = { view: null as WidgetView | null, recording: false, stopped: undefined as { id: string; pointer: boolean } | undefined,
+  stop: (id: string, pointer: boolean) => { window.yogurt.meetings.stop(id); session.stopped = { id, pointer }; session.recording = false; return true } }
 let meetingChanged: () => void, notesChanged: (notes: NoteView) => void
 const setPaused = vi.fn()
 const resume = vi.fn(), consumed = vi.fn(), title = vi.fn(), source = vi.fn()
@@ -39,7 +45,10 @@ let tree: ReactNode
 const unmount = () => { hooks.effects.forEach(effect => effect.cleanup?.()); hooks.values = []; hooks.refs = []; hooks.memos = []; hooks.effects = [] }
 async function render() {
   hooks.state = 0; hooks.ref = 0; hooks.memo = 0; hooks.effect = 0
+  session.recording = meeting.state === 'recording' && session.stopped?.id !== meeting.id
+  session.view = meeting.state === 'recording' ? { kind: 'recording', meetingId: meeting.id, paused: meeting.paused, at: Date.now(), elapsedMs: 10_000 } as WidgetView : null
   tree = Note({ id: meeting.id, onTitleChange: title, onSource: source, onResumeRequested: requested })
+  if (session.view && session.recording) tree = [tree, RecordingReturn({ view: session.view, here: true, go: vi.fn(), stop: session.stop })]
   for (const effect of hooks.effects) if (effect.pending) {
     effect.cleanup?.()
     effect.cleanup = effect.run() || undefined
@@ -53,6 +62,8 @@ function find(node: ReactNode, id: string | typeof NoteMenu | typeof Ask | typeo
   return node.type === id || node.props.className === id || node.props.id === id || node.props['data-testid'] === id || node.props.testId === id ? node : find(node.props.children as ReactNode, id)
 }
 beforeEach(() => {
+  session.stopped = undefined
+  vi.stubGlobal('document', { getElementById: () => ({ nodeType: 1 }), dispatchEvent: vi.fn() })
   vi.clearAllMocks();meetingListeners.clear();meetingChanged=()=>meetingListeners.forEach(cb=>cb())
   meeting = { id: `resume-fixture-${++fixtureNumber}`, title: 'Resume fixture', startedAt: Date.now() - 60_000, endedAt: Date.now(), eventId: null, app: null, attendees: [], state: 'stopped', language: null, titleSource: 'calendar' }
   notes = { meetingId: meeting.id, mine: '', enhanced: null, edited: false, status: 'writing', draft: '', peopleChanged: false }
@@ -80,7 +91,7 @@ afterEach(() => { unmount(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 it('waits for the recording note to be visible before mounting the Ask dialog into it', async () => {
   meeting.state = 'recording'; requested = undefined
-  vi.stubGlobal('document', { dispatchEvent: vi.fn() })
+  vi.stubGlobal('document', { getElementById: () => ({ nodeType: 1 }), dispatchEvent: vi.fn() })
   await render(); await render()
   const area = {} as HTMLDivElement
   const ref = find(tree, 'note-reading-area')!.props.ref as { current: HTMLDivElement } | ((node: HTMLDivElement) => void)
@@ -93,14 +104,16 @@ it('waits for the recording note to be visible before mounting the Ask dialog in
   expect(find(tree, Ask)!.props.anchor).toBe(area)
 })
 
-it('tints the note wave purple while recording, grey on pause, and purple again on resume', async () => {
+it('keeps the note wave and elapsed time in the toolbar while pausing and resuming', async () => {
   meeting.state = 'recording'; requested = undefined
   await render(); await render()
-  expect(find(tree, 'note-wave')?.props).toMatchObject({ className: 'text-accent', paused: false, restOpacity: 0.7 })
+  expect(find(tree, 'note-wave')?.props).toMatchObject({ height: 16 })
+  expect(find(tree, 'note-elapsed')).toBeDefined()
   for (const paused of [true, false]) {
     meeting = { ...meeting, paused: paused || undefined }
     meetingChanged(); await render(); await render()
-    expect(find(tree, 'note-wave')?.props).toMatchObject({ className: paused ? 'text-muted' : 'text-accent', paused })
+    expect(!!find(tree, 'note-wave')?.props.paused).toBe(paused)
+    expect(find(tree, 'rec-bar')?.props['data-paused']).toBe(paused)
   }
 })
 
@@ -110,7 +123,7 @@ it.each(['note-notes-tab', 'note-transcript-toggle', 'note-summary-tab'])('prese
   resume.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ id: meeting.id }) }))
   await render(); await render()
   ;(find(tree, tab)!.props.onClick as (e: { detail: number }) => void)({ detail: 0 }); await render()
-  ;(find(tree, 'note-resume')!.props.onClick as () => void)()
+  ;(find(tree, 'note-resume')!.props.onPrimary as () => void)()
   await render()
   meeting = { ...meeting, state: 'recording', endedAt: null }; meetingChanged()
   await render(); await render()
@@ -129,7 +142,7 @@ it.each([undefined, 2 * 60_000, 30 * 60_000])('moves Resume at the later of Stop
   requested = undefined; notes.status = 'done'; notes.edited = true
   await render(); await render()
   vi.advanceTimersByTime(Math.max(10 * 60_000, eventLength ?? 0) - 1); await render()
-  expect(find(tree, 'note-resume')?.props['aria-label']).toBe('Resume recording')
+  expect(find(tree, 'note-resume')?.props.primaryLabel).toBe('Resume recording')
   expect(find(tree, NoteMenu)?.props.onResume).toBeUndefined()
   vi.advanceTimersByTime(1); await render()
   expect(find(tree, 'note-resume')).toBeUndefined()
@@ -192,13 +205,13 @@ it('waits through Stop before the summary starts and still asks before replacing
   await render(); await render()
   expect(consumed).not.toHaveBeenCalled()
   expect(find(tree, 'note-finishing')).toBeDefined()
-  expect(find(tree, 'note-resume')).toBeUndefined()
+  expect(find(tree, 'note-resume')?.props.primaryBusy).toBe(true)
   notesChanged({ ...notes, status: 'waiting' }); await render()
   expect(find(tree, 'note-finishing')).toBeUndefined()
   expect(find(tree, 'note-summary-tab')!.props['aria-describedby']).toBe('note-summary-phase')
   expect(find(tree, 'note-summary-phase')!.props.children).toBe('Preparing…')
   expect(find(tree, 'note-resume')!.props['aria-label']).toBe('Stop summarizing')
-  expect(find(tree, 'note-resume')!.props.disabled).toBe(false)
+  expect(find(tree, 'note-resume')!.props.disabled).toBeFalsy()
   notesChanged({ ...notes, status: 'writing' }); await render(); await render()
   expect(consumed).not.toHaveBeenCalled()
   notesChanged({ ...notes, status: 'done', edited: true }); await render(); await render()
@@ -253,7 +266,7 @@ it('can cancel summary preparation while the transcript is still processing', as
   await render(); await render()
   const stop = find(tree, 'note-resume')!
   expect(stop.props['aria-label']).toBe('Stop summarizing')
-  expect(stop.props.disabled).toBe(false)
+  expect(stop.props.disabled).toBeFalsy()
   ;(stop.props.onClick as () => void)()
   expect(stopSummary).toHaveBeenCalledExactlyOnceWith(meeting.id)
   notesChanged({ ...notes, status: 'stopped' }); await render()
@@ -266,15 +279,20 @@ it.each(['waiting', 'writing', 'failed', 'empty', 'stopped', 'done'] as const)('
   await render(); await render()
   const busy = status === 'waiting' || status === 'writing'
   const button = find(tree, 'note-resume')!
-  expect(button.props.disabled).toBe(false)
-  expect(button.props['aria-label']).toBe(busy ? 'Stop summarizing' : 'Resume recording')
-  expect(button.props['aria-busy']).toBeUndefined()
-  expect(button.props.className).toBe('ghost-btn note-resume-action')
-  expect(button.props.title).toBe(busy ? 'Stop summarizing' : 'Resume recording in this note')
-  const buttonHtml = renderToStaticMarkup(button)
-  expect(buttonHtml.includes('data-icon="Loader"')).toBe(busy)
-  expect(buttonHtml.includes('class="summary-stop-square"')).toBe(busy)
-  expect(buttonHtml.includes('data-icon="Mic"')).toBe(!busy)
+  if (busy) {
+    expect(button.props.disabled).toBeFalsy()
+    expect(button.props['aria-label']).toBe('Stop summarizing')
+    expect(button.props.className).toBe('ghost-btn note-resume-action')
+    expect(button.props.title).toBe('Stop summarizing')
+    const buttonHtml = renderToStaticMarkup(button)
+    expect(buttonHtml).toContain('data-icon="Loader"')
+    expect(buttonHtml).toContain('class="summary-stop-square"')
+  } else {
+    expect(button.props.primaryBusy).toBe(false)
+    expect(button.props.primaryLabel).toBe('Resume recording')
+    expect(button.props.primaryTitle).toBe('Resume recording in this note')
+    expect(button.props.onPrimary).toBeTypeOf('function')
+  }
   const summary = find(tree, 'note-summary-tab')!
   expect(summary.props['aria-label']).toBeUndefined()
   expect(summary.props.children).toContain('Summary')
@@ -283,13 +301,13 @@ it.each(['waiting', 'writing', 'failed', 'empty', 'stopped', 'done'] as const)('
   expect(phase?.props.hidden).toBe(busy ? true : undefined)
   expect(phase?.props.children).toBe(status === 'waiting' ? 'Preparing…' : status === 'writing' ? 'Writing the summary' : undefined)
   expect(renderToStaticMarkup(summary).includes('summary-writing-mark')).toBe(busy)
-  ;(button.props.onClick as () => void)()
+  ;((busy ? button.props.onClick : button.props.onPrimary) as () => void)()
   await render(); await render()
   if (busy) {
     expect(stopSummary).toHaveBeenCalledExactlyOnceWith(meeting.id)
     expect(resume).not.toHaveBeenCalled()
     notesChanged({ ...notes, status: 'stopped' }); await render()
-    expect(find(tree, 'note-resume')!.props['aria-label']).toBe('Resume recording')
+    expect(find(tree, 'note-resume')!.props.primaryLabel).toBe('Resume recording')
   } else {
     expect(resume).toHaveBeenCalledExactlyOnceWith(meeting.id)
     expect(stopSummary).not.toHaveBeenCalled()
@@ -347,7 +365,7 @@ it.each([false, true])('the note overflow shares header controls and finish hand
   expect(setPaused).toHaveBeenCalledExactlyOnceWith(meeting.id, !paused)
   expect(find(tree, 'note-pause')!.props.label).toBe(paused ? 'Pause recording' : 'Resume recording')
   expect(resume).not.toHaveBeenCalled()
-  actions.stop(false); await render()
+  actions.stop(false); await render(); await render()
   expect(window.yogurt.meetings.stop).toHaveBeenCalledExactlyOnceWith(meeting.id)
   expect(find(tree, 'note-finishing')).toBeDefined()
   expect(find(tree, NoteMenu)!.props.recordingActions).toBeUndefined()

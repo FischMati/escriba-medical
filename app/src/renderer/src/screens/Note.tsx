@@ -1,22 +1,24 @@
 import { useSessionStart } from '../escriba/SessionStart'
-import { PreCallStatus, PreparedRecording, usePreCall } from '../components/PreparedRecording'
+import { PreCallStatus } from '../escriba/PreCallStatus'
+import { StartRecording } from '../components/StartRecording'
+import { PreparedRecording, usePreCall } from '../components/PreparedRecording'
 import { InlineError, ReadError } from '../components/InlineError'
 import { TranscriptionControl, transcriptionNotice } from '../components/Transcription'
 import { incomingTranscriptOpen, transcriptionBusy } from '../../../shared/transcription'
 import { citationTargetIndex } from '../../../shared/citations'
 import { NoteReadingPane } from '../components/NoteReadingPane'
 import type { LibrarySource } from '../../../shared/types'
-import { flushSync } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { Loading } from '../components/Loading'
 import { LoadingContent } from '../components/LoadingContent'
-import { motion, usePopoverPresence, useReducedMotion } from '../motion'
+import { motion, useReducedMotion } from '../motion'
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useBoundaryTime } from '../dates'
 import { resumesNote } from '../../../shared/agendaNote'
 import { useScrollMemory } from '../useScrollMemory'
-import { Lock, RotateCcw, Trash2, Mic, Pause, Play, X, FileText } from '../components/Icons'
+import { Lock, RotateCcw, Trash2, X, FileText } from '../components/Icons'
 import { attendeeMembership } from '../../../shared/people'
-import type { MeetingView, NoteSaveResult, NoteSide, NoteView, SetupState, WidgetView } from '../../../shared/types'
+import type { MeetingView, NoteSaveResult, NoteSide, NoteView, SetupState } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 import { osWords } from '../keys'
 import { Modal, ModalClose } from '../components/Modal'
@@ -26,10 +28,8 @@ import { Editor } from '../components/Editor'
 import { mergeNoteView } from '../noteMerge'
 import { Transcript } from '../components/Transcript'
 import { Ask } from '../components/Chat'
-import { LevelBars } from '../components/LevelBars'
-import { RecordingTime } from '../components/RecordingTime'
-import { MicToggle, MicFeedback } from '../components/MicToggle'
-import { RecordingAction } from '../components/RecordingAction'
+import { RecorderContext } from '../recorder'
+import { MicFeedback } from '../components/MicToggle'
 import { useRecordingControls } from '../useRecordingControls'
 import { MedicalContext } from '../escriba/MedicalTools'
 import { ShareMenu } from '../components/ShareMenu'
@@ -44,15 +44,11 @@ import { SessionLink } from '../escriba/SessionDialog'
 import { OptimizeTitle } from '../escriba/OptimizeTitle'
 import { People } from '../components/People'
 import { NoteDate } from '../components/NoteDate'
-import { MicMenu } from '../components/MicMenu'
 import { SpokenMenu } from '../components/SpokenMenu'
 import { RecordingHint } from '../components/RecordingHint'
 import { FolderChip, FolderPicker, type FolderSuggestion } from '../components/FolderPicker'
 import { FolderName } from '../components/FolderDialogs'
-import { Swap } from '../components/Swap'
 import { StopIcon } from '../components/StopIcon'
-
-const RECORDING_CONTROL_TREATMENT: 'neutral-icons' | 'accent-icons' | 'word' = 'neutral-icons'
 
 /** A revision is dirty until main acknowledges it; failed text also remains there across navigation/reload. */
 function useAutosave(id: string, side: NoteSide, text: string, saved?: NoteSaveResult) {
@@ -87,7 +83,13 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const [retryingStop, setRetryingStop] = useState(false)
   const [starting, setStarting] = useState(false)
   const preCall = usePreCall(id)
+  const session = useContext(RecorderContext)
+  const [pageActions, setPageActions] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => { setPageActions(document.getElementById('workspace-note-actions')) }, [])
   const [stopRequested, setFinishing] = useState(false)
+  const [previousStop, setPreviousStop] = useState(session?.stopped)
+  // A resume request can arrive in the same render as the toolbar Stop.
+  const stoppingNow = session?.stopped?.id === id && previousStop !== session.stopped
   const [startFailed, setStartFailed] = useState(false)
   const [resumeConfirm, setResumeConfirm] = useState(false)
   const [resumeFailed, setResumeFailed] = useState(false)
@@ -131,7 +133,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const waitingForTranscript = !!m?.transcriptionDeferred && !!m.transcriptionPending
   const manualSummary = !!m?.summaryManual && !m.transcriptionPending && (hasTranscript || !!notes?.mine.trim())
   const hasEnhanced = m?.id === id && m.state !== 'prepared' && m.state !== 'recording' && !!notes && (notes.status !== 'idle' || manualSummary)
-  const finishing = stopRequested && !hasEnhanced
+  const finishing = (stopRequested || stoppingNow) && !hasEnhanced
   const summaryPending = notes?.status === 'waiting' || notes?.status === 'writing'
   // Reduced motion selects Summary in the very render that first exposes its tab.
   const instantSummary = finishRequested && hasEnhanced && !waitingForTranscript && reducedMotion
@@ -168,7 +170,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const current = useRef<NoteView | undefined>(undefined)
   const changeMine = useRef<(md: string) => void>(() => {})
   /** what the recorder has to say right now (a hint, a hiccup), shown under the note too */
-  const [recorder, setRecorder] = useState<WidgetView | null>(null)
+  const recorder = session?.view?.meetingId === id ? session.view : null
   const hint = recorder?.note
   const sourceDone = useRef<number | undefined>(undefined)
   useEffect(() => {
@@ -186,18 +188,15 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     const next = await controls.togglePause()
     if (next) setM(next)
   }
-  const stopRecording = (pointer: boolean) => {
-    if (!controls.stop()) return
-    requestFinish(true); picked.current = true; setView('mine'); setFinishing(true); setTabPointer(pointer)
-  }
+  const stopRecording = (pointer: boolean) => { session?.stop(id, pointer) }
+  // Only a Stop while this page is mounted should move it to the summary.
   useEffect(() => {
-    let current = true, updated = false
-    setRecorder(null)
-    const take = (v: WidgetView | null) => setRecorder(v && v.meetingId === id ? v : null)
-    const off = window.yogurt.widget.onState(v => { updated = true; take(v) })
-    void window.yogurt.widget.state().then(v => { if (current && !updated) take(v) })
-    return () => { current = false; off() }
-  }, [id])
+    const stopped = session?.stopped
+    if (previousStop === stopped) return
+    setPreviousStop(stopped)
+    if (stopped?.id !== id) return
+    requestFinish(true); picked.current = true; setView('mine'); setFinishing(true); setTabPointer(stopped.pointer)
+  }, [id, session?.stopped, previousStop])
 
   useEffect(() => {
     let version = 0
@@ -303,17 +302,16 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const recent = useBoundaryTime(resumeUntil) < resumeUntil
   const finished = !!m && !incomingTranscriptOpen(m.source) && (m.state === 'stopped' || m.state === 'done') && !finishing && !m.stopSavePending && m.trashedAt == null
   const resumable = !received && finished && resumesNote(m) && !transcriptionBusy(m.transcriptionState)
-  const headerAction = finished && summaryPending ? 'stop' : resumable && recent ? 'resume' : false
-  const actionPresence = usePopoverPresence(headerAction, !reducedMotion, 150)
+  const stoppedHere = session?.stopped?.id === id
+  const stoppingHere = stoppedHere && (m?.state === 'recording' || finishing || m?.stopSavePending)
+  const headerResume = !session?.recording && !summaryPending && ((resumable && recent) || (stoppingHere && !received && m?.trashedAt == null))
   const readFailed = meetingReadFailed || notesReadFailed
-  if (!m || !notes) return readFailed ? <ReadError testId="note-read-error" retry={retryRead} /> : <LoadingContent pending skeleton={<Loading layout="note" />} className="loading-note-frame" />
+  if (!m || !notes) return <><StartRecording newNote />{readFailed ? <ReadError testId="note-read-error" retry={retryRead} /> : <LoadingContent pending skeleton={<Loading layout="note" />} className="loading-note-frame" />}</>
   const recording = m.state === 'recording'
   /** in the Trash: it can be read and restored, not recorded into */
   const trashed = m.trashedAt != null
   const minutes = m.endedAt ? Math.max(1, Math.round((m.durationMs ?? (m.endedAt - m.startedAt)) / 60_000)) : null
   const shown = hasEnhanced ? view : 'mine'
-  const stopAction = actionPresence.value === 'stop'
-  const resumeLabel = stopAction ? t('Stop summarizing') : t('Resume recording')
 
   const pick = (v: 'mine' | 'enhanced') => { picked.current = true; setView(v); mineSave.flush(); enhancedSave.flush() }
   const pickPrimary = (next: 'transcript' | 'notes', pointer = false) => {
@@ -422,13 +420,18 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
           <ModalClose data-dialog-cancel data-testid="resume-cancel" className="workspace-button">{t('Cancel')}</ModalClose>
         </div>
       </Modal>}
-      <div data-testid="note-topbar" className="note-topbar no-drag fixed end-4 top-[10px] z-[60]">
-          <NoteMenu key={id} onDivide={medical && finished ? () => medical.open({ kind: 'division', id }) : undefined} recordingActions={recording && !finishing ? { paused: !!m.paused, busy: pausing, pause: () => { void togglePause() }, stop: stopRecording } : undefined} onResume={resumable && !recent ? () => void resumeRecording() : undefined} resumeDisabled={starting || summaryPending}
+      {pageActions && createPortal(<div data-testid="note-topbar" className="note-header-actions no-drag">
+          <NoteMenu key={id} onDivide={medical && finished ? () => medical.open({ kind: 'division', id }) : undefined} recordingActions={recording && !finishing ? { paused: !!m.paused, busy: pausing, pause: () => { void togglePause() }, stop: stopRecording } : undefined} onResume={resumable && !headerResume && !session?.recording ? () => void resumeRecording() : undefined} resumeDisabled={starting || summaryPending}
             transcription={{reason:transcriptReason,run:()=>void runTranscript(true)}} generation={generation} hasSummary={hasSummary} edited={notes.edited || editedHere} rewriteOpen={rewriteOpen} setRewriteOpen={setRewriteOpen}
             onWriteAgain={(note) => { if (!generation || generation.reason) return; pickPrimary('notes'); pick('enhanced'); void writeAgain(note) }} recording={recording} savePending={m.stopSavePending} trashed={trashed} onRename={() => setRenaming(true)} onDelete={() => { void saveAll().then((saved) => { if (!saved) return; if (trashed) setDeleting(true); else void moveToTrash(id, `/note/${id}`) }) }}
             folders={(close) => <FolderPicker testId="note-menu-folders" meetingId={id} onNew={() => { close(); setNamingFolder(true) }} />} />
-      </div>
-      <div data-state={m.state} className="note-layout relative flex min-w-0 flex-1 flex-col" data-tab-pointer={tabPointer}>
+      </div>, pageActions)}
+      {headerResume ? <StartRecording testId="note-resume" primaryBusy={starting || summarizing || !!stoppingHere} primaryLabel={starting ? t('Preparing…') : t('Resume recording')}
+        primaryTitle={t('Resume recording in this note')} onPrimary={() => { void resumeRecording() }} />
+        : m.state === 'prepared' && !trashed ? <PreparedRecording state={preCall} starting={starting} onStart={() => { void startPrepared() }}
+          onCancel={() => { void window.yogurt.preCall.cancel(id).then(() => toasts.add({ type: 'info', title: t('Recording won’t start automatically.'), data: { testId: 'pre-call-cancelled' } })).catch(() => setStartFailed(true)) }} />
+        : <StartRecording newNote />}
+      <div data-testid="note-state" data-state={m.state} data-paused={!!m.paused} className="note-layout relative flex min-w-0 flex-1 flex-col" data-tab-pointer={tabPointer}>
         <header className="note-header note-page-width">
           <div className="medical-title-row">
             <Title id={id} title={m.title} editing={renaming} onEdit={setRenaming} />
@@ -441,36 +444,10 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
               {medical ? !trashed && <SessionLink id={id} state={m.source === 'escriba-live' ? 'receiving' : m.state} /> : <People m={m} />}
               <FolderChip meetingId={id} onNew={() => setNamingFolder(true)} suggestion={folderSuggestion} />
             </div>
-            <div data-testid={recording ? 'rec-bar' : 'note-bar'} className="note-header-actions">
-              <div className="note-recorder-controls">
-                {recording && !finishing && <>
-                  <LevelBars height={14} testId="note-wave" paused={!!m.paused} restOpacity={0.7} className={m.paused ? 'text-muted' : 'text-accent'} />
-                  <RecordingTime view={recorder} />
-                </>}
-                <div data-testid="note-state" data-state={m.state} data-paused={!!m.paused} className="note-recording-group" data-treatment={RECORDING_CONTROL_TREATMENT} data-recording={recording && !finishing} role="group" aria-label={recording ? m.paused ? t('Paused') : t('Recording') : t('Meeting controls')}>
-                  {recording && !finishing && <>
-                    <MicToggle id={id} state={recorder?.micState} paused={!!m.paused || recorder?.kind !== 'recording' || recorder.meetingId !== id} />
-                    <RecordingAction data-testid="note-pause" disabled={pausing} onClick={() => { void togglePause() }}
-                      label={m.paused ? t('Resume recording') : t('Pause recording')} className="note-record-action note-pause-action">
-                      <Swap show={m.paused ? 'play' : 'pause'} options={{ pause: <Pause className="flex-none" size={14} fill="currentColor" strokeWidth={0} />, play: <Play className="flex-none" size={14} fill="currentColor" strokeWidth={0} /> }} />
-                    </RecordingAction>
-                    <RecordingAction data-testid="note-stop" onClick={e => stopRecording(e.detail > 0)} label={t('Stop recording')} className="note-record-action note-finish-action">
-                      <span className="note-stop-label">{t('Stop')}</span>
-                    </RecordingAction>
-                  </>}
-                  {finishing && <span data-testid="note-finishing" role="status" className="note-finishing">{t('Stopping…')}</span>}
-                  {finished && <div className="note-resume-slot" data-resume={t('Resume recording')} data-stop={t('Stop summarizing')}>
-                    {actionPresence.value && <button data-testid="note-resume" {...actionPresence.props} disabled={starting && !stopAction}
-                      onClick={() => { if (stopAction) void window.yogurt.notes.stop(id).catch(console.error); else void resumeRecording() }}
-                      aria-label={resumeLabel} className="ghost-btn note-resume-action" title={stopAction ? resumeLabel : t('Resume recording in this note')}>
-                      {stopAction ? <StopIcon /> : <Mic className="flex-none" size={14} aria-hidden="true" />}
-                      {starting && !stopAction ? t('Preparing…') : resumeLabel}
-                    </button>}
-                  </div>}
-                  {m.state === 'prepared' && !trashed && <PreparedRecording state={preCall} starting={starting} onStart={() => { void startPrepared() }}
-                    onCancel={() => { void window.yogurt.preCall.cancel(id).catch(() => setStartFailed(true)) }} />}
-                </div>
-              </div>
+            <div data-testid="note-bar" className="note-header-actions">
+              {finishing && <span data-testid="note-finishing" role="status" className="note-finishing">{t('Stopping…')}</span>}
+              {finished && summaryPending && <div className="note-resume-slot"><button data-testid="note-resume" aria-label={t('Stop summarizing')} title={t('Stop summarizing')} className="ghost-btn note-resume-action"
+                onClick={() => void window.yogurt.notes.stop(id).catch(console.error)}><StopIcon /><span>{t('Stop summarizing')}</span></button></div>}
               {transcribing&&<TranscriptionControl state={m.transcriptionState!} onStop={()=>void window.yogurt.transcript.stop(id).catch(()=>toasts.add({title:t("Yogurt couldn't transcribe this file.")}))}/>}
               <ShareMenu id={id} shown={shown} status={notes.status} hasEnhanced={notes.enhanced != null} beforeUse={saveAll} />
             </div>
@@ -567,7 +544,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
           {recording && hint && <RecordingHint hint={hint} />}
           <div className="note-footer-bar">
           <div className="note-status pointer-events-auto flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-            {(recording || m.state === 'prepared') && <><MicMenu recording={recording} paused={recording && m.paused} /><SpokenMenu /><span aria-hidden="true">·</span></>}
+            {(recording || m.state === 'prepared') && <><SpokenMenu /><span aria-hidden="true">·</span></>}
             {saveStatus !== 'failed' && <>
               <p data-testid="note-save-status" data-state={saveStatus} role="status" className="flex items-center gap-1.5">
                 <Lock size={10} aria-hidden="true" />

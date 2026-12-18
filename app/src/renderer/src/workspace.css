@@ -11,9 +11,7 @@
 .workspace-sidebar-toggle { position:absolute;left:88px;top:13px;-webkit-app-region:no-drag; }
 .workspace:dir(rtl) .workspace-window-bar { width:var(--window-bar-min); }
 /* the note's More button sits in the title bar beside the window's own buttons, so on the left in RTL, clear of them */
-.workspace:dir(rtl) .note-topbar { left:calc(var(--window-bar-min) + 8px);right:auto; }
 .workspace:dir(rtl).sidebar-collapsed .workspace-toolbar { left:0;right:0;padding-left:var(--window-bar-min);padding-right:24px; }
-.workspace:dir(rtl).sidebar-collapsed .workspace-toolbar[data-note=true] { padding-left:calc(var(--window-bar-min) + 61px); }
 .workspace [hidden] { display:none!important; }
 .workspace-sidebar { --sidebar-resize-line:color-mix(in srgb,var(--line) 84%,black);z-index:2;position:absolute;inset-block:52px 0;inset-inline-start:0;display:flex;flex-direction:column;background:transparent;border-inline-end:1px solid transparent; }
 .workspace-sidebar::after { content:"";position:absolute;inset-block:0;inset-inline-end:-1px;width:1px;background:var(--line);pointer-events:none; }
@@ -158,11 +156,7 @@ button.workspace-search:active,.workspace-nav:active,.workspace-folder-toggle:ac
 .workspace-content { position:relative;z-index:1;contain:layout;flex:1;min-width:0;height:100%;background:var(--reading-surface);container-type:inline-size; }
 .workspace-content>.bg-bg,.workspace-content .document-main { background:transparent; }
 .document-body { padding-inline:clamp(20px,calc(10cqw - 42px),48px); }
-.workspace-toolbar { position:absolute;inset-inline:0;top:0;height:52px;z-index:50;display:flex;align-items:center;padding:0 24px;border-bottom:1px solid var(--line);background:transparent; }
-.workspace-toolbar[data-note=true] { padding-inline-end:185px; }
-/* Match the 30px controls centred above the title bar's bottom hairline. */
-.note-topbar { top:calc((52px - 1px - 30px) / 2); }
-.note-topbar > div > button { width:30px;height:30px; }
+.workspace-toolbar { container:recorder-bar / inline-size;position:absolute;inset-inline:0;top:0;height:52px;z-index:50;display:flex;align-items:center;padding:0 24px;border-bottom:1px solid var(--line);background:transparent; }
 .workspace-breadcrumb { display:flex;gap:9px;align-items:center;min-width:0;color:var(--muted);font-size:13px;white-space:nowrap; }
 .workspace-breadcrumb>svg { flex:none; }
 .workspace-breadcrumb>[aria-current] { color:var(--ink);font-weight:500;overflow:hidden;text-overflow:ellipsis; }
@@ -173,34 +167,30 @@ button.workspace-search:active,.workspace-nav:active,.workspace-folder-toggle:ac
 .workspace[data-sidebar-motion=true] .workspace-toolbar { transition:padding-inline-start 200ms cubic-bezier(.22,1,.36,1); }
 .workspace button:focus-visible { outline:2px solid var(--focus);outline-offset:2px; }
 .workspace-button.primary { background-color:var(--primary);background-image:linear-gradient(180deg,#FFFFFF14,transparent 55%,#0000000A);border-color:#00000014;color:var(--primary-ink);box-shadow:inset 0 1px 0 #FFFFFF29,0 1px 2px #00000024; }
-.workspace-button.primary:hover:not(:disabled) { background-color:var(--primary-hover); }
-.workspace-button.primary:active:not(:disabled) { background-image:none;box-shadow:inset 0 1px 2px #00000033; }
+.recording-chevron[data-pressed]:not(:disabled),.workspace-button.primary:hover:not(:disabled) { background-color:var(--primary-hover); }
+.workspace-button.primary:active:not(:disabled):not(:where(.recording-split *)) { background-image:none;box-shadow:inset 0 1px 2px #00000033; }
 .recording-split { display:flex;min-width:0;max-width:min(100%,276px); }
 .recording-main { flex:0 1 auto;min-width:0; }
 .recording-main>svg { flex:none; }
-.recording-label { min-width:0;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.recording-label { position:relative;display:grid;min-width:0;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums; }
+.recording-label-text { overflow:hidden;text-overflow:ellipsis; }
+.recording-label-leaving { position:absolute;inset-inline-start:0;inset-block-start:.5em;max-width:100%;pointer-events:none; }
+#workspace-actions[data-label-swap] .recording-label-text { inline-size:max-content;max-width:200px; }
 .recording-split[data-split=true] .recording-main { border-start-end-radius:0;border-end-end-radius:0;border-inline-end:0; }
 .workspace-button.primary.recording-chevron { flex:none;width:28px;padding:0;border-start-start-radius:0;border-end-start-radius:0;border-inline-start:1px solid #FFFFFF26; }
-.recording-menu { width:276px;max-width:var(--available-width);max-height:var(--available-height);overflow-y:auto;border:1px solid var(--line); }
+.recording-menu { width:276px; }
 .recording-meeting-copy { flex:1;min-width:0; }
-.recording-meeting-copy>span,.recording-meeting-copy>small { display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-.recording-meeting-copy>small,.recording-timing { color:var(--muted);font-size:10px;line-height:16px;font-weight:400; }
+.recording-meeting-copy>span { display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.recording-timing { color:var(--muted);font-size:10px;line-height:16px;font-weight:400; }
 .recording-timing { flex:none; }
-.recording-menu-separator { height:1px;margin:4px 0;background:var(--line); }
 
-.workspace-toolbar[data-recording-return=true] { gap:16px;padding-inline-end:17px; }
-.workspace-toolbar[data-recording-return=true][data-note=true] { padding-inline-end:62px; }
-.workspace-toolbar[data-recording-return=true] .workspace-breadcrumb { flex:1;overflow:hidden; }
 .workspace-recording-link { position:relative;flex:none;display:flex;align-items:center;justify-content:center;gap:9px;min-width:86px;height:30px;padding:0 12px;border:1px solid color-mix(in srgb,var(--primary) 82%,black);border-radius:9px;background:linear-gradient(180deg,#FFFFFF14,transparent 65%,#0000000A),var(--primary);color:var(--primary-ink);box-shadow:inset 0 1px 0 #FFFFFF33,0 1px 3px #00000026;font-size:12px;font-weight:500;white-space:nowrap;transition:box-shadow var(--dur-micro) ease; }
 .recording-return-time { font-variant-numeric:tabular-nums;min-width:32px;text-align:center; }
 .workspace-recording-link:hover { filter:brightness(1.06);box-shadow:inset 0 1px 0 #FFFFFF40,0 2px 5px #00000033; }
 .workspace-recording-link:active { filter:brightness(.96);box-shadow:inset 0 1px 3px #00000033; }
-.recording-return-icon { width:15px;height:16px; }
-.swap.recording-return-icon>[data-on] { transform:none;filter:none;transition:none; }
-@media (prefers-reduced-motion:no-preference) {
-  .swap.recording-return-icon>[data-on] { transition:opacity var(--dur-micro) var(--ease-out); }
-}
-.workspace:dir(rtl) .workspace-toolbar[data-recording-return=true][data-note=true] { padding-left:calc(var(--window-bar-min) + 61px); }
+.recording-return-icon { display:inline-flex;flex:none;justify-content:end;inline-size:15px;height:16px;overflow:clip;overflow-clip-margin:2px;
+  transition:inline-size var(--dur-base) var(--ease-out),margin-inline-start var(--dur-base) var(--ease-out),opacity var(--dur-base) var(--ease-out); }
+.workspace-recorder[data-paused=true] .recording-return-icon { inline-size:0;margin-inline-start:-9px;opacity:0; }
 .native-home { --agenda-size:270px;--agenda-track:var(--agenda-size);height:100%;padding-top:52px;display:grid;grid-template-columns:minmax(0,1fr) var(--agenda-track);min-height:0; }
 .native-home[data-agenda-open=false] { --agenda-track:0px; }
 .home-agenda-panel { min-width:0;min-height:0;overflow:clip; }
@@ -208,19 +198,85 @@ button.workspace-search:active,.workspace-nav:active,.workspace-folder-toggle:ac
 @media (prefers-reduced-motion:no-preference) {
   .native-home[data-agenda-motion=true] { transition:grid-template-columns 200ms cubic-bezier(.22,1,.36,1),grid-template-rows 200ms cubic-bezier(.22,1,.36,1); }
 }
-.workspace-toolbar-actions { flex:none; }
+.workspace-toolbar-actions { display:flex;align-items:center;gap:8px;flex:none; }
 .workspace-toolbar-actions:has(.recording-split) { flex:0 1 auto;min-width:0;max-width:276px; }
-.workspace-toolbar:has(.recording-split) .workspace-breadcrumb { min-width:100px; }
 .workspace-toolbar-actions:empty { display:none; }
-.workspace-toolbar:has(.workspace-toolbar-actions:not(:empty)) { gap:16px;padding-inline-end:17px; }
+.workspace-toolbar:has(.workspace-toolbar-actions:not(:empty)) { gap:12px;padding-inline-end:17px; }
 .workspace-toolbar:has(.workspace-toolbar-actions:not(:empty)) .workspace-breadcrumb { flex:1;overflow:hidden; }
 .workspace:dir(rtl) .workspace-toolbar:has(.workspace-toolbar-actions:not(:empty)) { padding-inline-end:calc(var(--window-bar-min) + 8px); }
 /* Reserve space for the status and More, truncating labels in a narrow window. */
 .workspace-toolbar:has(.notes-download-status) { gap:10px;padding-inline-end:17px; }
 .workspace-toolbar:has(.notes-download-status) .workspace-breadcrumb { flex:1;overflow:hidden; }
-.workspace-toolbar[data-note=true]:has(.notes-download-status) { padding-inline-end:62px; }
 .workspace:dir(rtl) .workspace-toolbar:has(.notes-download-status) { padding-inline-end:calc(var(--window-bar-min) + 8px); }
-.workspace:dir(rtl) .workspace-toolbar[data-note=true]:has(.notes-download-status) { padding-inline-end:calc(var(--window-bar-min) + 61px); }
+/* Only entering/leaving the distinct live recorder uses a whole-control handoff. */
+#workspace-actions { position:relative;isolation:isolate; }
+#workspace-actions>.recorder-leaving { position:absolute;inset-block-start:0;inset-inline-end:0;z-index:-1;max-width:none;pointer-events:none; }
+#workspace-actions[data-recorder-swap] { justify-content:flex-end;transition:inline-size var(--dur-base) var(--ease-out);animation:recorder-cut var(--dur-base); }
+/* Let the longer label disappear before its ground narrows. */
+#workspace-actions[data-recorder-swap=in],.workspace-toolbar:has(#workspace-note-actions[data-toolbar-swap]) #workspace-actions[data-recorder-swap] { transition-duration:var(--dur-micro);transition-delay:60ms; }
+#workspace-actions[data-recorder-swap]>* { flex:none;max-width:none; }
+/* A mounted control under the pointer must keep its resting colors until the handoff ends. */
+#workspace-actions[data-recorder-swap]>.workspace-recorder:not(.recorder-leaving) :is(.recorder-open,.note-record-action) { transition:none; }
+@keyframes recorder-cut { from,to { clip-path:path("M6 -8H9999V38H6V30A6 6 0 0 1 0 24V6A6 6 0 0 1 6 0Z"); } }
+#workspace-actions[data-recorder-swap=in]>:not(.recorder-leaving) { animation:recorder-arrive var(--dur-base) var(--ease-out) backwards; }
+#workspace-actions[data-recorder-swap=in]>.recorder-leaving { transition:opacity var(--dur-micro) var(--ease-out) 60ms; }
+#workspace-actions[data-recorder-swap=out]>.recorder-leaving { z-index:1;clip-path:inset(0 0 0 calc(0px - var(--recorder-reach,0px)));transition:opacity var(--dur-base) var(--ease-out); }
+:is(#workspace-actions[data-recorder-swap=in]>:not(.recorder-leaving),#workspace-actions[data-recorder-swap=out]>.recorder-leaving)>.recording-main { position:relative; }
+:is(#workspace-actions[data-recorder-swap=in]>:not(.recorder-leaving),#workspace-actions[data-recorder-swap=out]>.recorder-leaving).workspace-recorder::before,
+:is(#workspace-actions[data-recorder-swap=in]>:not(.recorder-leaving),#workspace-actions[data-recorder-swap=out]>.recorder-leaving)>.recording-main::before {
+  content:'';position:absolute;inset:-1px calc(100% - 9px) -1px calc(0px - var(--recorder-reach,0px));border:inherit;border-inline-width:0;
+  border-radius:6px 0 0 6px;background:inherit;box-shadow:inherit;clip-path:inset(0 round 6px 0 0 6px);opacity:0;animation:recorder-ground var(--dur-base);
+}
+@keyframes recorder-ground { from,to { opacity:1; } }
+#workspace-actions[data-recorder-swap]>:not(.recorder-leaving)>.recording-main:focus-visible { animation:recorder-ring var(--dur-base); }
+@keyframes recorder-ring { from,to { outline-color:transparent; } }
+@keyframes recorder-arrive { from { opacity:var(--recorder-from,0); } }
+#workspace-actions:dir(rtl)[data-recorder-swap] { animation-name:recorder-cut-rtl; }
+@keyframes recorder-cut-rtl { from,to { clip-path:shape(from calc(100% - 6px) -8px,hline to -9999px,vline to 38px,hline to calc(100% - 6px),vline to 30px,arc to 100% 24px of 6px ccw,vline to 6px,arc to calc(100% - 6px) 0px of 6px ccw,close); } }
+#workspace-actions:dir(rtl)[data-recorder-swap=out]>.recorder-leaving { clip-path:inset(0 calc(0px - var(--recorder-reach,0px)) 0 0); }
+:is(#workspace-actions:dir(rtl)[data-recorder-swap=in]>:not(.recorder-leaving),#workspace-actions:dir(rtl)[data-recorder-swap=out]>.recorder-leaving).workspace-recorder::before,
+:is(#workspace-actions:dir(rtl)[data-recorder-swap=in]>:not(.recorder-leaving),#workspace-actions:dir(rtl)[data-recorder-swap=out]>.recorder-leaving)>.recording-main::before {
+  inset-inline:calc(0px - var(--recorder-reach,0px)) calc(100% - 9px);border-radius:0 6px 6px 0;clip-path:inset(0 round 0 6px 6px 0);
+}
+#workspace-note-actions { position:relative; }
+#workspace-note-actions[data-toolbar-swap] { flex:none;justify-content:flex-end;overflow:clip;transition:inline-size var(--dur-micro) var(--ease-out) 60ms,margin-inline-start var(--dur-micro) var(--ease-out) 60ms; }
+#workspace-note-actions[data-toolbar-swap]>.note-header-actions { flex:none; }
+#workspace-note-actions>.toolbar-leaving { position:absolute;inset-inline-end:0;pointer-events:none; }
+/* Share's 12px text inset balances the 12px gap before Record; keep every hit area. */
+#workspace-note-actions .note-header-actions { flex-wrap:nowrap;gap:0; }
+#workspace-note-actions:has(>[data-testid=trash-empty]) { flex:0 1 auto;min-width:44px; }
+#workspace-note-actions>[data-testid=trash-empty] { flex:0 1 auto;min-width:44px; }
+.workspace-recorder { min-width:0;padding:0;gap:0;cursor:default;transition:none; }
+.workspace-recorder:is(:hover,:active) { filter:none;box-shadow:inset 0 1px 0 #FFFFFF33,0 1px 3px #00000026; }
+.recorder-open { display:flex;align-items:center;align-self:stretch;gap:9px;padding-inline:12px 10px;border-start-start-radius:8px;border-end-start-radius:8px; }
+.recorder-open[aria-current] { cursor:default; }
+.workspace-recorder .note-recording-group[data-recording=true] { height:100%;min-height:0;border:0;border-radius:0;background:none; }
+.workspace-recorder .note-recording-group .note-record-action { border-inline-start:1px solid #FFFFFF26;color:var(--primary-ink); }
+.workspace-recorder .note-recording-group :is(.note-mic-action,.note-finish-action) { border-radius:0; }
+.workspace-recorder .note-record-action:is(:hover,:active):not(:disabled):not(:where(#workspace-actions[data-recorder-swap] *)),.recorder-open:hover:not([aria-current]):not(:where(#workspace-actions[data-recorder-swap] *)) { background:var(--primary-hover);color:var(--primary-ink); }
+.workspace-recorder .note-record-action:active:not(:disabled):not(:where(#workspace-actions[data-recorder-swap] *)),.recorder-open:active:not([aria-current]):not(:where(#workspace-actions[data-recorder-swap] *)) { background:color-mix(in srgb,var(--primary) 82%,black); }
+.workspace-recorder .note-record-action[aria-pressed=true] { background:#FFFFFF26;color:var(--primary-ink); }
+.recorder-mic-menu { position:relative;display:flex;height:100%; }
+/* Menu focus guards may be siblings: the last cell is selected by name, never by position. */
+.workspace-recorder .note-recording-group .recorder-choices { width:28px;padding:0;border-start-end-radius:8px;border-end-end-radius:8px; }
+.workspace-recorder :is(.recorder-open,.note-record-action):focus-visible { outline:2px solid var(--primary-ink);outline-offset:-2px; }
+.recorder-mic-notice { display:block;width:260px;font-size:12px;font-weight:500;white-space:normal;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--float);box-shadow:var(--shadow); }
+@container recorder-bar (width < 388px) {
+  .workspace-recorder .recording-return-time { display:none; }
+  /* Keep flat bars when the timer is hidden, so the first cell is never empty. */
+  .workspace-recorder[data-paused=true] .recording-return-icon { inline-size:15px;margin-inline-start:0;opacity:1; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .workspace-recorder,.recording-return-icon,.workspace-recorder .swap>* { transition:none; }
+}
+@container recorder-bar (width < 364px) {
+  .workspace-breadcrumb { display:none; }
+  #workspace-note-actions { position:relative; }
+#workspace-note-actions>.toolbar-leaving { position:absolute;inset-inline-end:0;pointer-events:none; }
+#workspace-note-actions .note-header-actions { gap:6px; }
+  #workspace-note-actions [data-testid=share-button] { width:28px;padding:0; }
+  #workspace-note-actions [data-testid=share-button]>span { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
+}
 .native-library { position:relative;padding:29px 26px 30px;min-width:0;overflow:auto; }
 /* Pinning the sidebar can cross the narrow-pane breakpoint without resizing the window. */
 .native-home>.native-library { padding-top:29px; }
@@ -368,18 +424,28 @@ button.workspace-search:active,.workspace-nav:active,.workspace-folder-toggle:ac
 .trash-actions { display:flex;gap:4px; }
 /* A docked control raises the stack by its actual footprint, including wrapped text and warnings. */
 .app-toast-viewport {
-  position:fixed;inset-inline-end:20px;
-  bottom:max(20px,12px + max(anchor(--note-footer top,0px),anchor(--ask-composer top,0px),anchor(--transcript-player top,0px)));
-  width:340px;max-width:calc(100% - 40px);z-index:90;outline:none;pointer-events:none;
+  position:fixed;inset-inline-end:24px;
+  bottom:max(20px,12px + max(anchor(--note-footer top,0px),anchor(--note-ask top,0px),anchor(--ask-composer top,0px),anchor(--transcript-player top,0px)));
+  width:420px;max-width:calc(100% - 48px);z-index:102;outline:none;pointer-events:none;
 }
 .chat-panel:not([aria-modal=true]) .app-toast-viewport { z-index:0; }
 [data-beside-ask] .app-toast-viewport { inset-inline-end:calc(anchor(--docked-ask start) + 12px);bottom:anchor(--docked-ask bottom); }
-.app-toast { position:absolute;inset-block-end:0;inset-inline:0;width:100%;height:var(--toast-frontmost-height,var(--toast-height));border:1px solid var(--line);border-radius:11px;background:var(--float);color:var(--ink);box-shadow:0 8px 24px #0000001F,0 1px 3px #00000014;pointer-events:auto;outline:none;--gap:10px;z-index:calc(100 - var(--toast-index,0)); }
+.app-toast { position:absolute;inset-block-end:0;inset-inline-end:0;width:364px;max-width:100%;height:var(--toast-frontmost-height,var(--toast-height));border:1px solid var(--line);border-radius:12px;background:var(--float);color:var(--ink);box-shadow:var(--shadow);pointer-events:auto;outline:none;--gap:12px;z-index:calc(100 - var(--toast-index,0)); }
 .app-toast[data-expanded] { height:var(--toast-height); }
 .app-toast[data-limited] { opacity:0; }
-.app-toast-content { display:flex;align-items:center;gap:12px;padding-block:12px;padding-inline:16px 10px;overflow:hidden; }
+/* The icon adds 24px to the short card; descriptions get enough width for long locale titles. */
+.app-toast:has(.app-toast-description) { width:420px; }
+.app-toast-content { display:flex;flex-wrap:wrap;align-items:center;column-gap:12px;row-gap:8px;min-height:54px;padding-block:12px;padding-inline:40px 50px;overflow:hidden; }
 .app-toast-content[data-behind]:not([data-expanded]) { opacity:0; }
-.app-toast-title { min-width:0;flex:1;font-size:13px;line-height:19px;font-weight:500; }
+/* Intrinsic text width moves the action below a wrapped message without measuring the card. */
+.app-toast-message { min-width:0;flex:1 1 auto;width:max-content;max-width:100%; }
+.app-toast-message:has(.app-toast-description) { flex-basis:100%; }
+.app-toast-title { min-width:0;font-size:13px;line-height:19px;font-weight:500;overflow-wrap:anywhere; }
+.app-toast-description { margin-block-start:4px;font-size:13px;line-height:19px;font-weight:400;color:var(--muted);overflow-wrap:anywhere; }
+.app-toast-status { position:absolute;inset-inline-start:16px;inset-block-start:19px;color:var(--ink); }
+.app-toast-content:has(.app-toast-description)>.app-toast-status { inset-block-start:14px; }
+.app-toast-content>.workspace-button { flex:none;margin-inline-start:auto;border-color:transparent;background:transparent; }
+.app-toast-content>.workspace-icon { position:absolute;inset-block-start:12px;inset-inline-end:10px; }
 .app-toast button:focus-visible { outline:2px solid var(--focus);outline-offset:2px; }
 
 /* The cited passage remains selectable text and keeps the same line boxes in every state. */
@@ -693,7 +759,6 @@ button.workspace-search:active,.workspace-nav:active,.workspace-folder-toggle:ac
 :root[data-chrome=overlay] .workspace { --window-bar-min:calc(56px + var(--controls-start));--chrome-glass:var(--chrome); }
 :root[data-chrome=overlay] .workspace-sidebar-toggle { left:calc(14px + var(--controls-start));top:12px; }
 :root[data-chrome=overlay] .workspace-toolbar { right:var(--controls-end); }
-:root[data-chrome=overlay] .workspace:dir(ltr) .note-topbar { right:calc(16px + var(--controls-end)); }
 /* In RTL the gap already clears part of the native inset, including during collapse. */
 :root[data-chrome=overlay] .workspace:dir(rtl) .workspace-toolbar { right:max(0px,calc(var(--controls-end) - (100vw - 100cqw))); }
 
@@ -738,8 +803,8 @@ button.workspace-search:active,.workspace-nav:active,.workspace-folder-toggle:ac
 
 .note-reading-frame[data-resetting=true] .note-reading-clip { visibility:hidden; }
 .workspace-button.primary { transition:background-color var(--dur-micro) ease,color var(--dur-micro) ease,box-shadow var(--dur-micro) ease,transform var(--dur-micro) var(--ease-out); }
-.workspace-button.primary:active:not(:disabled) { transform:scale(.97); }
-@media (prefers-reduced-motion:reduce) { .workspace-button.primary { transition:none; } .workspace-button.primary:active:not(:disabled) { transform:none; } }
+.workspace-button.primary:active:not(:disabled):not(:where(.recording-split *)) { transform:scale(.97); }
+@media (prefers-reduced-motion:reduce) { .workspace-button.primary { transition:none; } .workspace-button.primary:active:not(:disabled):not(:where(.recording-split *)) { transform:none; } }
 
 .workspace-corner { display:flex;align-items:center;min-height:var(--workspace-footer-height);border-top:0;padding-top:1px;margin-top:9px;margin-inline:calc(-1 * var(--sidebar-inset));padding-inline:calc(var(--sidebar-inset) + var(--nav-inset) - 6px); }
 .workspace-icon.corner-trigger { position:relative;width:28px;height:28px;flex:none;display:grid;place-items:center; }

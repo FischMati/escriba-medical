@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import { isEncryptedDb } from '../src/escriba/encryptedDb'
+import { loadEscribaBridge } from '../src/escriba/bridge'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { cp, mkdtemp, rm } from 'node:fs/promises'
@@ -22,6 +25,36 @@ const dirs: string[] = []
 const stores: Store[] = []
 beforeEach(() => vi.resetAllMocks())
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'yogurt-backup-')); dirs.push(d); return d }
+// The same backup suite is run against SQLite and SQLCipher. In the latter
+// case the product can export only completed, authenticated audio tracks.
+let testVault = false
+async function recordingFixture(store: Store, dir: string, files: Record<string, string>) {
+  const encrypted = isEncryptedDb(store.db)
+  const bridge = encrypted ? loadEscribaBridge() : null
+  if (bridge) {
+    vi.stubEnv('ESCRIBA_TEST_DEVICE_SECRET', randomUUID())
+    vi.stubEnv('ESCRIBA_FAST_KDF_FOR_TESTS', '1')
+    vi.stubEnv('YOGURT_FAKE', '1')
+    await bridge.vaultCreate(tmp(), 'Prueba', randomUUID())
+    testVault = true
+  }
+  for (const [name, content] of Object.entries(files)) {
+    const file = join(dir, name)
+    writeFileSync(file, content)
+    if (bridge) await bridge.encryptAudioFile(file, file + '.enc', name.split('.').at(-1)!, true)
+  }
+  return {
+    encrypted,
+    read(folder: string, name: string) {
+      const file = join(folder, name)
+      if (!bridge) return readFileSync(file, 'utf8')
+      expect(existsSync(file)).toBe(false)
+      const sealed = file + '.enc'
+      expect(readFileSync(sealed).includes(Buffer.from(files[name]))).toBe(false)
+      return Buffer.from(bridge.decryptAudioRange(sealed, 0, bridge.audioEncMeta(sealed).plainSize - 1)).toString()
+    },
+  }
+}
 function fresh(): Store {
   const s = openStore(join(tmp(), 'yogurt.db'))
   stores.push(s)
@@ -29,6 +62,8 @@ function fresh(): Store {
 }
 afterEach(() => {
   stores.splice(0).forEach((s) => s.close())
+  if (testVault) { loadEscribaBridge().vaultLock(); testVault = false }
+  vi.unstubAllEnvs()
   // Fault tests deliberately leave temporary directories behind when cleanup is denied.
   for (const [path] of vi.mocked(rm).mock.calls) rmSync(path, { recursive: true, force: true })
   dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true }))
@@ -298,7 +333,7 @@ describe('backup file', { timeout: 60_000 }, () => {
     const a = fresh(), aDir = tmp()
     const m = fill(a, 'Weekly sync', 'budget')
     mkdirSync(join(aDir, m.id), { recursive: true })
-    writeFileSync(join(aDir, m.id, 'me.m4a'), 'my voice')
+    const audio = await recordingFixture(a, join(aDir, m.id), { 'me.m4a': 'my voice' })
     mkdirSync(join(aDir, m.id, 'original'))
     writeFileSync(join(aDir, m.id, 'original', 'me-source-hash.m4a'), 'retained full-quality voice')
     writeFileSync(join(aDir, m.id, 'them.live.f32'), 'a scratch copy')
@@ -309,14 +344,17 @@ describe('backup file', { timeout: 60_000 }, () => {
     await unpack(out, look)
     expect(JSON.parse(readFileSync(join(look, 'manifest.json'), 'utf8'))).toEqual({ format: BACKUP_FORMAT, app: '1.2.3', createdAt: 42, meetings: 1 })
     expect(existsSync(join(look, 'yogurt.db'))).toBe(true)
-    expect(readFileSync(join(look, 'meetings', m.id, 'me.m4a'), 'utf8')).toBe('my voice')
+    expect(audio.read(join(look, 'meetings', m.id), 'me.m4a')).toBe('my voice')
     expect(existsSync(join(look, 'meetings', m.id, 'them.live.f32'))).toBe(false)
 
     const b = fresh(), bDir = tmp()
     expect(await importBackup({ db: b.db, meetingsDir: bDir, zip: out })).toEqual({ ok: true, added: 1, skipped: 0 })
     expect(b.meeting(m.id)?.title).toBe('Weekly sync')
-    expect(readFileSync(join(bDir, m.id, 'me.m4a'), 'utf8')).toBe('my voice')
-    expect(readFileSync(join(bDir, m.id, 'original', 'me-source-hash.m4a'), 'utf8')).toBe('retained full-quality voice')
+    expect(audio.read(join(bDir, m.id), 'me.m4a')).toBe('my voice')
+    if (audio.encrypted) {
+      expect(existsSync(join(look, 'meetings', m.id, 'original'))).toBe(false)
+      expect(existsSync(join(bDir, m.id, 'original'))).toBe(false)
+    } else expect(readFileSync(join(bDir, m.id, 'original', 'me-source-hash.m4a'), 'utf8')).toBe('retained full-quality voice')
     expect(await importBackup({ db: b.db, meetingsDir: bDir, zip: out })).toEqual({ ok: true, added: 0, skipped: 1 })
   })
 
@@ -328,17 +366,19 @@ describe('backup file', { timeout: 60_000 }, () => {
     const a = fresh(), aDir = tmp()
     const m = fill(a, 'Équipe 会議', 'budget')
     mkdirSync(join(aDir, m.id), { recursive: true })
-    writeFileSync(join(aDir, m.id, 'me.ogg'), 'opus voice')
+    const audio = await recordingFixture(a, join(aDir, m.id), { 'me.ogg': 'opus voice', 'them.m4a': 'aac voice' })
     writeFileSync(join(aDir, m.id, 'them.1.ogg'), 'opus part')
-    writeFileSync(join(aDir, m.id, 'them.m4a'), 'aac voice')
     cross()
     const out = join(tmp(), 'Yogurt backup.zip')
     await exportBackup({ db: a.db, meetingsDir: aDir, out, appVersion: '1', now: 1 })
     const b = fresh(), bDir = tmp()
     expect(await importBackup({ db: b.db, meetingsDir: bDir, zip: out })).toEqual({ ok: true, added: 1, skipped: 0 })
     expect(b.meeting(m.id)?.title).toBe('Équipe 会議')
-    expect(readdirSync(join(bDir, m.id)).sort()).toEqual(['me.ogg', 'them.1.ogg', 'them.m4a'])
-    expect(readFileSync(join(bDir, m.id, 'me.ogg'), 'utf8')).toBe('opus voice')
+    expect(readdirSync(join(bDir, m.id)).sort()).toEqual(audio.encrypted
+      ? ['me.ogg.enc', 'them.m4a.enc']
+      : ['me.ogg', 'them.1.ogg', 'them.m4a'])
+    expect(audio.read(join(bDir, m.id), 'me.ogg')).toBe('opus voice')
+    expect(audio.read(join(bDir, m.id), 'them.m4a')).toBe('aac voice')
   })
 
   it('leaves meetings in the Trash out of a backup, their rows and their recordings', async () => {

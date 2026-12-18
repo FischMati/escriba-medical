@@ -12,19 +12,44 @@ test('the mic picker lists the mics, switches the live recording, remembers the 
   try {
     const page = await app.firstWindow()
     await expect(page.getByTestId('home')).toBeVisible()
+
+    // The Record menu uses the same saved choice before a recording starts.
+    await page.getByTestId('recording-choices').click()
+    const recordMenu = page.getByRole('menu', { name: 'Record', exact: true })
+    await expect(recordMenu.getByRole('menuitem').last()).toHaveAttribute('data-testid', 'recording-mic-choice')
+    await page.getByTestId('recording-mic-choice').click()
+    const submenu = page.getByTestId('recording-mic-menu')
+    const auto = submenu.getByRole('menuitemradio').first()
+    await expect(auto).toContainText('Auto')
+    await expect(auto.locator('[title]')).toHaveAttribute('title', 'MacBook Pro Microphone')
+    await expect(auto).toHaveAttribute('aria-checked', 'true')
+    const yeti = submenu.getByRole('menuitemradio', { name: 'Yeti Stereo Microphone', exact: true })
+    await yeti.click()
+    await expect(yeti).toHaveAttribute('aria-checked', 'true')
+    await expect(recordMenu).toBeVisible()
+    await expect.poll(async () => (await page.evaluate(() => window.yogurt.audio.mics())).choice).toBe('fake-yeti')
+    expect(JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8')).mic).toBe('fake-yeti')
+    await auto.click()
+    await expect(auto).toHaveAttribute('aria-checked', 'true')
+    await expect.poll(async () => (await page.evaluate(() => window.yogurt.audio.mics())).choice).toBeNull()
+    await page.keyboard.press('Escape')
+    await expect(submenu).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(recordMenu).toHaveCount(0)
+
     await page.locator('#workspace-actions').getByRole('button', { name: 'Record', exact: true }).click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
     const id = (await page.evaluate(() => window.yogurt.nav.current())).slice('/note/'.length)
     const chip = page.getByTestId('rec-mic-chip')
     await expect(page.getByTestId('rec-mic')).toHaveText('MacBook Pro Microphone')
 
-    // Auto first, with the Mac's own mic under it, then every mic; the one in use is checked
+    // Auto first, with the Mac's own mic in its tooltip, then every mic; the one in use is checked
     await chip.click()
     const menu = page.getByTestId('mic-menu')
     await expect(menu).toBeVisible()
     await expect(page.getByTestId('mic-auto')).toContainText('Auto')
-    await expect(page.getByTestId('mic-auto-name')).toHaveText('MacBook Pro Microphone')
-    await expect(page.getByTestId('mic-auto-info')).toHaveAttribute('title', 'Uses the microphone your Mac is set to')
+    await expect(page.getByTestId('mic-auto').locator('[title]')).toHaveAttribute('title', 'MacBook Pro Microphone')
+    await expect(page.getByTestId('mic-auto-info')).toHaveCount(0)
     await expect(page.getByTestId('mic-option')).toHaveText(['MacBook Pro Microphone', 'Yeti Stereo Microphone', 'iPhone Microphone'])
     await expect(page.getByTestId('mic-auto')).toHaveAttribute('aria-checked', 'true')
 

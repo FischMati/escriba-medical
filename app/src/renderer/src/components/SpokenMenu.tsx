@@ -3,18 +3,40 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Languages } from './Icons'
 import { WHISPER_LANGUAGES, pickableLanguages, spokenLanguageName, type Spoken } from '../../../shared/spoken'
 import { language, t } from '../../../shared/i18n'
+import { retryToast, toasts } from './TrashToast'
 
 /** the spoken language picked (none until it is read), and how to pick another: saved, and heard from the next words on */
-export function useSpoken(): readonly [Spoken | undefined, (v: Spoken) => void] {
+export function useSpoken(): readonly [Spoken | undefined, (v: Spoken) => Promise<boolean>] {
   const [spoken, setSpoken] = useState<Spoken>()
+  const revision = useRef(0)
+  const saving = useRef(false)
   useEffect(() => {
     // the note's menu and Settings both change it: read again when the window comes back
-    const load = () => void window.yogurt.settings.get().then((p) => setSpoken(p.spoken)).catch(() => {})
+    const load = async () => {
+      if (saving.current) return
+      const request = ++revision.current
+      try {
+        const prefs = await window.yogurt.settings.get()
+        if (request === revision.current) { setSpoken(prefs.spoken); toasts.close('spoken-read-error') }
+      } catch { if (request === revision.current) retryToast('spoken-read-error', t("Couldn't load the spoken language."), 'spoken-read-retry', load) }
+    }
     load()
     window.addEventListener('focus', load)
-    return () => window.removeEventListener('focus', load)
+    return () => { revision.current++; window.removeEventListener('focus', load) }
   }, [])
-  return [spoken, (v) => { setSpoken(v); void window.yogurt.settings.setSpoken(v).catch(() => {}) }]
+  const pick = async (v: Spoken): Promise<boolean> => {
+    const request = ++revision.current
+    saving.current = true
+    try {
+      await window.yogurt.settings.setSpoken(v)
+      if (request === revision.current) { setSpoken(v); toasts.close('spoken-save-error') }
+      return true
+    } catch {
+      if (request === revision.current) retryToast('spoken-save-error', t("Couldn't change the spoken language."), 'spoken-save-retry', async () => { await pick(v) })
+      return false
+    } finally { if (request === revision.current) saving.current = false }
+  }
+  return [spoken, pick]
 }
 
 /** the spoken language under the note's bar, beside the mic */

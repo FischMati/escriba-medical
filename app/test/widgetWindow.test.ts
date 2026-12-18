@@ -40,6 +40,9 @@ vi.mock('electron', () => ({
     setBounds(bounds: any) { this.bounds = bounds }
     setAlwaysOnTop = vi.fn()
     setVisibleOnAllWorkspaces = vi.fn()
+    // Electron keeps this flag through level and Space changes; only this call changes it
+    hiddenInMissionControl = false
+    setHiddenInMissionControl = vi.fn((hidden: boolean) => { this.hiddenInMissionControl = hidden })
     setIgnoreMouseEvents = vi.fn()
     isDestroyed() { return this.dead }
     isVisible() { return false }
@@ -77,6 +80,7 @@ const send = (channel: string, ...args: unknown[]) => state.handlers.get(channel
 let win: any
 const open = vi.fn()
 const stop = vi.fn()
+const onScreenChanged = vi.fn()
 let indicator: RecordingIndicator
 let notch: DisplayNotch | null
 let foreground: boolean
@@ -88,10 +92,10 @@ beforeEach(async () => {
   vi.stubEnv('YOGURT_BACKGROUND', '0')
   vi.resetModules(); state.handlers.clear(); state.windows.length = 0
   state.notifications.length = 0; state.fake = false; state.stopPending = false; state.supported = true
-  state.finished.mockReset().mockResolvedValue(); open.mockReset(); stop.mockReset()
+  state.finished.mockReset().mockResolvedValue(); open.mockReset(); stop.mockReset(); onScreenChanged.mockReset()
   const { createWidget } = await import('../src/main/widget')
   indicator = 'pill'; notch = null; foreground = false
-  widget = createWidget({ open, stop, foreground: () => foreground, platform: 'darwin', recordingIndicator: () => indicator, notch: () => notch })
+  widget = createWidget({ open, stop, foreground: () => foreground, platform: 'darwin', recordingIndicator: () => indicator, notch: () => notch, onScreenChanged })
   state.start!({ id: 'meeting', title: 'Review', startedAt: 0 })
   win = state.windows[0]
 })
@@ -389,8 +393,8 @@ describe('finished meeting notifications', () => {
   it('uses the existing save warning and does not notify again when Retry succeeds', async () => {
     state.stopPending = true
     finish(); await Promise.resolve()
-    expect(widget.snapshot().notice?.title).toBe('Recording stopped. Open Yogurt to finish saving.')
-    expect(widget.snapshot().view?.note?.text).toBe('Recording stopped. Open Yogurt to finish saving.')
+    expect(widget.snapshot().notice?.title).toBe('Recording stopped. Open Escriba Medical to finish saving.')
+    expect(widget.snapshot().view?.note?.text).toBe('Recording stopped. Open Escriba Medical to finish saving.')
     state.stopPending = false; state.change!(stopped)
     await Promise.resolve()
     expect(state.notifications).toHaveLength(1)
@@ -458,13 +462,45 @@ it('hides an expanded pill immediately and keeps the note recording and warning 
   indicator = 'off'; widget.visibilityChanged()
   expect(hide).toHaveBeenCalled()
   state.recording!({ t: 'warn', code: 'falling-behind' })
-  expect(widget.snapshot()).toMatchObject({ visible: false, view: { kind: 'recording', note: { text: 'Yogurt is falling behind. Some lines may be missing.' } } })
+  expect(widget.snapshot()).toMatchObject({ visible: false, view: { kind: 'recording', note: { text: 'Escriba Medical is falling behind. Some lines may be missing.' } } })
   expect(win.webContents.send).toHaveBeenCalledWith('widget:reset')
   expect(show).not.toHaveBeenCalled()
   expect(state.notifications).toHaveLength(0)
   indicator = 'pill'; widget.visibilityChanged()
   expect(widget.snapshot().visible).toBe(true)
   expect(show).toHaveBeenCalledOnce()
+})
+
+describe('on screen, for the menu bar’s timer (Y593: one live timer)', () => {
+  it('a pill counts once painted, and not while paused, behind Yogurt, set to Off, or stopped; each change is reported once', () => {
+    expect(widget.onScreen()).toBe(false) // shown, but its window waits for the first paint
+    send('widget:surface', { x: 0, y: 0, width: 79, height: 42, radius: 10 })
+    expect(widget.onScreen()).toBe(true)
+    expect(onScreenChanged).toHaveBeenCalledTimes(1)
+    widget.visibilityChanged()
+    expect(onScreenChanged).toHaveBeenCalledTimes(1)
+    state.recording!({ t: 'paused', meetingId: 'meeting', paused: true, at: 100 })
+    expect(widget.onScreen()).toBe(false) // the pill hides while paused
+    state.recording!({ t: 'paused', meetingId: 'meeting', paused: false, at: 200 })
+    expect(widget.onScreen()).toBe(true)
+    foreground = true; widget.visibilityChanged()
+    expect(widget.onScreen()).toBe(false)
+    foreground = false; indicator = 'off'; widget.visibilityChanged()
+    expect(widget.onScreen()).toBe(false)
+    indicator = 'pill'; widget.visibilityChanged()
+    expect(widget.onScreen()).toBe(true)
+    expect(onScreenChanged).toHaveBeenCalledTimes(5)
+    state.stop!({ id: 'meeting' })
+    expect(widget.onScreen()).toBe(false)
+    expect(onScreenChanged).toHaveBeenCalledTimes(6)
+  })
+  it('clicking the pill to open the note takes it off screen at once', () => {
+    send('widget:surface', { x: 0, y: 0, width: 79, height: 42, radius: 10 })
+    onScreenChanged.mockClear()
+    send('widget:open')
+    expect(widget.onScreen()).toBe(false)
+    expect(onScreenChanged).toHaveBeenCalledOnce()
+  })
 })
 
 describe('the MacBook notch during a background recording', () => {
@@ -521,6 +557,28 @@ describe('the MacBook notch during a background recording', () => {
     expect(widget.snapshot()).toMatchObject({ visible: true, view: { meetingId: 'sample', paused: true, elapsedMs: 97_000 }, workArea: builtIn.workArea })
   })
 
+  it('is on screen for the menu bar while paused; with the lid closed the pill stands in and hides while paused', async () => {
+    send('widget:surface', { ...layout().pill, radius: 12, notch: true })
+    state.recording!({ t: 'paused', meetingId: 'sample', paused: true, at: Date.now() })
+    expect(widget.onScreen()).toBe(true)
+    state.displays = [primary, other]; notch = null
+    state.displayEvents.get('display-removed')!()
+    expect(widget.onScreen()).toBe(false)
+    state.displays.push(builtIn); notch = measured
+    state.displayEvents.get('display-added')!()
+    send('widget:surface', { ...layout().pill, radius: 12, notch: true })
+    expect(widget.onScreen()).toBe(true)
+    // finishing after stop keeps the notch, then it closes
+    state.recording!({ t: 'paused', meetingId: 'sample', paused: false, at: Date.now() })
+    let finish!: () => void
+    state.finished.mockReturnValue(new Promise<void>(resolve => { finish = resolve }))
+    state.stop!({ id: 'sample' })
+    onScreenChanged.mockClear()
+    finish(); await Promise.resolve()
+    expect(widget.onScreen()).toBe(false)
+    expect(onScreenChanged).toHaveBeenCalledOnce()
+  })
+
   it('follows the built-in screen when an external primary display disconnects and reconnects', () => {
     const cameraX = () => win.getBounds().x + layout().notch!.x
     state.displays = [display(1, 0, 0, 1728, 1117), other]
@@ -544,6 +602,19 @@ describe('the MacBook notch during a background recording', () => {
     expect(win.getBounds()).toEqual(frame)
   })
 
+  it('stays out of Mission Control as the notch and as the pill, in the same window', () => {
+    expect(win.setAlwaysOnTop).toHaveBeenLastCalledWith(true, 'status', 1)
+    expect(win.hiddenInMissionControl).toBe(true)
+    indicator = 'pill'; widget.visibilityChanged()
+    expect(win.setAlwaysOnTop).toHaveBeenLastCalledWith(true, 'floating', 0)
+    expect(win.hiddenInMissionControl).toBe(true)
+    indicator = 'notch'; widget.visibilityChanged()
+    expect(win.setAlwaysOnTop).toHaveBeenLastCalledWith(true, 'status', 1)
+    expect(win.hiddenInMissionControl).toBe(true)
+    expect(win.setHiddenInMissionControl).not.toHaveBeenCalledWith(false)
+    expect(state.windows.at(-1)).toBe(win)
+  })
+
   it('keeps the notch at the screen edge when a full-screen app hides and restores the menu bar', () => {
     expect(win.setAlwaysOnTop).toHaveBeenLastCalledWith(true, 'status', 1)
     expect(win.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, expect.objectContaining({ visibleOnFullScreen: true }))
@@ -561,10 +632,10 @@ describe('the MacBook notch during a background recording', () => {
 
   it('keeps hit testing, mute, pause and finalization on the same recording', async () => {
     const shape = { ...layout().pill, radius: 12, notch: true }
-    expect(shape.width).toBe(39 + 185 + 74)
+    expect(shape.width).toBe(39 + 185 + 39)
     send('widget:surface', shape)
     expect(widget.snapshot().bounds?.width).toBe(shape.width)
-    for (const [offset, ignored] of [[measured.left - 40, true], [measured.left - 38, false], [measured.right + 73, false], [measured.right + 75, true]] as const) {
+    for (const [offset, ignored] of [[measured.left - 40, true], [measured.left - 38, false], [measured.right + 38, false], [measured.right + 40, true]] as const) {
       state.cursor = { x: builtIn.bounds.x + offset, y: builtIn.bounds.y + 8 }; widget.visibilityChanged()
       expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(ignored, { forward: true })
     }

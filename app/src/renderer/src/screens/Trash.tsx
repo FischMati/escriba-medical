@@ -29,7 +29,7 @@ export function Trash({ open }: { open: (id: string) => void }) {
   const [deleting, setDeleting] = useState<MeetingCard>()
   const [emptying, setEmptying] = useState(false)
   const [actions, setActions] = useState<HTMLElement | null>(null)
-  useLayoutEffect(() => { setActions(document.getElementById('workspace-actions')) }, [])
+  useLayoutEffect(() => { setActions(document.getElementById('workspace-note-actions')) }, [])
   const sequence = useRef(0)
   const reload = useCallback(() => {
     const mine = ++sequence.current
