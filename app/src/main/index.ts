@@ -310,7 +310,7 @@ const speedFile = () => join(userDataDir(), 'speech-speed.json')
 
 /** What this computer can do (fake mode can pretend with YOGURT_FAKE_PLATFORM): Windows and Linux read their calendar from a calendar link */
 const platform = platformOf(process.platform, process.env)
-const caps = capabilities(platform)
+const caps = capabilities(platform, process.env)
 setCalendarSupported(caps.calendar)
 // the call apps yogurt-system names on this computer (fake mode's helper speaks in a Mac's ids)
 useCallApps(isFake() ? 'darwin' : process.platform)

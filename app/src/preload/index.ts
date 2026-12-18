@@ -14,7 +14,7 @@ const api: YogurtApi = {
   platform: process.platform,
   os: platformOf(process.platform, process.env),
   capabilities: {
-    ...capabilities(platformOf(process.platform, process.env)),
+    ...capabilities(platformOf(process.platform, process.env), process.env),
     mcp: process.env.ESCRIBA_ENABLE_MCP === '1',
     autoExport: process.env.ESCRIBA_ENABLE_AUTO_EXPORT === '1',
     companion: process.env.ESCRIBA_ENABLE_COMPANION === '1',

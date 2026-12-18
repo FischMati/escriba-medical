@@ -19,6 +19,7 @@ La instalación, el desarrollo, las pruebas y la compilación también preparan 
 ## Modificar o actualizar el grabador
 
 - Editá el grabador en el Core. Los archivos que figuran en el bloque generado de `.gitignore` son entradas de compilación. Si tienen cambios manuales, la preparación se detiene sin sobrescribirlos.
+- Conservá la referencia `@source` al submódulo en `app/src/renderer/src/styles.css`. Tailwind omite los archivos generados que figuran en `.gitignore`. Para comprobar los colores de la barra y los estados del micrófono, ejecutá las pruebas de `e2e/widget.spec.ts` después de compilar.
 - Mantené en la aplicación los adaptadores y los recursos del producto. No agregues las copias generadas con `git add -f`.
 - Para cambiar la revisión, seguí la [guía del Core](https://github.com/FischMati/escriba-core#actualizar-una-aplicaci%C3%B3n). Probá las dos aplicaciones y registrá el gitlink y la lista de archivos de `.gitignore` juntos.
 

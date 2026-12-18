@@ -29,10 +29,12 @@ export type Capabilities = {
   mediaPause: boolean
 }
 
-export function capabilities(platform: string): Capabilities {
+export function capabilities(platform: string, env?: Record<string, string | undefined>): Capabilities {
   const mac = platform === 'darwin'
   // Escriba desactiva calendario y Granola sin borrar módulos upstream; conserva detección de llamadas y nombres.
-  return { calendar: false, calendarLink: false, granola: false, callNames: mac || platform === 'linux' || platform === 'win32', permissionPrompts: mac, mediaPause: mac }
+  // Only tests that inject synthetic events can exercise the shared agenda controls.
+  const calendar = env?.YOGURT_FAKE === '1' && env.YOGURT_FAKE_CALENDAR === 'granted'
+  return { calendar, calendarLink: false, granola: false, callNames: mac || platform === 'linux' || platform === 'win32', permissionPrompts: mac, mediaPause: mac }
 }
 
 /** permission kinds Windows has a Settings page for (main/permissions.ts WINDOWS_SETTINGS has their links) */

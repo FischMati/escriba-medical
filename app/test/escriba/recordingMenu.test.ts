@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { createRecordingMenu } from '../../src/escriba/recordingMenu'
+import { capabilities } from '../../src/shared/platform'
 import type { CalEvent } from '../../src/main/calendar'
 
 const event: CalEvent = { id: 'scheduled', title: 'Synthetic event', start: 20, end: 120, attendees: [], url: ' https://example.test/join ' }
@@ -92,4 +93,14 @@ it.each(['close', 'replace'])('invalidates even an in-flight calendar read on %s
   expect(await result).toBeUndefined()
   expect(actions.begin).not.toHaveBeenCalled()
   expect(actions.join).not.toHaveBeenCalled()
+})
+
+it('keeps the Medical calendar off outside the explicit synthetic agenda fixture', () => {
+  const granted = { YOGURT_FAKE_CALENDAR: 'granted' }
+  for (const os of ['darwin', 'win32', 'linux']) {
+    expect(capabilities(os).calendar).toBe(false)
+    expect(capabilities(os, granted).calendar).toBe(false)
+    expect(capabilities(os, { YOGURT_FAKE: '1' }).calendar).toBe(false)
+    expect(capabilities(os, { YOGURT_FAKE: '1', ...granted })).toMatchObject({ calendar: true, calendarLink: false })
+  }
 })

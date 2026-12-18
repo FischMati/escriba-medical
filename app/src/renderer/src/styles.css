@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* The generated recording components are gitignored, so scan their pinned source explicitly. */
+@source "../../../../vendor/escriba-core/app/src/renderer/src";
 @custom-variant focus-visible (&:is([data-focus-ring],:focus-visible:where(:not([data-quiet-focus]))));
 
 :root {

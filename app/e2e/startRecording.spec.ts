@@ -3,9 +3,10 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-async function launch() {
+async function launch(withAgenda = false) {
   const app = await electron.launch({ args: [join(import.meta.dirname, '../out/main/index.js')], env: {
-    ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: mkdtempSync(join(tmpdir(), 'yogurt-start-')),
+    ...process.env, YOGURT_FAKE: '1', ...(withAgenda && { YOGURT_FAKE_CALENDAR: 'granted' }),
+    YOGURT_USER_DATA: mkdtempSync(join(tmpdir(), 'yogurt-start-')),
   } })
   const page = await app.firstWindow()
   await expect(page.getByTestId('home')).toBeVisible()
@@ -53,7 +54,7 @@ test('Medical checks stale Resume requests and returns from a tray recording to 
 
 test('a live event resumes the same note from the title bar and menu, keeping the edited-summary safeguard', async () => {
   test.setTimeout(90_000)
-  const { app, page } = await launch()
+  const { app, page } = await launch(true)
   try {
     const now = await page.evaluate(() => { const date = new Date(); date.setHours(12, 0, 0, 0); return +date })
     await page.clock.setFixedTime(now)
@@ -227,7 +228,7 @@ test('an active recording replaces start actions and a raced start identifies th
 })
 
 test('localized recording actions leave room for a long folder title at the smallest window width', async () => {
-  const { app, page } = await launch()
+  const { app, page } = await launch(true)
   try {
     const folder = await folderPage(page)
     const title = 'Planning the next release and reviewing open questions '.repeat(4).trim()
@@ -256,7 +257,7 @@ test('localized recording actions leave room for a long folder title at the smal
       }).toBeGreaterThanOrEqual(12)
       const split = (await page.locator('.recording-split').boundingBox())!
       expect(split.width).toBeLessThanOrEqual(276)
-      expect(await action.locator('.recording-label').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+      expect(await action.locator('.recording-label-text:not(.recording-label-leaving)').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
       await expect(action).toHaveAttribute('title', new RegExp(title.trim()))
       const button = split
       expect(button.x).toBeGreaterThanOrEqual(locale === 'ar' ? 132 : 0)
@@ -267,7 +268,7 @@ test('localized recording actions leave room for a long folder title at the smal
 })
 
 test('two live meetings open the title-bar menu; arrows, Enter and Escape choose or dismiss it', async () => {
-  const { app, page } = await launch()
+  const { app, page } = await launch(true)
   try {
     const now = await page.evaluate(() => { const date = new Date(); date.setHours(12, 0, 0, 0); return +date })
     await page.clock.setFixedTime(now)
@@ -283,16 +284,16 @@ test('two live meetings open the title-bar menu; arrows, Enter and Escape choose
     await page.reload()
     const action = page.getByTestId('new-note')
     const menu = page.getByRole('menu', { name: 'Record', exact: true })
-    await expect(action).toHaveText('Take notes · 2 now')
+    await expect(action).toHaveText('Record')
     await expect(page.getByTestId('event-start')).toHaveCount(0)
-    await action.click()
+    await page.getByTestId('recording-choices').click()
     await expect(menu).toBeVisible()
     await expect(page.getByTestId('note-state')).toHaveCount(0)
-    await expect(menu.getByTestId('recording-meeting')).toHaveText(['Planning reviewRobin ValeNow', 'Project reviewNow', 'Release reviewin 8 min'])
+    await expect(menu.getByTestId('recording-meeting')).toHaveText(['Planning reviewNow', 'Project reviewNow', 'Release reviewin 8 min'])
     await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
-    await expect(action).toBeFocused()
-    await action.press('ArrowDown')
+    await expect(page.getByTestId('recording-choices')).toBeFocused()
+    await page.getByTestId('recording-choices').press('ArrowDown')
     await expect(menu.getByTestId('recording-meeting').first()).toBeFocused()
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
@@ -307,6 +308,8 @@ test('two live meetings open the title-bar menu; arrows, Enter and Escape choose
     await stop(page)
     await page.getByTestId('nav-home').click()
     await page.getByTestId('recording-choices').press('ArrowUp')
+    await expect(menu.getByTestId('recording-mic-choice')).toBeFocused()
+    await page.keyboard.press('ArrowUp')
     await expect(menu.getByTestId('recording-upload')).toBeFocused()
     await page.keyboard.press('ArrowUp')
     await expect(menu.getByTestId('recording-unattached')).toBeFocused()
