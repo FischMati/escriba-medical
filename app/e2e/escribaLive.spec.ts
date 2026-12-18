@@ -350,6 +350,66 @@ test('dos bóvedas reciben frases antes del cierre, recuperan un corte y respeta
   }
 })
 
+test('el aviso llega en Contactos con la barra cerrada y sobrevive al reinicio sin abrir la sesión', async () => {
+  test.setTimeout(150_000)
+  const dir = mkdtempSync(join(tmpdir(), 'escriba-incoming-'))
+  const apps = new Set<ElectronApplication>()
+  const relay = spawn(relayBin, ['--addr', '127.0.0.1:0', '--db', join(dir, 'relay.db')], { stdio: ['ignore', 'ignore', 'pipe'] })
+  try {
+    mkdirSync(join(dir, 'empty'))
+    const lines = createInterface({ input: relay.stderr! })
+    const [data] = await Promise.race([once(lines, 'line'), once(relay, 'error').then(([e]) => { throw e })])
+    lines.close()
+    const url = String(data).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
+    if (!url) throw new Error('Se requiere el relay de prueba en loopback.')
+    const { page: a } = await openProfile(dir, apps, 'Emisor', url)
+    const { page: b, app: reader } = await openProfile(dir, apps, 'Receptor', url)
+    const code = await a.evaluate(async () => (await window.escriba.contacts.inviteCreate(null)).code)
+    await b.evaluate(value => window.escriba.contacts.inviteJoin(value), code)
+    // Even the first pairing must progress without a manual sync.
+    const paired = (page: Page) => page.evaluate(async () => (await window.escriba.contacts.list())[0]?.status)
+    await expect.poll(() => Promise.all([paired(a), paired(b)]), { timeout: 75_000 }).toEqual(['active', 'active'])
+    await b.getByTestId('medical-contacts').click()
+    await expect(b.getByTestId('escriba-contacts-page')).toBeVisible()
+    await b.getByTestId('sidebar-collapse').click()
+    await b.mouse.move(750, 380)
+    await expect(b.getByTestId('sidebar-expand')).toBeVisible()
+    await a.getByTestId('new-note').click()
+    await a.getByTestId('medical-start').getByText('Receptor', { exact: true }).click()
+    await expect(a.getByTestId('share-live')).toBeChecked()
+    await a.getByTestId('medical-confirm-start').click()
+    await expect(a.getByTestId('session-sync')).toContainText('En vivo con Receptor')
+    const id = (await cards(a))[0].id
+    await expect(b.getByTestId('incoming-open')).toContainText('Emisor', { timeout: 13_000 })
+    await expect(b.getByTestId('incoming-open')).toBeInViewport()
+    await expect.poll(async () => (await transcript(b, id)).length, { timeout: 16_000 }).toBeGreaterThan(0)
+    await expect(b.getByTestId('escriba-contacts-page')).toBeVisible()
+    await snapshot(b, 'contactos-antes-de-abrir')
+    await reader.close()
+    apps.delete(reader)
+    const { page: reopened } = await openProfile(dir, apps, 'Receptor', url, true)
+    await expect(reopened.getByTestId('incoming-open')).toBeInViewport({ timeout: 13_000 })
+    await expect.poll(async () => (await transcript(a, id)).length, { timeout: 20_000 }).toBe(4)
+    await expect.poll(() => transcript(reopened, id), { timeout: 14_000 }).toEqual(await transcript(a, id))
+    expect((await cards(reopened)).filter(c => c.id === id && c.source === 'escriba-live')).toHaveLength(1)
+    await reopened.getByTestId('incoming-open').click()
+    await expect(reopened.getByTestId('transcript-bubble')).toHaveCount(4)
+    await expect(reopened.getByTestId('incoming-open')).toHaveCount(0)
+    await expect(a.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+    await a.getByTestId('note-stop').click()
+    await expect(reopened.getByTestId('session-sync')).toHaveText('Con Emisor', { timeout: 14_000 })
+    expect(await transcript(reopened, id)).toEqual(await transcript(a, id))
+  } finally {
+    await Promise.allSettled([...apps].map(app => app.close()))
+    if (relay.pid && relay.exitCode === null && !relay.signalCode) {
+      const closed = once(relay, 'exit')
+      relay.kill()
+      await closed
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('una pausa real sin silencio en el audio ofrece un corte que se puede descartar', async () => {
   test.setTimeout(75_000)
   const dir = mkdtempSync(join(tmpdir(), 'escriba-pause-test-'))
