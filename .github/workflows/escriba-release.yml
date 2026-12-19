@@ -40,30 +40,17 @@ jobs:
           ESCRIBA_LICENSE_PUBKEY: ${{ vars.ESCRIBA_LICENSE_PUBKEY || secrets.ESCRIBA_LICENSE_PUBKEY }}
           ESCRIBA_DEFAULT_RELAY: ${{ vars.ESCRIBA_DEFAULT_RELAY || secrets.ESCRIBA_DEFAULT_RELAY }}
         run: pnpm --filter @yogurt/app build
-      - name: Package macOS arm64 DMG & ZIP
+      # The dedicated identity stays on the release Mac. A CI bundle is
+      # never distributed to the updater before local signing and verification.
+      - name: Preparar la aplicación de Mac para firmarla en el equipo de publicación
         working-directory: app
-        env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ -n "${CSC_LINK:-}" ]; then
-            pnpm exec electron-builder --mac dmg zip --arm64 --publish never
-          else
-            pnpm exec electron-builder --mac dir --arm64 --publish never -c.mac.identity=null
-            codesign --force --deep --sign - "dist/mac-arm64/Escriba Medical.app"
-            codesign --verify --deep --strict "dist/mac-arm64/Escriba Medical.app"
-            pnpm exec electron-builder --mac dmg zip --arm64 --prepackaged "dist/mac-arm64/Escriba Medical.app" --publish never -c.mac.identity=null -c.dmg.sign=false
-          fi
+          pnpm exec electron-builder --mac dir --arm64 --publish never -c.mac.identity=null
+          ditto -c -k --keepParent "dist/mac-arm64/Escriba Medical.app" dist/medical-needs-signing.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: escriba-mac-arm64
-          path: |
-            app/dist/Escriba-mac-arm64.dmg*
-            app/dist/Escriba-mac-arm64.zip*
-            app/dist/latest-mac.yml
+          name: escriba-mac-arm64-needs-signing
+          path: app/dist/medical-needs-signing.zip
 
   build-win:
     runs-on: windows-latest

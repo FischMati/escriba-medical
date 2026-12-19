@@ -4,11 +4,13 @@ Transcripción privada de conversaciones 1:1 con IA local (**Qwen3-ASR 1.7B** + 
 
 Basado en un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT), aislando el código propio de Escriba en `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
 
-> **Estado (`v0.2.12`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
+> **Estado (`v0.2.13`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
 
 ## Recordar el acceso
 
-En un equipo de confianza, marcá **Recordar en este equipo** al crear o abrir la bóveda. Si está disponible la autenticación del sistema, podés usar Touch ID o la contraseña de tu Mac, o bien Windows Hello en Windows. Quien pueda autenticarse con tu cuenta del sistema también podrá abrir la bóveda. Conservá tu contraseña de Escriba y el código de recuperación. Para quitar el acceso, elegí **Olvidar en este equipo** en Cuenta o al desbloquear.
+Cualquier persona que use tu equipo desbloqueado podrá entrar. Solo si es de confianza, marcá **Recordar contraseña** al crear o desbloquear la bóveda. Al volver a abrir Escriba en tu sesión activa, la bóveda se abre sola. Si ya tenías un acceso guardado con verificación del equipo, elegí **Activar apertura automática** e ingresá una vez tu contraseña de Escriba.
+
+El bloqueo manual y el de inactividad siguen exigiendo identificación. Podés usar Touch ID, la contraseña de tu Mac, Windows Hello o la contraseña de Escriba. Para olvidar el acceso, destildá la opción al desbloquear o en Cuenta. Guardá tu contraseña y el código de recuperación.
 
 ## Nombre para tus contactos
 

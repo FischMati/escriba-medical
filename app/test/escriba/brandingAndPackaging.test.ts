@@ -45,6 +45,10 @@ describe('Fase 4: Rebranding Escriba, español por defecto, limpieza y empaqueta
 
     const workflow = readFileSync(join(__dirname, '../../../.github/workflows/escriba-release.yml'), 'utf8')
     expect(workflow).toContain('node-version: 24')
+    expect(workflow).not.toContain('codesign --force --deep --sign -')
+    expect(workflow).toContain('medical-needs-signing.zip')
+    const updater = readFileSync(join(__dirname, '../../scripts/escriba-prepare-update.mjs'), 'utf8')
+    expect(updater).toContain("medical-sign-mac.mjs'), 'verify', macApp")
     expect(workflow).not.toContain('node-version: 22')
     expect(workflow).toContain('jakoch/install-vulkan-sdk-action')
     expect(workflow).toContain('ilammy/msvc-dev-cmd')

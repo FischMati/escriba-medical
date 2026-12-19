@@ -35,7 +35,7 @@ if (path.basename(winExe) !== expectedWinName) {
 }
 
 // Verificar firma y versión de Escriba.app antes de empaquetar.
-execFileSync('codesign', ['--verify', '--deep', '--strict', macApp], { stdio: 'inherit' })
+execFileSync(process.execPath, [path.join(here, 'medical-sign-mac.mjs'), 'verify', macApp], { stdio: 'inherit' })
 const macVersion = execFileSync(
   '/usr/libexec/PlistBuddy',
   ['-c', 'Print CFBundleShortVersionString', path.join(macApp, 'Contents/Info.plist')],
