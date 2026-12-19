@@ -15,15 +15,22 @@ export class DeviceAccess {
   private readonly legacy: string
   private readonly file: string
   private readonly resume: string
+  private readonly keepOpen: string
   private generation = 0
   constructor(private dir: string, private protection: Legacy, private native: () => Native) {
     this.legacy = join(dir, 'medical-access.v1')
     this.file = join(dir, 'medical-access.v2')
     this.resume = join(dir, 'medical-access.resume')
+    this.keepOpen = join(dir, 'medical-access.keep-open')
   }
   saved() { return this.enrolled() || existsSync(this.legacy) }
   enrolled() { return existsSync(this.file) }
   canResume() { return this.enrolled() && existsSync(this.resume) }
+  followsDevice() { return this.enrolled() && existsSync(this.keepOpen) }
+  followDevice() {
+    // Previous enrollments only authorized reopening at startup, not staying open.
+    if (this.enrolled() && !this.followsDevice()) writeFileSync(this.keepOpen, '', { flag: 'wx', mode: 0o600 })
+  }
   requireVerification() {
     this.generation++
     try { rmSync(this.resume, { force: true }) }
@@ -39,6 +46,7 @@ export class DeviceAccess {
   }
   forget() {
     this.requireVerification()
+    rmSync(this.keepOpen, { force: true })
     rmSync(this.legacy, { force: true })
     if (this.enrolled()) {
       rmSync(this.file, { force: true })
@@ -56,6 +64,7 @@ export class DeviceAccess {
       writeFileSync(tmp, sealed, { flag: 'wx', mode: 0o600 })
       renameSync(tmp, this.file)
       rmSync(this.legacy, { force: true })
+      this.followDevice()
       this.generation++
     } finally { rmSync(tmp, { force: true }) }
   }

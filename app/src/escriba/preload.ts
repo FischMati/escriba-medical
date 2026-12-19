@@ -115,7 +115,7 @@ export type EscribaApi = {
   }
   vault: {
     status: () => Promise<EscribaVaultStatus>
-    access: () => Promise<{ available: boolean; supported: boolean; saved: boolean; automatic: boolean; label: string }>
+    access: () => Promise<{ available: boolean; supported: boolean; saved: boolean; automatic: boolean; followsDevice: boolean; label: string }>
     unlockSaved: (remember?: boolean) => Promise<void>
     forget: () => Promise<void>
     create: (displayName: string, passphrase: string, remember?: boolean) => Promise<{ recoveryCode: string; profile: EscribaProfile }>

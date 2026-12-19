@@ -57,6 +57,12 @@ export function createVaultGate(
   let lockTeardown: (() => Promise<void>) | undefined
   let recordingCheck: () => boolean = () => false
   let locking = false
+  let screenLocked = false
+  const deviceState = () => {
+    if (screenLocked) return 'locked'
+    try { return powerMonitor.getSystemIdleState(Math.max(1, Math.ceil(autoLockMs() / 1000))) }
+    catch { return 'unknown' }
+  }
   let lastActivity = Date.now()
   let autoLockTimer: NodeJS.Timeout | undefined
 
@@ -100,6 +106,14 @@ export function createVaultGate(
         lastActivity = Date.now()
         return
       }
+      if (supportsRemember && saved.followsDevice()) {
+        const state = deviceState()
+        if (state === 'locked') {
+          if (ready) void lockNow('device')
+          return
+        }
+        if (state === 'active' || state === 'idle') return
+      }
       if (Date.now() - lastActivity >= autoLockMs()) {
         console.info('ESCRIBA VAULT', 'auto-bloqueo por inactividad')
         void lockNow()
@@ -108,10 +122,12 @@ export function createVaultGate(
     autoLockTimer.unref?.()
   }
 
-  const lockNow = async (): Promise<boolean> => {
+  const lockNow = async (reason: 'device' | 'vault' = 'vault'): Promise<boolean> => {
     if (bypassed || !unlocked || locking) return false
-    // A relaunch after Bloquear (including an idle timeout) must stay locked.
-    try { saved.requireVerification() } catch {
+    // Only a lock triggered by the OS can retain the right to resume.
+    try {
+      if (reason !== 'device' || !saved.followsDevice()) saved.requireVerification()
+    } catch {
       dialog.showErrorBox('No se pudo actualizar el acceso', 'Revisá los permisos de la carpeta de Escriba.')
     }
     locking = true
@@ -149,15 +165,16 @@ export function createVaultGate(
     // Reading state never opens either the app keyring or Chromium Safe Storage.
     ipcMain.handle('escriba:vault:access', async () => ({
       available: supportsRemember && await devicePrompt(), supported: supportsRemember,
-      saved: saved.saved(), automatic: saved.enrolled(),
+      saved: saved.saved(), automatic: saved.enrolled(), followsDevice: saved.followsDevice(),
       label: process.platform === 'win32' ? 'Windows Hello' : 'Touch ID o la contraseña de tu Mac',
     }))
     ipcMain.handle('escriba:vault:forget', () => saved.forget())
 
-    const saveAccess = (passphrase: string) => {
+    const saveAccess = (passphrase?: string) => {
       try {
         if (!supportsRemember) throw new Error()
-        saved.remember(passphrase)
+        if (passphrase) saved.remember(passphrase)
+        else saved.followDevice()
         return true
       } catch {
         // Never lose a successful unlock or the recovery code if saving fails.
@@ -165,12 +182,12 @@ export function createVaultGate(
         return false
       }
     }
-    const open = async <T>(operation: (verified: (pass: string) => void) => Promise<T>, remember?: string) => {
+    const open = async <T>(operation: (verified: (pass: string) => void) => Promise<T>, remember?: string, followDevice = false) => {
       if (opening || unlocked || locking) throw new Error('La bóveda ya está abierta o cambiando de estado.')
       opening = true
       try {
         const result = await operation(pass => { remember = pass })
-        if (!remember || saveAccess(remember)) saved.allowResume()
+        if ((!remember && !followDevice) || saveAccess(remember)) saved.allowResume()
         unlocked = true
         lastActivity = Date.now()
         startAutoLockWatch()
@@ -183,7 +200,8 @@ export function createVaultGate(
     ipcMain.handle('escriba:vault:unlock-saved', (event, args?: { remember?: boolean }) => {
       const win = BrowserWindow.fromWebContents(event.sender)
       if (!win || !saved.saved() || !getStatus().exists) throw new Error('Ingresá tu contraseña.')
-      return open(verified => saved.open(() => devicePrompt(win), unlock, args?.remember === true ? verified : undefined))
+      const consent = args?.remember === true
+      return open(verified => saved.open(() => devicePrompt(win), unlock, consent ? verified : undefined), undefined, consent)
     })
     ipcMain.handle('escriba:vault:create', (_e, args: { displayName: string; passphrase: string; remember?: boolean }) =>
       open(async () => {
@@ -211,19 +229,44 @@ export function createVaultGate(
 
   registerIpc()
 
+  if (supportsRemember) {
+    powerMonitor.on('lock-screen', () => {
+      screenLocked = true
+      // Do not interrupt capture. The watch closes the vault once it finishes.
+      if (ready && saved.followsDevice() && !recordingCheck()) void lockNow('device')
+    })
+    powerMonitor.on('unlock-screen', () => { screenLocked = false })
+  }
+
   return {
     async waitForUnlock({ ensureWindow }) {
       if (bypassed) return
       const st = getStatus()
       if (!st.unlocked && st.exists && supportsRemember && saved.canResume()) {
+        // A system lock relaunches Medical without opening its databases. Wait
+        // for OS unlock before consulting the keyring, even on a cold start.
+        const initialState = deviceState()
+        if (saved.followsDevice() && initialState === 'locked') {
+          await new Promise<void>(resolve => {
+            const resume = () => {
+              powerMonitor.removeListener('unlock-screen', resume)
+              app.removeListener('activate', activate)
+              resolve()
+            }
+            const activate = () => { if (deviceState() !== 'locked') resume() }
+            powerMonitor.on('unlock-screen', resume)
+            app.on('activate', activate)
+          })
+        }
         // Consume first. Denying an OS prompt or encountering a stale credential
         // must not cause an automatic retry at every launch.
         opening = true
         try {
+          const permitted = initialState !== 'unknown' && saved.canResume()
           saved.requireVerification()
           const active = () => {
-            try { return powerMonitor.getSystemIdleState(Math.ceil(autoLockMs() / 1000)) === 'active' }
-            catch { return false }
+            const state = deviceState()
+            return permitted && (state === 'active' || (state === 'idle' && saved.followsDevice()))
           }
           if (active()) {
             await saved.open(async () => saved.enrolled() && active(), async () => { throw new Error() })
@@ -253,6 +296,7 @@ export function createVaultGate(
     markReady() {
       ready = true
       broadcast('escriba:vault:ready', getStatus())
+      if (screenLocked && saved.followsDevice() && !recordingCheck()) void lockNow('device')
     },
     dbFactory() {
       if (bypassed) return undefined

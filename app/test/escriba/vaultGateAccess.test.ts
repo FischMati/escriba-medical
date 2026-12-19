@@ -2,16 +2,18 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { dialog, powerMonitor, safeStorage } from 'electron'
+import { app, dialog, powerMonitor, safeStorage } from 'electron'
 import type { EscribaNativeBridge } from '../../src/escriba/bridge'
 import { devicePrompt } from '../../src/escriba/devicePrompt'
 import { createVaultGate } from '../../src/escriba/vaultGate'
 
 const handlers = new Map<string, (event: unknown, arg?: unknown) => unknown>()
 let dir: string
-vi.mock('electron', () => ({
-  app: { getPath: () => dir },
-  powerMonitor: { getSystemIdleState: vi.fn(() => 'active') },
+vi.mock('electron', async () => {
+  const { EventEmitter } = await import('node:events')
+  return {
+  app: Object.assign(new EventEmitter(), { getPath: () => dir }),
+  powerMonitor: Object.assign(new EventEmitter(), { getSystemIdleState: vi.fn(() => 'active') }),
   BrowserWindow: { fromWebContents: () => ({}), getAllWindows: () => [] },
   dialog: { showErrorBox: vi.fn() },
   ipcMain: { handle: (name: string, handler: (event: unknown) => unknown) => handlers.set(name, handler) },
@@ -20,7 +22,7 @@ vi.mock('electron', () => ({
     encryptString: vi.fn(() => Buffer.from('sealed')),
     decryptString: vi.fn(() => 'fictional'),
   },
-}))
+}})
 vi.mock('../../src/main/paths', () => ({ isFake: () => false, userDataDir: () => dir }))
 vi.mock('../../src/escriba/devicePrompt', () => ({ devicePrompt: vi.fn(async () => true) }))
 
@@ -52,6 +54,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllEnvs()
+  app.removeAllListeners()
+  powerMonitor.removeAllListeners()
   handlers.clear()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -98,9 +102,9 @@ it('mantiene el bloqueo explícito después de cerrar y reabrir hasta identifica
   expectNoStorage()
 })
 
-it('si el equipo está bloqueado o el almacén falla, no encadena intentos de apertura', async () => {
+it('si se desconoce el estado del equipo o el almacén falla, no encadena intentos de apertura', async () => {
   await call('unlock', { passphrase: 'fictional', remember: true })
-  vi.mocked(powerMonitor.getSystemIdleState).mockReturnValueOnce('locked')
+  vi.mocked(powerMonitor.getSystemIdleState).mockReturnValueOnce('unknown')
   const ensureWindow = vi.fn()
   void makeGate().waitForUnlock({ ensureWindow })
   expect(vaultOpenAccess).not.toHaveBeenCalled()
@@ -242,19 +246,79 @@ it('al elegir contraseña con el casillero marcado migra sin pedir Safe Storage'
   expectNoStorage()
 })
 
-it('tras la inactividad se puede entrar con el dispositivo sin pedir la contraseña de Escriba', async () => {
+it('un acceso antiguo no amplía su consentimiento sin confirmación al actualizar', async () => {
   const gate = makeGate()
   await call('unlock', { passphrase: 'fictional', remember: true })
+  rmSync(join(dir, 'medical-access.keep-open'))
   await vi.advanceTimersByTimeAsync(15 * 60_000)
   expect(gate.isVaultActive()).toBe(false)
   expect(existsSync(join(dir, 'medical-access.resume'))).toBe(false)
   const next = makeGate()
   const waiting = next.waitForUnlock({ ensureWindow: vi.fn() })
-  await call('unlock-saved')
+  await call('unlock-saved', { remember: true })
   await waiting
   expect(next.isVaultActive()).toBe(true)
   expect(devicePrompt).toHaveBeenCalledOnce()
   expect(unlock).toHaveBeenCalledOnce()
   expect(vaultOpenAccess).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(30 * 60_000)
+  expect(next.isVaultActive()).toBe(true)
   expectNoStorage()
+})
+
+it('con permiso sigue abierta después de una hora y al revocarlo recupera el bloqueo por inactividad', async () => {
+  const gate = makeGate()
+  await call('unlock', { passphrase: 'fictional', remember: true })
+  gate.markReady()
+  vi.mocked(powerMonitor.getSystemIdleState).mockReturnValue('idle')
+  await vi.advanceTimersByTimeAsync(60 * 60_000)
+  expect(gate.isVaultActive()).toBe(true)
+  expect(devicePrompt).not.toHaveBeenCalled()
+  await call('forget')
+  gate.touch()
+  await vi.advanceTimersByTimeAsync(15 * 60_000)
+  expect(gate.isVaultActive()).toBe(false)
+  expect(existsSync(join(dir, 'medical-access.keep-open'))).toBe(false)
+})
+
+it('al bloquear el equipo cierra y espera al sistema para reabrir sin pedir la contraseña', async () => {
+  const gate = makeGate()
+  await call('unlock', { passphrase: 'fictional', remember: true })
+  const teardown = vi.fn(async () => {})
+  gate.setLockTeardown(teardown, () => false)
+  gate.markReady()
+  vi.mocked(powerMonitor.getSystemIdleState).mockReturnValue('locked')
+  powerMonitor.emit('lock-screen')
+  await vi.advanceTimersByTimeAsync(1)
+  expect(teardown).toHaveBeenCalledOnce()
+  expect(gate.isVaultActive()).toBe(false)
+  const next = makeGate()
+  const ensureWindow = vi.fn()
+  const waiting = next.waitForUnlock({ ensureWindow })
+  await vi.advanceTimersByTimeAsync(1)
+  expect(vaultOpenAccess).not.toHaveBeenCalled()
+  expect(next.isVaultActive()).toBe(false)
+  vi.mocked(powerMonitor.getSystemIdleState).mockReturnValue('active')
+  powerMonitor.emit('unlock-screen')
+  await waiting
+  expect(next.isVaultActive()).toBe(true)
+  expect(ensureWindow).not.toHaveBeenCalled()
+  expect(unlock).toHaveBeenCalledOnce()
+  expect(vaultOpenAccess).toHaveBeenCalledOnce()
+  expect(devicePrompt).not.toHaveBeenCalled()
+  expectNoStorage()
+})
+
+it('no corta una grabación si se bloquea la pantalla', async () => {
+  const gate = makeGate()
+  await call('unlock', { passphrase: 'fictional', remember: true })
+  let recording = true
+  gate.setLockTeardown(async () => {}, () => recording)
+  gate.markReady()
+  powerMonitor.emit('lock-screen')
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(gate.isVaultActive()).toBe(true)
+  recording = false
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(gate.isVaultActive()).toBe(false)
 })

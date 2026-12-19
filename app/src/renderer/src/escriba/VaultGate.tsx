@@ -76,7 +76,7 @@ export function VaultGate({
     } catch { setRemember(true); setError('No se pudo quitar el acceso guardado.') }
     finally { setBusy(false) }
   }
-  const legacy = access?.saved && !access.automatic
+  const needsConsent = !!access?.saved && !access.followsDevice
   const option = access && (access.supported || access.saved) && <div>
     <label className="escriba-check">
       <input type="checkbox" data-testid="remember-access" checked={remember} disabled={busy}
@@ -84,7 +84,7 @@ export function VaultGate({
       <span>Recordar contraseña</span>
     </label>
     {remember && (!access.saved || usePassword || !access.available) && <small>
-      Quien use tu equipo desbloqueado podrá abrir la bóveda. Si elegís Bloquear, vas a tener que identificarte.
+      La bóveda quedará abierta mientras el equipo esté desbloqueado. Quien lo use podrá entrar.
     </small>}
   </div>
   async function useDevice(migrate: boolean) {
@@ -260,19 +260,19 @@ export function VaultGate({
           <p className="escriba-muted" role="status">Comprobando el acceso…</p>
         ) : mode === 'unlock' && access?.saved && access.available && !usePassword ? (
           <div className="escriba-stack">
-            <h1>{legacy ? 'Abrir bóveda' : 'Bóveda bloqueada'}</h1>
+            <h1>{needsConsent ? 'Abrir bóveda' : 'Bóveda bloqueada'}</h1>
             <p className="escriba-muted">
-              {legacy
-                ? `Confirmá con ${access.label}. Después, quien use tu equipo desbloqueado podrá abrir la bóveda.`
+              {needsConsent
+                ? `Confirmá con ${access.label}. La bóveda quedará abierta mientras el equipo esté desbloqueado y cualquiera que lo use podrá entrar.`
                 : `Confirmá con ${access.label} para volver a entrar.`}
             </p>
             {option}
             {error && <div className="escriba-alert" role="alert">{error}</div>}
             <button type="button" className="escriba-btn escriba-btn-primary" disabled={busy}
-              data-testid="device-unlock" onClick={() => useDevice(legacy === true)}>
-              {busy ? 'Verificando…' : legacy ? 'Abrir y recordar en este equipo' : 'Desbloquear'}
+              data-testid="device-unlock" onClick={() => useDevice(needsConsent)}>
+              {busy ? 'Verificando…' : needsConsent ? 'Abrir y recordar en este equipo' : 'Desbloquear'}
             </button>
-            {legacy && <button type="button" className="escriba-link" disabled={busy}
+            {needsConsent && <button type="button" className="escriba-link" disabled={busy}
               onClick={() => useDevice(false)}>Abrir solo esta vez</button>}
             <button type="button" className="escriba-link" disabled={busy}
               onClick={() => { setError(''); setUsePassword(true) }}>Usar contraseña de Escriba</button>
