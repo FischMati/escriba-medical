@@ -1,32 +1,61 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { EscribaNativeBridge } from './bridge'
 
-type Protection = {
+type Legacy = {
   isEncryptionAvailable(): boolean
-  encryptString(passphrase: string): Buffer
   decryptString(ciphertext: Buffer): string
 }
+type Native = Pick<EscribaNativeBridge, 'vaultSealAccess' | 'vaultOpenAccess' | 'vaultForgetAccess' | 'vaultLock'>
 
-// Only the main process can read this file. Never fall back to base64 or
-// expose the saved secret to the renderer or to the authentication helper.
+// A v1 enrollment required device authentication. Never turn it into an
+// automatic login on update. Only a new opt-in can create a v2 enrollment.
 export class DeviceAccess {
+  private readonly legacy: string
   private readonly file: string
+  private readonly resume: string
   private generation = 0
-  constructor(dir: string, private protection: Protection) {
-    this.file = join(dir, 'medical-access.v1')
+  constructor(private dir: string, private protection: Legacy, private native: () => Native) {
+    this.legacy = join(dir, 'medical-access.v1')
+    this.file = join(dir, 'medical-access.v2')
+    this.resume = join(dir, 'medical-access.resume')
   }
-  saved() { return existsSync(this.file) }
-  forget() {
+  saved() { return this.enrolled() || existsSync(this.legacy) }
+  enrolled() { return existsSync(this.file) }
+  canResume() { return this.enrolled() && existsSync(this.resume) }
+  requireVerification() {
     this.generation++
-    rmSync(this.file, { force: true })
+    try { rmSync(this.resume, { force: true }) }
+    catch {
+      // If the profile becomes read-only, also revoke the OS credential.
+      this.native().vaultForgetAccess(this.dir)
+    }
+  }
+  allowResume() {
+    if (!this.enrolled()) return
+    try { writeFileSync(this.resume, '', { flag: 'wx', mode: 0o600 }) }
+    catch { /* No permission to restore. Require identification next time. */ }
+  }
+  forget() {
+    this.requireVerification()
+    rmSync(this.legacy, { force: true })
+    if (this.enrolled()) {
+      rmSync(this.file, { force: true })
+      try { this.native().vaultForgetAccess(this.dir) }
+      catch { /* The orphaned random key cannot open anything without the deleted ciphertext. */ }
+    }
   }
   remember(pass: string) {
-    if (!pass || !this.protection.isEncryptionAvailable()) throw new Error('No se puede proteger el acceso.')
+    if (!pass) throw new Error('No se pudo proteger el acceso.')
+    this.requireVerification()
     const tmp = this.file + '.' + randomUUID()
     try {
-      writeFileSync(tmp, this.protection.encryptString(pass), { flag: 'wx', mode: 0o600 })
+      const sealed = this.native().vaultSealAccess(this.dir, pass)
+      if (!sealed?.length) throw new Error('No se pudo proteger el acceso.')
+      writeFileSync(tmp, sealed, { flag: 'wx', mode: 0o600 })
       renameSync(tmp, this.file)
+      rmSync(this.legacy, { force: true })
       this.generation++
     } finally { rmSync(tmp, { force: true }) }
   }
@@ -36,8 +65,17 @@ export class DeviceAccess {
       throw new Error('No se confirmó tu identidad. Podés volver a intentar o usar tu contraseña.')
     }
     try {
-      if (!this.protection.isEncryptionAvailable()) throw new Error()
-      await unlock(this.protection.decryptString(readFileSync(this.file)))
+      if (this.enrolled()) {
+        await this.native().vaultOpenAccess(this.dir, readFileSync(this.file))
+      } else {
+        // Read once only when explicitly requested with a verified device.
+        if (!this.protection.isEncryptionAvailable()) throw new Error()
+        await unlock(this.protection.decryptString(readFileSync(this.legacy)))
+      }
+      if (generation !== this.generation) {
+        this.native().vaultLock()
+        throw new Error()
+      }
     } catch {
       throw new Error('No se pudo abrir la bóveda. Ingresá la contraseña para volver a guardar el acceso.')
     }

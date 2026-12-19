@@ -11,19 +11,28 @@ function setup() {
   dirs.push(dir)
   const protection = {
     isEncryptionAvailable: () => true,
-    encryptString: vi.fn(() => Buffer.from('opaque')),
-    decryptString: vi.fn(() => 'fictional'),
+    encryptString: vi.fn((_secret: string) => Buffer.from('opaque')),
+    decryptString: vi.fn((_sealed: Buffer) => 'fictional'),
   }
-  const access = new DeviceAccess(dir, protection)
   const unlock = vi.fn(async (_pass: string) => 'profile')
-  return { access, dir, protection, unlock }
+  const native = () => ({
+    vaultLock: vi.fn(() => true),
+    vaultSealAccess: (_dir: string, secret: string) => {
+      if (!protection.isEncryptionAvailable()) throw Error('storage unavailable')
+      return protection.encryptString(secret)
+    },
+    vaultOpenAccess: async (_dir: string, sealed: Buffer) => { await unlock(protection.decryptString(sealed)) },
+    vaultForgetAccess: vi.fn(),
+  })
+  const access = new DeviceAccess(dir, protection, native)
+  return { access, dir, protection, unlock, native }
 }
 describe('Acceso recordado en el dispositivo', () => {
   it('requiere autorización cada vez y no devuelve la clave al cliente', async () => {
-    const { access, dir, protection, unlock } = setup()
+    const { access, dir, protection, unlock, native } = setup()
     expect(access.saved()).toBe(false)
     access.remember('fictional')
-    const reopened = new DeviceAccess(dir, protection)
+    const reopened = new DeviceAccess(dir, protection, native)
     await expect(reopened.open(async () => false, unlock)).rejects.toThrow()
     expect(protection.decryptString).not.toHaveBeenCalled()
     expect(unlock).not.toHaveBeenCalled()

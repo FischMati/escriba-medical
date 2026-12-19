@@ -877,7 +877,15 @@ app.whenReady().then(async () => {
   protocol.handle(AUDIO_SCHEME, request => serveAudio?.(request) ?? new Response(null, { status: 404 }))
   const meetingsDir = join(userDataDir(), 'meetings')
   discardAbandonedJoins(meetingsDir)
-  await vaultGate.waitForUnlock({ ensureWindow: () => { if (!win || win.isDestroyed()) createWindow(); else presentMain() } })
+  // Until the vault opens there is no store or recording to flush. The normal
+  // quit handler is registered later, so keepMainWindow would swallow Cmd+Q here.
+  const quitAtGate = () => { allowQuit = true }
+  app.on('before-quit', quitAtGate)
+  try {
+    await vaultGate.waitForUnlock({ ensureWindow: () => { if (!win || win.isDestroyed()) createWindow(); else presentMain() } })
+  } finally {
+    app.removeListener('before-quit', quitAtGate)
+  }
   const store = openStore(join(userDataDir(), 'yogurt.db'), vaultGate.dbFactory())
   shareGuard.setting(settings.hideWhenSharing === true)
   const recordingNow = () => shareGuard.recording(!!activeMeeting())

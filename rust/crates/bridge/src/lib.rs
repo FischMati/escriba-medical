@@ -9,6 +9,7 @@ mod audio_crypto;
 mod keystore;
 mod licensing;
 mod qwen3;
+mod remembered;
 mod sqlcipher;
 mod sync_bridge;
 mod vault_state;
@@ -181,6 +182,26 @@ pub async fn vault_create(
             "createdAt": profile.created_at,
         }
     }))
+}
+
+#[napi]
+pub fn vault_seal_access(data_dir: String, passphrase: String) -> Result<Buffer> {
+    remembered::seal(&PathBuf::from(data_dir), passphrase)
+        .map(Buffer::from)
+        .map_err(err)
+}
+
+#[napi]
+pub fn vault_forget_access(data_dir: String) -> Result<()> {
+    remembered::forget(&PathBuf::from(data_dir)).map_err(err)
+}
+
+#[napi]
+pub async fn vault_open_access(data_dir: String, sealed: Buffer) -> Result<()> {
+    tokio::task::spawn_blocking(move || remembered::unlock(&PathBuf::from(data_dir), &sealed))
+        .await
+        .map_err(|_| err("No se pudo abrir el acceso guardado"))?
+        .map_err(err)
 }
 
 #[napi]

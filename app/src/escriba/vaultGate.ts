@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage } from 'electron'
 import { DeviceAccess } from './deviceAccess'
 import { devicePrompt } from './devicePrompt'
 import { join } from 'node:path'
@@ -48,6 +48,9 @@ export function createVaultGate(
   bridgeLoader: () => EscribaNativeBridge = loadEscribaBridge,
 ): VaultGateController {
   const bypassed = isVaultGateBypassed()
+  const saved = new DeviceAccess(userDataDir(), safeStorage, bridgeLoader)
+  const supportsRemember = !bypassed && (process.platform === 'darwin' || process.platform === 'win32')
+  let opening = false
   let ready = bypassed
   let unlocked = bypassed
   let resolveUnlock: (() => void) | undefined
@@ -107,6 +110,10 @@ export function createVaultGate(
 
   const lockNow = async (): Promise<boolean> => {
     if (bypassed || !unlocked || locking) return false
+    // A relaunch after Bloquear (including an idle timeout) must stay locked.
+    try { saved.requireVerification() } catch {
+      dialog.showErrorBox('No se pudo actualizar el acceso', 'Revisá los permisos de la carpeta de Escriba.')
+    }
     locking = true
     if (autoLockTimer) {
       clearInterval(autoLockTimer)
@@ -139,14 +146,10 @@ export function createVaultGate(
     ipcMain.handle('escriba:vault:touch', () => {
       lastActivity = Date.now()
     })
-    const saved = new DeviceAccess(userDataDir(), safeStorage)
-    let opening = false
-    // En macOS incluso consultar isEncryptionAvailable puede mostrar el llavero.
-    // Para dibujar el bloqueo y Cuenta basta con saber si se puede autenticar.
-    // DeviceAccess comprueba el cifrado al guardar o tras verificar la identidad.
-    const canAuthenticate = async () => !bypassed && await devicePrompt()
+    // Reading state never opens either the app keyring or Chromium Safe Storage.
     ipcMain.handle('escriba:vault:access', async () => ({
-      available: await canAuthenticate(), saved: saved.saved(),
+      available: supportsRemember && await devicePrompt(), supported: supportsRemember,
+      saved: saved.saved(), automatic: saved.enrolled(),
       label: process.platform === 'win32' ? 'Windows Hello' : 'Touch ID o la contraseña de tu Mac',
     }))
     ipcMain.handle('escriba:vault:forget', () => saved.forget())
@@ -156,15 +159,18 @@ export function createVaultGate(
       opening = true
       try {
         const result = await operation()
+        let canResume = true
         if (remember) {
           try {
-            if (!(await canAuthenticate())) throw new Error()
+            if (!supportsRemember) throw new Error()
             saved.remember(remember)
           } catch {
+            canResume = false
             // Enrollment is optional. Never lose a successful creation or its recovery code.
             dialog.showErrorBox('No se guardó el acceso', 'La próxima vez ingresá tu contraseña de Escriba.')
           }
         }
+        if (canResume) saved.allowResume()
         unlocked = true
         lastActivity = Date.now()
         startAutoLockWatch()
@@ -209,6 +215,30 @@ export function createVaultGate(
     async waitForUnlock({ ensureWindow }) {
       if (bypassed) return
       const st = getStatus()
+      if (!st.unlocked && st.exists && supportsRemember && saved.canResume()) {
+        // Consume first. Denying an OS prompt or encountering a stale credential
+        // must not cause an automatic retry at every launch.
+        opening = true
+        try {
+          saved.requireVerification()
+          const active = () => {
+            try { return powerMonitor.getSystemIdleState(Math.ceil(autoLockMs() / 1000)) === 'active' }
+            catch { return false }
+          }
+          if (active()) {
+            await saved.open(async () => saved.enrolled() && active(), async () => { throw new Error() })
+            if (active()) {
+              saved.allowResume()
+              unlocked = true
+              lastActivity = Date.now()
+              startAutoLockWatch()
+              return
+            }
+            bridgeLoader().vaultLock()
+          }
+        } catch { /* Keep the password form available without a retry. */ }
+        finally { opening = false }
+      }
       if (st.unlocked) {
         unlocked = true
         startAutoLockWatch()

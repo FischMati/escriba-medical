@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { dialog, safeStorage } from 'electron'
+import { dialog, powerMonitor, safeStorage } from 'electron'
 import type { EscribaNativeBridge } from '../../src/escriba/bridge'
 import { devicePrompt } from '../../src/escriba/devicePrompt'
 import { createVaultGate } from '../../src/escriba/vaultGate'
@@ -11,6 +11,7 @@ const handlers = new Map<string, (event: unknown, arg?: unknown) => unknown>()
 let dir: string
 vi.mock('electron', () => ({
   app: { getPath: () => dir },
+  powerMonitor: { getSystemIdleState: vi.fn(() => 'active') },
   BrowserWindow: { fromWebContents: () => ({}), getAllWindows: () => [] },
   dialog: { showErrorBox: vi.fn() },
   ipcMain: { handle: (name: string, handler: (event: unknown) => unknown) => handlers.set(name, handler) },
@@ -24,6 +25,13 @@ vi.mock('../../src/main/paths', () => ({ isFake: () => false, userDataDir: () =>
 vi.mock('../../src/escriba/devicePrompt', () => ({ devicePrompt: vi.fn(async () => true) }))
 
 const unlock = vi.fn(async () => ({}))
+const vaultSealAccess = vi.fn(() => Buffer.from('sealed'))
+const vaultOpenAccess = vi.fn(async () => {})
+const vaultForgetAccess = vi.fn()
+const makeGate = () => createVaultGate(() => ({
+  vaultStatus: () => ({ exists: true, unlocked: false }),
+  vaultUnlock: unlock, vaultLock: vi.fn(), vaultSealAccess, vaultOpenAccess, vaultForgetAccess,
+} as unknown as EscribaNativeBridge))
 const call = async (name: string, arg?: unknown) => handlers.get('escriba:vault:' + name)!({ sender: {} }, arg)
 const file = () => join(dir, 'medical-access.v1')
 const expectNoStorage = () => {
@@ -38,10 +46,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'medical-gate-'))
   vi.stubEnv('ESCRIBA_LEGACY_DIR', join(dir, 'legacy'))
   vi.stubEnv('ESCRIBA_TEST_VAULT_GATE', '1')
-  createVaultGate(() => ({
-    vaultStatus: () => ({ exists: true, unlocked: false }),
-    vaultUnlock: unlock, vaultLock: vi.fn(),
-  } as unknown as EscribaNativeBridge))
+  makeGate()
 })
 
 afterEach(() => {
@@ -61,13 +66,66 @@ it('no consulta Safe Storage al mostrar el bloqueo, entrar con contraseña, abri
   expectNoStorage()
 })
 
-it('comprueba el cifrado una sola vez al recordar y consulta el estado sin volver a abrir el llavero', async () => {
+it('recuerda con el almacén nativo y abre una vez sin consultar Safe Storage', async () => {
   await call('unlock', { passphrase: 'fictional', remember: true })
-  expect(readFileSync(file(), 'utf8')).toBe('sealed')
-  await expect(call('access')).resolves.toMatchObject({ saved: true })
-  expect(safeStorage.isEncryptionAvailable).toHaveBeenCalledOnce()
-  expect(safeStorage.encryptString).toHaveBeenCalledOnce()
-  expect(safeStorage.decryptString).not.toHaveBeenCalled()
+  expect(readFileSync(join(dir, 'medical-access.v2'), 'utf8')).toBe('sealed')
+  await expect(call('access')).resolves.toMatchObject({ saved: true, automatic: true })
+  expect(vaultSealAccess).toHaveBeenCalledOnce()
+  const restart = makeGate()
+  const ensureWindow = vi.fn()
+  await restart.waitForUnlock({ ensureWindow })
+  expect(ensureWindow).not.toHaveBeenCalled()
+  expect(vaultOpenAccess).toHaveBeenCalledExactlyOnceWith(dir, Buffer.from('sealed'))
+  expect(restart.isVaultActive()).toBe(true)
+  expectNoStorage()
+})
+
+it('mantiene el bloqueo explícito después de cerrar y reabrir hasta identificar al usuario', async () => {
+  await call('unlock', { passphrase: 'fictional', remember: true })
+  await call('lock')
+  const restart = makeGate()
+  const ensureWindow = vi.fn()
+  const waiting = restart.waitForUnlock({ ensureWindow })
+  expect(ensureWindow).toHaveBeenCalledOnce()
+  expect(vaultOpenAccess).not.toHaveBeenCalled()
+  await call('unlock-saved')
+  await waiting
+  expect(devicePrompt).toHaveBeenCalledOnce()
+  expect(vaultOpenAccess).toHaveBeenCalledOnce()
+  await call('forget')
+  expect(vaultForgetAccess).toHaveBeenCalledOnce()
+  await expect(call('access')).resolves.toMatchObject({ saved: false, automatic: false })
+  expectNoStorage()
+})
+
+it('si el equipo está bloqueado o el almacén falla, no encadena intentos de apertura', async () => {
+  await call('unlock', { passphrase: 'fictional', remember: true })
+  vi.mocked(powerMonitor.getSystemIdleState).mockReturnValueOnce('locked')
+  const ensureWindow = vi.fn()
+  void makeGate().waitForUnlock({ ensureWindow })
+  expect(vaultOpenAccess).not.toHaveBeenCalled()
+  await call('unlock', { passphrase: 'fictional', remember: true })
+  vaultOpenAccess.mockRejectedValueOnce(new Error('unavailable'))
+  const waiting = makeGate().waitForUnlock({ ensureWindow })
+  await vi.advanceTimersByTimeAsync(1)
+  expect(ensureWindow).toHaveBeenCalledTimes(2)
+  await call('unlock', { passphrase: 'fictional' })
+  await waiting
+  expect(vaultOpenAccess).toHaveBeenCalledOnce()
+  expectNoStorage()
+})
+
+it('no abre automáticamente ni cambia los permisos de la versión anterior', async () => {
+  writeFileSync(file(), 'sealed')
+  const ensureWindow = vi.fn()
+  const waiting = makeGate().waitForUnlock({ ensureWindow })
+  expect(ensureWindow).toHaveBeenCalledOnce()
+  await expect(call('access')).resolves.toMatchObject({ saved: true, automatic: false })
+  expectNoStorage()
+  await call('unlock', { passphrase: 'fictional' })
+  await waiting
+  expect(vaultOpenAccess).not.toHaveBeenCalled()
+  expectNoStorage()
 })
 
 it('solo lee el acceso guardado después de confirmar la identidad y conserva el archivo al cancelar', async () => {
@@ -84,7 +142,7 @@ it('solo lee el acceso guardado después de confirmar la identidad y conserva el
 })
 
 it('si falta cifrado avisa sin escribir en claro ni perder el desbloqueo por contraseña', async () => {
-  vi.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(false)
+  vaultSealAccess.mockImplementationOnce(() => { throw Error('keychain unavailable') })
   await call('unlock', { passphrase: 'fictional', remember: true })
   expect(dialog.showErrorBox).toHaveBeenCalledOnce()
   expect(safeStorage.encryptString).not.toHaveBeenCalled()

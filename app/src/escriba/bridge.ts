@@ -194,6 +194,9 @@ export type EscribaNativeBridge = {
   vaultRecover(dataDir: string, recoveryCode: string, newPassphrase: string, legacyDir?: string | null): Promise<VaultProfile>
   vaultChangePassphrase(currentPassphrase: string, newPassphrase: string): Promise<void>
   vaultRenameProfile(expected: string, name: string): string
+  vaultSealAccess(dataDir: string, passphrase: string): Buffer
+  vaultForgetAccess(dataDir: string): void
+  vaultOpenAccess(dataDir: string, sealed: Buffer): Promise<void>
   vaultLock(): boolean
   openVaultStoreDb(dbPath: string, readOnly?: boolean): NativeSqlCipherDb
   syncRequestTitle(id: string, contact: string, previous: string, title: string): void
