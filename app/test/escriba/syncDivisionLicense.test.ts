@@ -61,6 +61,30 @@ afterEach(() => {
   }
 })
 
+it('aplica el nombre al grupo exacto en cada turno, incluidos los segmentos con varias voces', () => {
+  const row = { track: 'them' as const, speaker: 'Voz 1', hidden: false, startMs: 0, endMs: 100, text: 'Sí. No.' }
+  const session: LegacyMeetingExport = {
+    id: 'ejemplo', title: 'Prueba', startedAt: 0, endedAt: 500, language: 'es', summary: null,
+    summaryEdited: false, hasAudio: false,
+    segments: [
+      { ...row, seq: 0 },
+      { ...row, seq: 1, speaker: 'Voz 1 / Voz 2', turns: [[0, 'Voz 1'], [4, 'Voz 2']] },
+      { ...row, seq: 2, speaker: 'Voz 10' },
+      { ...row, seq: 3, hidden: true },
+      { ...row, seq: 4 },
+    ],
+  }
+  expect(voiceGroups(session)).toEqual([
+    { label: 'Voz 1', count: 3 }, { label: 'Voz 2', count: 1 }, { label: 'Voz 10', count: 1 },
+  ])
+  expect(voiceChanges(session, { 'Voz 1': 'Farid' })).toEqual({
+    0: [[0, 'Farid']], 1: [[0, 'Farid'], [4, 'Voz 2']], 4: [[0, 'Farid']],
+  })
+  expect(voiceChanges(session, { 'Voz 1': 'Farid', 'Voz 2': 'Matías' })).toEqual({
+    0: [[0, 'Farid']], 1: [[0, 'Farid'], [4, 'Matías']], 4: [[0, 'Farid']],
+  })
+})
+
 describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de sesiones', () => {
   it('gestiona prueba de 30 días y activa/verifica/rechaza licencias Ed25519 offline', () => {
     const bridge = loadEscribaBridge()
