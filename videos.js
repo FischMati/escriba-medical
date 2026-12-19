@@ -106,7 +106,7 @@ export default {
   "antigravity": {
     media: "08-antigravity",
     context:
-      "El video muestra la vista anterior. Ahora, después de confirmar las voces, revisás el título, el resumen y la transcripción completa con iniciales. Antigravity puede enviar el texto a su proveedor y conservarlo. Usá datos ficticios.",
+      "El video muestra la vista anterior. Ahora podés compartir sin asignar voces. Revisá el título, el resumen y la transcripción completa. Si habilitás propuestas, solo se guardan y sincronizan las que aceptás. Antigravity puede enviar el texto a su proveedor y conservarlo. Usá datos ficticios.",
     seconds: 29,
     steps: [
       [0, "Abrí Ajustes y elegí Conexiones."],
