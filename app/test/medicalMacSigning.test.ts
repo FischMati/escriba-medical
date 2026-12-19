@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+// @ts-expect-error plain release script, no types
+import { medicalUpdateFeed } from '../scripts/medical-update-feed.mjs'
+
 const script = resolve(__dirname, '../scripts/medical-sign-mac.mjs')
 const name = 'Escriba Medical'
 const id = 'com.fischmati.escriba'
@@ -62,6 +65,17 @@ describe.skipIf(!mac)('Medical macOS, rechazos previos a la firma', () => {
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('privada del usuario')
   })
+})
+
+it('incluye el canal oficial antes de firmar y rechaza un paquete sin canal o con otro destino', () => {
+  const app = fixture()
+  const file = join(app, 'Contents/Resources/app-update.yml')
+  expect(() => medicalUpdateFeed(app)).toThrow('Falta app-update.yml')
+  medicalUpdateFeed(app, { create: true })
+  medicalUpdateFeed(app)
+  writeFileSync(file, 'provider: github\nowner: incorrecto\nrepo: otro\n')
+  expect(() => medicalUpdateFeed(app, { create: true })).toThrow('canal de actualizaciones')
+  expect(() => medicalUpdateFeed(app)).toThrow('canal de actualizaciones')
 })
 
 const { MEDICAL_TEST_SIGNED_A: a, MEDICAL_TEST_SIGNED_B: b } = process.env

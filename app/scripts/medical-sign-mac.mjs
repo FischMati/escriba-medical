@@ -7,6 +7,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import signing from './sign.cjs'
+import { medicalUpdateFeed } from './medical-update-feed.mjs'
 
 const product = 'Escriba Medical'
 const identifier = 'com.fischmati.escriba'
@@ -119,6 +120,7 @@ function signPackage(app, files, temp) {
     return [...args, file]
   })
   withIdentity(() => {
+    medicalUpdateFeed(app, { create: true })
     for (const args of plan) execFileSync(codesign, args, { stdio: 'pipe' })
   })
 }

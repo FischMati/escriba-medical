@@ -26,6 +26,8 @@ Si falta la identidad, no se puede abrir o cambia el certificado, la firma falla
 
 ## Carga de bibliotecas y pruebas
 
+Al preparar la carpeta con `--mac dir`, electron-builder omite `app-update.yml`. La firma de publicación lo agrega antes de firmar y comprueba que el destino sea `FischMati/escriba-descargas`. La preparación de actualizaciones vuelve a comprobar el archivo dentro del paquete firmado y se detiene si falta o cambió. Un paquete armado con `--prepackaged` conserva el contenido de esa carpeta.
+
 La firma usa hardened runtime. Sin Team ID, macOS bloqueó la carga de Electron Framework en la prueba de arranque. Para esta firma local se agrega `com.apple.security.cs.disable-library-validation` solo al proceso principal, sus auxiliares de Electron y ShipIt, que cargan bibliotecas incluidas. Estos procesos dejan de exigir la coincidencia de equipo al cargar bibliotecas. Los permisos de los auxiliares nativos de Medical se toman de `sign.cjs`. Los archivos originales de permisos y la confianza del sistema no se modifican.
 
 Para comprobar dos compilaciones distintas, asigná sus rutas absolutas a las variables `A` y `B`. La prueba comprueba que los CDHash sean distintos y que cada paquete satisfaga el requisito del otro en ambos sentidos. Los casos negativos usan un directorio de usuario temporal.

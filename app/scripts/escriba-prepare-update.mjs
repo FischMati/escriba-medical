@@ -10,6 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { medicalUpdateFeed } from './medical-update-feed.mjs'
 
 // Clave pública minisign embebida en Escriba v0.1.x (`app/src-tauri/tauri.conf.json`).
 const TAURI_UPDATER_PUBKEY =
@@ -36,6 +37,7 @@ if (path.basename(winExe) !== expectedWinName) {
 
 // Verificar firma y versión de Escriba.app antes de empaquetar.
 execFileSync(process.execPath, [path.join(here, 'medical-sign-mac.mjs'), 'verify', macApp], { stdio: 'inherit' })
+medicalUpdateFeed(macApp)
 const macVersion = execFileSync(
   '/usr/libexec/PlistBuddy',
   ['-c', 'Print CFBundleShortVersionString', path.join(macApp, 'Contents/Info.plist')],
