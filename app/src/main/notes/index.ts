@@ -151,6 +151,7 @@ export function hookNotes(p: {
     writingPeople.set(id, used)
     const language = m.language ?? p.language(id)
     let draft = '', last = 0, timer: NodeJS.Timeout | undefined
+    let modelReady = false
     // blank lines would show as empty paragraphs while streaming, then vanish once tidied: never shown
     const flush = () => { timer = undefined; last = Date.now(); if (!signal.aborted) set(id, 'writing', draft.replace(/\n[ \t]*(?=\n)/g, '')) }
     try {
@@ -158,6 +159,7 @@ export function hookNotes(p: {
       if (!quiet && p.showLoading && p.model.needsLoad?.()) set(id, 'waiting', '', undefined, 'loading')
       const llm = await p.model.llm(signal)
       signal.throwIfAborted()
+      modelReady = true
       if (!quiet && live.get(id)?.step) set(id, 'waiting')
       let askTitle: ((llm: Llm) => Promise<string>) | undefined
       const md = await enhance({ signal, meeting: m, mine, segments, language, note, summaryLanguage: p.summaryLanguage?.(), me: p.me?.(), words: meetingWords(m), ...(retitle(m) ? { titleLater: (ask) => { askTitle = ask } } : {}) }, llm, (t) => {
@@ -195,6 +197,9 @@ export function hookNotes(p: {
       if (signal.aborted) { if (!stopped.has(id)) set(id, 'waiting'); throw e }
       console.error('writing the notes failed', id, e)
       set(id, 'failed')
+      // A long summary may fail even though a short title fits. Don't retry
+      // loading a missing model, and keep the summary failure visible.
+      if (p.privateNotes && modelReady && !was.enhanced && !m.transcriptionPending) queueTitle(id)
       throw e
     } finally { if (writingPeople.get(id) === used) writingPeople.delete(id) }
   }

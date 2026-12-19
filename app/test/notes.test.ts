@@ -773,6 +773,19 @@ describe('Título automático en Escriba Medical', () => {
     expect(s.titled).toHaveBeenCalledTimes(1)
   })
 
+  it('usa la transcripción para el título si falla el resumen y conserva el error del resumen', async () => {
+    const s = setup({ ...medical, reply: prompt => {
+      if (!isTitle(prompt)) throw new Error('summary exceeds context')
+      return reply(prompt)
+    } })
+    s.stop(); s.transcribed()
+    await until(() => expect(s.titled).toHaveBeenCalledExactlyOnceWith(s.m.id))
+    expect(s.store.meeting(s.m.id)).toMatchObject({ title: 'Entrega del martes', titleSource: 'auto' })
+    expect(s.notes.view(s.m.id)).toMatchObject({ status: 'failed', enhanced: null })
+    expect(s.prompts.filter(isTitle)).toHaveLength(1)
+    expect(s.prompts.find(isTitle)).toContain('We ship Tuesday.')
+  })
+
   it('espera la transcripción con resumen manual, sin leer Mis notas ni generar un resumen', async () => {
     const s = setup(medical)
     s.store.updateMeeting(s.m.id, { summaryManual: true })
