@@ -4,7 +4,7 @@ Transcripción privada de conversaciones 1:1 con IA local (**Qwen3-ASR 1.7B** + 
 
 Basado en un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT), aislando el código propio de Escriba en `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
 
-> **Estado (`v0.2.11`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
+> **Estado (`v0.2.12`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
 
 ## Recordar el acceso
 
@@ -39,12 +39,12 @@ Si no hay envíos pendientes, el servidor recibió los cambios. Al abrir la bóv
 
 ## Lectura en Antigravity
 
-**No uses datos clínicos reales en esta versión.** El conector comparte la transcripción completa de la sesión que autorices. Las iniciales, el contexto, los nombres de terceros y otros datos que quedan en el texto pueden identificar a las personas. No hay certificación HIPAA.
+**No uses datos clínicos reales en esta versión.** El conector comparte el título, el resumen disponible y la transcripción completa de la sesión que autorices. Las iniciales, el contexto, los nombres de terceros y otros datos que quedan en el texto pueden identificar a las personas. No hay certificación HIPAA.
 
 1. En **Ajustes → Conexiones**, elegí **Instalar en Antigravity**. Si el conector no aparece, reiniciá Antigravity.
 2. Abrí una sesión terminada y elegí **Compartir → Antigravity**. Confirmá el nombre de cada voz. Cambiar «Voz 1» por «Farid» actualiza todos sus turnos en la transcripción. Si la sesión está compartida, estos cambios también se sincronizan. Para corregir una sola intervención, usá **Voces → Todos los fragmentos**.
 3. Revisá la vista previa. Por ejemplo, «vos sos Farid y sos un buen psicólogo» queda como «vos sos F y sos un buen psicólogo». Se conservan los demás datos, incluidas fechas y cantidades. Revisá apodos y homónimos. Podés agregar otros nombres del participante para esta vista.
-4. Solo si querés compartir esa transcripción, elegí **Permitir lectura**. El agente puede consultar esa vista mediante `leer_sesion_protegida`. El audio, el título, tus notas y el resumen quedan fuera. Cada permiso reemplaza el anterior.
+4. Solo si querés compartir esa vista, elegí **Permitir lectura**. El agente puede consultar esa vista mediante `leer_sesion_protegida`. Quedan fuera el audio y **Mis notas**. Si el cliente recorta la respuesta, puede recuperar la misma vista por partes. Cada permiso reemplaza el anterior.
 5. Para impedir nuevas lecturas, elegí **Quitar acceso** o bloqueá la bóveda. Antigravity y su proveedor pueden conservar lo que ya recibieron. En **Conexiones** también podés desinstalar el conector.
 
 ## Descargas y documentación

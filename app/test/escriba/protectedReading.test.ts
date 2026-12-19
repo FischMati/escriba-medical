@@ -62,6 +62,20 @@ describe('Lectura protegida en Antigravity', () => {
     })).toMatchObject({ result: { isError: false, content: [{ text }] } })
   })
 
+  it('conserva cada sección y recupera la misma vista por partes si el cliente recorta respuestas', async () => {
+    const text = 'a'.repeat(7999) + '👋' + 'b'.repeat(7999) + 'Fin'
+    let allowed = true
+    const mcp = protectedServer(() => allowed ? text : null)
+    const part = (parte: number) => mcp.handle({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: 'leer_sesion_protegida', arguments: { parte } } })
+    for (const i of [0, -1, 1.1, Infinity]) expect(await part(i)).toHaveProperty('error')
+    for (const [i, expected] of ['a'.repeat(7999), '👋' + 'b'.repeat(7999), 'Fin', ''].entries()) {
+      expect(await part(i + 1)).toMatchObject({ result: { isError: false, content: [{ text: expected }] } })
+    }
+    allowed = false
+    expect(await part(2)).toMatchObject({ result: { isError: true } })
+  })
+
   it('rechaza accesos arbitrarios, excepciones internas y búsquedas de personas', async () => {
     const read = vi.fn(() => { throw new Error('secreto') })
     const mcp = protectedServer(read)

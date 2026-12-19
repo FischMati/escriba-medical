@@ -35,7 +35,7 @@ export function AgentSetting() {
           <p className="settings-description">
             {status?.installed
               ? 'Conector instalado. Si no aparece, reiniciá Antigravity. Desde Compartir elegí qué sesión revisar.'
-              : 'Desde Compartir podés autorizar la lectura de una transcripción completa. Antes de compartirla, revisá las iniciales de quienes hablaron.'}
+              : 'Desde Compartir podés autorizar la lectura del título, el resumen y la transcripción completa. Primero confirmás quién habló.'}
           </p>
           {error && <p role="alert" className="escriba-error-inline">{error}</p>}
         </div>
@@ -118,17 +118,17 @@ export function AgentDialog({ id, onClose }: { id: string; onClose: () => void }
   return (
     <MedicalDialog title="Compartir con Antigravity" testId="medical-agent-dialog" onClose={onClose}>
       {!status && !error ? <p>Preparando la sesión…</p> : !status?.installed ? <>
-        <p>Antigravity podrá leer la transcripción completa cuando la revises y autorices. Instalar el conector mantiene tus sesiones privadas.</p>
+        <p>Antigravity podrá leer el título, el resumen y la transcripción completa cuando autorices la sesión. Instalar el conector mantiene tus sesiones privadas.</p>
         <button disabled={busy} className="escriba-btn escriba-btn-primary" onClick={() => void run('install')}>Instalar en Antigravity</button>
       </> : !status.available ? <p>Elegí una sesión terminada que tenga una transcripción.</p> : !status.text ?
         <ConfirmVoices id={id} suggestions={status.suggestions} otherNames={otherNames} setOtherNames={setOtherNames}
           preview={revision => run('preview', undefined, { revision, otherNames })} /> : <>
-        <p>Escriba reemplaza los nombres que confirmaste por iniciales. Revisá si quedó algún apodo o si otra persona se llama igual. Los demás datos quedan tal cual.</p>
+        <p>Revisá el título, el resumen y la transcripción completa. Escriba solo reemplaza los nombres que confirmaste por iniciales. Revisá si quedó algún apodo o si otra persona se llama igual. Los demás datos quedan tal cual.</p>
         <div>
           <h3>Lo que puede leer Antigravity</h3>
           <div tabIndex={0} data-testid="medical-agent-preview" className="medical-mcp-preview">{status.text}</div>
         </div>
-        <p className="escriba-muted">El audio y tus notas quedan fuera. Antigravity puede enviar el texto a su proveedor y conservarlo.</p>
+        <p className="escriba-muted">El audio y «Mis notas» quedan fuera. Antigravity puede enviar el texto a su proveedor y conservarlo.</p>
         <p role="status">{status.allowed ? 'Acceso activo. Si bloqueás la bóveda o quitás el acceso, Antigravity ya no podrá volver a leer esta sesión.' : status.sharing
           ? 'Si autorizás esta sesión, Antigravity pierde el acceso a la anterior.' : 'El acceso termina cuando bloqueás la bóveda o lo quitás.'}</p>
         <div className="escriba-row between">

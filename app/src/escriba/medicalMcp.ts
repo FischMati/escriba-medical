@@ -31,7 +31,8 @@ export function medicalMcp(store: Store, profile: string, active: () => boolean)
     return m
   }
   function preview(id: string, review: McpReview | undefined) {
-    if (!available(id) || !review) return null
+    const meeting = available(id)
+    if (!meeting || !review) return null
     // The voice editor works on the signed session. Do not share an older
     // snapshot if local transcription or sync advanced during confirmation.
     const session = loadEscribaBridge().vaultExportLegacySessions([id], true).find(s => s.id === id)
@@ -41,7 +42,9 @@ export function medicalMcp(store: Store, profile: string, active: () => boolean)
     if (local.length !== rows.length) return null
     if (rows.some((s, i) => s.startMs !== local[i].startMs || s.endMs !== local[i].endMs ||
       s.text.trim() !== local[i].text.trim())) return null
-    return protectedReading(rows.map((s, i) => ({ ...s, text: local[i].text })), review.otherNames)
+    return protectedReading(rows.map((s, i) => ({ ...s, text: local[i].text })), review.otherNames, {
+      title: meeting.title, summary: store.notes(id).enhanced,
+    })
   }
   function current() {
     if (!grant) return null

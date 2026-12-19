@@ -93,7 +93,7 @@ test('corrige todas las intervenciones antes de autorizar exactamente la vista p
     await confirm.click()
     await expect.poll(labels).toEqual(speakers('Farid', 'Matías'))
     const preview = page.getByTestId('medical-agent-preview')
-    const expected = speakers('F', 'M').map((who, i) => who + ': L ' + (i + 1) + ' of the long meeting.').join('\n')
+    const expected = 'Título\nLong meeting\n\nTranscripción\n' + speakers('F', 'M').map((who, i) => who + ': L ' + (i + 1) + ' of the long meeting.').join('\n')
     await expect(preview).toHaveJSProperty('textContent', expected)
     if (shots) await dialog.screenshot({ path: join(shots, 'previa-apodo.png'), animations: 'disabled' })
     expect((await readSession(profile)).isError).toBe(true)
@@ -151,18 +151,31 @@ test('corrige todas las intervenciones antes de autorizar exactamente la vista p
 test('una sesión anterior conserva el diálogo, los nombres de terceros, las fechas y la puntuación', async () => {
   const profile = mkdtempSync(join(win ? tmpdir() : '/tmp', 'mcp-'))
   const id = randomUUID()
+  // More than 1 MiB over the native MCP transport in the long-session check.
+  const middle = Array.from({ length: process.env.ESCRIBA_MCP_LONG ? 1200 : 0 }, (_, i) => [
+    i % 2 ? 'Voz 1' : 'Voz 2', i + ' · Matías, Farid. ' + 'Julia anota 12:45. ¿Seguimos? 👋  '.repeat(28) + 'Fin.',
+  ])
   const turns = [
     ['Voz 2', 'vos sos Farid y sos un buen psicólogo'],
     ['Voz 1', 'Gracias, Matías. ¿Y qué dijo Julia?'],
+    ...middle,
     ['Voz 2', 'Que el jueves a las 18:00 está bien.'],
     ['Voz 1', 'Perfecto. El jueves, entonces.'],
   ]
   const expected = [
+    'Título\nReunión de M y F con Julia\n',
+    'Resumen\n**Julia** llamó a M.\nF confirmó el jueves a las 18:00.\n',
+    'Transcripción',
     'M: vos sos F y sos un buen psicólogo',
     'F: Gracias, M. ¿Y qué dijo Julia?',
+    ...middle.map(([voice, text]) => (voice === 'Voz 1' ? 'F: ' : 'M: ') + text.replace('Matías, Farid', 'M, F')),
     'M: Que el jueves a las 18:00 está bien.',
     'F: Perfecto. El jueves, entonces.',
   ].join('\n')
+  if (middle.length) {
+    expect(Buffer.byteLength(expected)).toBeGreaterThan(1024 * 1024)
+    console.log('MCP synthetic transcript', turns.length, 'turns', Buffer.byteLength(expected), 'bytes')
+  }
   const previous = process.env.ESCRIBA_TEST_DEVICE_SECRET
   process.env.ESCRIBA_TEST_DEVICE_SECRET = 'test-mcp-only'
   try {
@@ -170,8 +183,8 @@ test('una sesión anterior conserva el diálogo, los nombres de terceros, las fe
     await bridge.vaultCreate(profile, 'Matías', 'clave-de-prueba')
     try {
       const segments = turns.map(([speaker, text], i) => ({ speaker, text, startMs: i * 3500, endMs: i * 3500 + 3000 }))
-      bridge.syncMirrorAndShare(id, 'Título fuera del MCP', 'es', Date.now() - 15000, Date.now(),
-        JSON.stringify(segments), [], 'Resumen fuera del MCP')
+      bridge.syncMirrorAndShare(id, 'Reunión de Matías y Farid con Julia', 'es', Date.now() - 15000, Date.now(),
+        JSON.stringify(segments), [], '**Julia** llamó a Matías.\nFarid confirmó el jueves a las 18:00.')
     } finally { bridge.vaultLock() }
   } catch (error) {
     rmSync(profile, { recursive: true, force: true })
@@ -191,6 +204,7 @@ test('una sesión anterior conserva el diálogo, los nombres de terceros, las fe
       const fake = (globalThis as unknown as { __fake__: { go(route: string): void } }).__fake__
       fake.go('/note/' + id)
     }, id)
+    await page.evaluate(id => window.yogurt.notes.setMine(id, 'Apunte privado que no debe salir', 1), id)
     await page.getByTestId('share-button').click()
     await page.getByTestId('medical-antigravity').click()
     const dialog = page.getByTestId('medical-agent-dialog')
@@ -207,6 +221,8 @@ test('una sesión anterior conserva el diálogo, los nombres de terceros, las fe
     expect((await readSession(profile)).content).toEqual([{ type: 'text', text: expected }])
     expect(await page.evaluate(async id => (await window.yogurt.transcript.get(id)).map(s => s.text), id))
       .toEqual(turns.map(([, text]) => text))
+    await page.evaluate(id => window.yogurt.notes.setEnhanced(id, 'Otro resumen', 1), id)
+    expect((await readSession(profile)).isError).toBe(true)
   } finally {
     await app.close()
     rmSync(profile, { recursive: true, force: true })
