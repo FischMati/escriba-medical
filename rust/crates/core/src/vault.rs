@@ -986,10 +986,54 @@ impl UnlockedVault {
     /// Los nombres observados son anotaciones locales por fragmento. Se guardan en la
     /// misma transacción que el texto y se incluyen en el sobre firmado de la sesión.
     pub fn append_recording(&self, meeting_id: &Uuid, raw: &[RawSegment], names: &[Option<String>]) -> Result<(Vec<Segment>, std::collections::BTreeMap<u32, String>)> {
+        let tx = self.conn.unchecked_transaction()?;
+        let saved = self.append_in_transaction(meeting_id, raw, names)?;
+        tx.commit()?;
+        Ok(saved)
+    }
+
+    // Keep the signed original. A correction appends a new signed version with
+    // the same timing and audio track, then supersedes the old one atomically.
+    pub fn correct_transcript(&self, id: &Uuid, revision: u64, seq: u32, before: &str, text: &str, offsets: &[usize]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut m = self.meeting(id)?;
+        if !self.is_mine(&m) || m.status != MeetingStatus::Ended {
+            return Err(Error::Forbidden("Solo quien grabó puede corregir el texto al terminar"));
+        }
+        let key = self.meeting_key(id)?;
+        let original = self.stored_segment(id, &key, seq)?;
+        verify_segment(&m, &original)?;
+        let mut notes = self.speaker_notes(id)?;
+        if notes.revision != revision || notes.hidden.contains(&seq) || original.text != before ||
+            text.trim().is_empty() || text.trim() != text || text == before {
+            return Err(Error::Format("El fragmento cambió o no es válido".into()));
+        }
+        let raw = RawSegment { text: text.to_owned(), speaker: original.speaker,
+            start_ms: original.start_ms, end_ms: original.end_ms };
+        let names = [notes.call_names.get(&seq).cloned()];
+        let (replacement, _) = self.append_in_transaction(id, &[raw], &names)?;
+        if let Some(mut turns) = notes.turns.get(&seq).cloned() {
+            if turns.len() != offsets.len() {
+                return Err(Error::Format("Revisá los límites de los turnos".into()));
+            }
+            for (turn, &at) in turns.iter_mut().zip(offsets) { turn.at = at; }
+            notes.assign(&replacement[0], turns)?;
+        }
+        notes.hidden.insert(seq);
+        notes.revision += 1;
+        notes.updated_at = now_ms();
+        notes.call_names.clear();
+        self.store_speaker_notes(id, &key, &notes)?;
+        self.save_meeting_and_notify(&mut m)?;
+        self.queue_speakers_update(&m, &notes)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn append_in_transaction(&self, meeting_id: &Uuid, raw: &[RawSegment], names: &[Option<String>]) -> Result<(Vec<Segment>, std::collections::BTreeMap<u32, String>)> {
         if !names.is_empty() && names.len() != raw.len() {
             return Err(Error::Format("Faltan atribuciones de la llamada".into()));
         }
-        let tx = self.conn.unchecked_transaction()?;
         let m = self.meeting(meeting_id)?;
         if !self.is_mine(&m) {
             return Err(Error::Forbidden("solo quien transcribe puede agregar texto"));
@@ -1034,7 +1078,6 @@ impl UnlockedVault {
                 self.queue_segments(&self.contact(id)?, meeting_id, &out, &names)?;
             }
         }
-        tx.commit()?;
         Ok((out, call_names))
     }
 
@@ -1756,6 +1799,27 @@ mod tests {
         Vault::create(&dir.join("vault.db"), "una contraseña larga", &[7u8; 32], profile, KdfParams::INSECURE_FOR_TESTS)
             .unwrap()
             .0
+    }
+
+    #[test]
+    fn a_correction_preserves_signed_original_and_rejects_stale_edits() {
+        let v = new_vault("texto");
+        let m = v.create_meeting("Archivo", "es", &[]).unwrap();
+        let original = v.append_transcript(&m.id, &[RawSegment {
+            start_ms: 2, end_ms: 700, speaker: Some("me".into()), text: "Era lunes".into(),
+        }]).unwrap()[0].clone();
+        v.finish_recording(&m.id, false).unwrap();
+        let rev = v.speaker_notes(&m.id).unwrap().revision;
+        assert!(v.correct_transcript(&m.id, rev, original.seq, "otra", "Era martes", &[0]).is_err());
+        v.correct_transcript(&m.id, rev, original.seq, "Era lunes", "Era martes", &[0]).unwrap();
+        assert!(v.correct_transcript(&m.id, rev, original.seq, "Era lunes", "Era viernes", &[0]).is_err());
+        assert_eq!(v.verify_transcript(&m.id).unwrap(), 2);
+        let rows = v.segments(&m.id).unwrap();
+        assert_eq!(rows[0].text, "Era lunes");
+        assert_eq!(rows[1].text, "Era martes");
+        assert_eq!(rows[1].speaker, original.speaker);
+        assert_eq!(rows[1].start_ms, original.start_ms);
+        assert_eq!(v.hidden_echoes(&m.id).unwrap(), [original.seq].into());
     }
 
     #[test]

@@ -197,6 +197,7 @@ export type EscribaNativeBridge = {
   vaultLock(): boolean
   openVaultStoreDb(dbPath: string, readOnly?: boolean): NativeSqlCipherDb
   syncRequestTitle(id: string, contact: string, previous: string, title: string): void
+  syncCorrectTranscript(meetingId: string, revision: number, seq: number, before: string, text: string, offsets: number[]): void
   syncEditSpeakers(meetingId: string, revision: number, changesJson: string): void
   vaultExportLegacySessions(ids?: string[], transcriptOnly?: boolean): LegacyMeetingExport[]
   vaultDeleteLocalData(meetingId: string, audioOnly: boolean): void

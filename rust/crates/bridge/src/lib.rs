@@ -558,6 +558,15 @@ pub fn sync_request_title(id: String, contact: String, previous: String, title: 
 }
 
 #[napi]
+pub fn sync_correct_transcript(meeting_id: String, revision: u32, seq: u32, before: String, text: String, offsets: Vec<u32>) -> Result<()> {
+    let id = uuid::Uuid::parse_str(&meeting_id).map_err(err)?;
+    let offsets: Vec<usize> = offsets.into_iter().map(|v| v as usize).collect();
+    vault_state::with_vault(|s| {
+        s.vault.correct_transcript(&id, u64::from(revision), seq, &before, &text, &offsets).map_err(|e| e.to_string())
+    }).map_err(err)
+}
+
+#[napi]
 pub fn sync_edit_speakers(meeting_id: String, revision: u32, changes_json: String) -> Result<()> {
     let changes = serde_json::from_str(&changes_json).map_err(err)?;
     sync_bridge::edit_speakers(&meeting_id, revision, changes).map_err(err)

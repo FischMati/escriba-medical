@@ -88,14 +88,20 @@ export type SharedSession = {
   voices: { label: string; count: number }[]
 }
 
-export type McpReview = { revision: number; otherNames: string[] }
+export type McpReview = { revision: number; otherNames: string[]; edit?: boolean }
+export type McpProposal = {
+  token: string; title: string; shared: boolean; kind: 'voice' | 'text'
+  changes: { turn: number; before: string; after: string; context?: string }[]
+}
 export type McpStatus = {
   installed: boolean; sharing: boolean; allowed: boolean; text: string | null
-  available: boolean; suggestions: string[]; review?: McpReview
+  editable?: boolean; available: boolean; suggestions: string[]; review?: McpReview
 }
 export type McpAction = 'status' | 'preview' | 'install' | 'remove' | 'allow' | 'revoke'
 
 export type EscribaApi = {
+  onProposal: (cb: (value: McpProposal | null) => void) => () => void
+  decideProposal: (token: string, accept: boolean) => Promise<boolean>
   medicalMcp: (action: McpAction, id?: string, reviewed?: string, review?: McpReview) => Promise<McpStatus>
   session: {
     incoming: () => Promise<string[]>
@@ -157,6 +163,12 @@ export type EscribaApi = {
 }
 
 export const escribaPreloadApi: EscribaApi = {
+  onProposal: cb => {
+    const listener = (_: unknown, value: McpProposal | null) => cb(value)
+    ipcRenderer.on('escriba:mcp:proposal', listener)
+    return () => { ipcRenderer.removeListener('escriba:mcp:proposal', listener) }
+  },
+  decideProposal: (token, accept) => ipcRenderer.invoke('escriba:mcp:decision', token, accept),
   medicalMcp: (action, id, reviewed, review) => ipcRenderer.invoke('escriba:medical-mcp', action, id, reviewed, review),
   session: {
     incoming: () => ipcRenderer.invoke('escriba:session:incoming'),

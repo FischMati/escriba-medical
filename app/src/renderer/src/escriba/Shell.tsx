@@ -1,7 +1,7 @@
 import type { ShareChoice } from './MedicalTools'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { EscribaLicenseStatus, EscribaSyncStatus, EscribaVaultStatus } from '../../../escriba/preload'
-import { AgentDialog } from './AgentAccess'
+import { AgentDialog, ProposalDialog } from './AgentAccess'
 import { SessionDialog } from './SessionDialog'
 import { StartDialog, type Choice } from './SessionStart'
 import { LicenseAndVaultModal } from './LicenseModal'
@@ -156,6 +156,7 @@ export function EscribaShell({ children }: { children: ReactNode }) {
   return (
     <MedicalContext.Provider value={{ open: setPanel, choose, sync: syncStatus, license }}>
       {children}
+      <ProposalDialog />
       {choice && <StartDialog choice={choice} finish={finish} />}
       {panel?.kind === 'session' && <SessionDialog id={panel.id} voices={panel.voices} close={close} />}
       {panel?.kind === 'antigravity' && <AgentDialog id={panel.id} onClose={close} />}

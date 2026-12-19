@@ -37,15 +37,16 @@ Con la versión 0.2.5 en ambos equipos, cualquiera puede editar el título de un
 
 Si no hay envíos pendientes, el servidor recibió los cambios. Al abrir la bóveda, el otro equipo busca los cambios automáticamente. Para seguir la transcripción en vivo desde el escritorio, ambos equipos deben tener una versión con esta función.
 
-## Lectura en Antigravity
+## Compartir con Antigravity
 
 **No uses datos clínicos reales en esta versión.** El conector comparte el título, el resumen disponible y la transcripción completa de la sesión que autorices. Las iniciales, el contexto, los nombres de terceros y otros datos que quedan en el texto pueden identificar a las personas. No hay certificación HIPAA.
 
 1. En **Ajustes → Conexiones**, elegí **Instalar en Antigravity**. Si el conector no aparece, reiniciá Antigravity.
-2. Abrí una sesión terminada y elegí **Compartir → Antigravity**. Confirmá el nombre de cada voz. Cambiar «Voz 1» por «Farid» actualiza todos sus turnos en la transcripción. Si la sesión está compartida, estos cambios también se sincronizan. Para corregir una sola intervención, usá **Voces → Todos los fragmentos**.
+2. Abrí una sesión terminada y elegí **Compartir → Antigravity**. Podés dejar las voces sin nombre. Cambiar «Voz 1» por «Farid» actualiza todos sus turnos en la transcripción. Si la sesión está compartida, estos cambios también se sincronizan. Para corregir una sola intervención, usá **Voces → Todos los fragmentos**.
 3. Revisá la vista previa. Por ejemplo, «vos sos Farid y sos un buen psicólogo» queda como «vos sos F y sos un buen psicólogo». Se conservan los demás datos, incluidas fechas y cantidades. Revisá apodos y homónimos. Podés agregar otros nombres del participante para esta vista.
 4. Solo si querés compartir esa vista, elegí **Permitir lectura**. El agente puede consultar esa vista mediante `leer_sesion_protegida`. Quedan fuera el audio y **Mis notas**. Si el cliente recorta la respuesta, puede recuperar la misma vista por partes. Cada permiso reemplaza el anterior.
-5. Para impedir nuevas lecturas, elegí **Quitar acceso** o bloqueá la bóveda. Antigravity y su proveedor pueden conservar lo que ya recibieron. En **Conexiones** también podés desinstalar el conector.
+5. Si querés recibir correcciones de voces o texto, marcá la opción de propuestas antes de autorizar. Revisá cada cambio en Escriba. Solo si lo aceptás se guarda y se sincroniza con quienes comparten la sesión. Solo quien grabó puede corregir el texto.
+6. Para impedir nuevas lecturas, elegí **Quitar acceso** o bloqueá la bóveda. Antigravity y su proveedor pueden conservar lo que ya recibieron. En **Conexiones** también podés desinstalar el conector.
 
 ## Descargas y documentación
 

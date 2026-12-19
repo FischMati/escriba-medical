@@ -1854,7 +1854,11 @@ app.whenReady().then(async () => {
   liveSync = escribaIpc
   syncSharedMeetingUpdate = escribaIpc.syncMeetingUpdate
   app.on('will-quit', () => escribaIpc.stop())
-  const closeMedicalMcp = medicalMcp(store, userDataDir(), vaultGate.isVaultActive)
+  const closeMedicalMcp = medicalMcp(store, userDataDir(), vaultGate.isVaultActive, escribaIpc,
+    value => {
+      if (value) showMain()
+      win?.webContents.send('escriba:mcp:proposal', value)
+    }, sender => win?.webContents === sender)
   vaultGate.setLockTeardown(async () => {
     lockingVault = true
     closeMedicalMcp()

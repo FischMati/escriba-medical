@@ -1,37 +1,14 @@
 import { _electron as electron, expect, test } from '@playwright/test'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { readSession } from './medicalClient'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import type { EscribaNativeBridge } from '../src/escriba/bridge'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
 
 const main = join(import.meta.dirname, '../out/main/index.js')
 const win = process.platform === 'win32'
-
-// Exercise the actual stdio command configured by Medical in the isolated profile.
-async function readSession(profile: string) {
-  const config = JSON.parse(readFileSync(join(profile, '.gemini/config/mcp_config.json'), 'utf8'))
-  const { command, args } = config.mcpServers['escriba-medical']
-  expect(command).toBe(join(import.meta.dirname, '../resources/bin/escriba-medical-mcp' + (win ? '.exe' : '')))
-  expect(args).toEqual([join(profile, win ? 'medical-mcp.pipe' : 'medical-mcp.sock')])
-  const child = spawn(command, args, { stdio: 'pipe' })
-  const lines = createInterface({ input: child.stdout })
-  try {
-    const reply = once(lines, 'line', { signal: AbortSignal.timeout(6000) })
-    child.stdin.write(JSON.stringify({
-      jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'leer_sesion_protegida', arguments: {} },
-    }) + '\n')
-    return JSON.parse((await reply)[0]).result
-  } finally {
-    lines.close()
-    child.stdin.end()
-    child.kill()
-  }
-}
 
 const launchProfile = (profile: string) => electron.launch({ args: [main], env: {
   ...process.env, YOGURT_FAKE: '1', YOGURT_FAKE_SPEECH: '1', YOGURT_FAKE_LLM_MS: '20',
@@ -83,7 +60,15 @@ test('corrige todas las intervenciones antes de autorizar exactamente la vista p
     const dialog = page.getByTestId('medical-agent-dialog')
     await dialog.getByRole('button', { name: 'Instalar en Antigravity' }).click()
     const confirm = page.getByTestId('medical-confirm-voices')
-    await expect(confirm).toBeDisabled()
+    await expect(confirm).toBeEnabled()
+    await confirm.click()
+    await expect(page.getByTestId('medical-agent-preview')).toContainText('Voz 2: Line')
+    await page.getByTestId('medical-grant').click()
+    await expect(page.getByTestId('medical-grant')).toHaveText('Quitar acceso')
+    expect((await readSession(profile)).content[0].text).toContain('Voz 2: Line')
+    expect((await readSession(profile, 'listar_turnos')).isError).toBe(true)
+    await page.getByTestId('medical-grant').click()
+    await expect(confirm).toBeEnabled()
     expect((await readSession(profile)).isError).toBe(true)
     await dialog.getByLabel('Voz 2', { exact: true }).fill('Matías')
     await dialog.getByRole('button', { name: /Agregar otro nombre/ }).click()
@@ -216,12 +201,54 @@ test('una sesión anterior conserva el diálogo, los nombres de terceros, las fe
     await page.getByTestId('medical-confirm-voices').click()
     await expect(page.getByTestId('medical-agent-preview')).toHaveJSProperty('textContent', expected)
     if (shots) await dialog.screenshot({ path: join(shots, 'previa.png'), scale: 'css', animations: 'disabled' })
+    await dialog.getByRole('checkbox', { name: /proponga cambios/ }).check()
     await page.getByTestId('medical-grant').click()
     await expect(page.getByTestId('medical-grant')).toHaveText('Quitar acceso')
     expect((await readSession(profile)).content).toEqual([{ type: 'text', text: expected }])
     expect(await page.evaluate(async id => (await window.yogurt.transcript.get(id)).map(s => s.text), id))
       .toEqual(turns.map(([, text]) => text))
+    await page.keyboard.press('Escape')
+    const list = async () => JSON.parse((await readSession(profile, 'listar_turnos')).content[0].text)
+    const listing = await list()
+    expect(listing.total).toBe(turns.length)
+    expect(JSON.stringify(listing)).not.toMatch(/Matías|Farid|Apunte privado/)
+    const { revision } = listing
+    const propose = (buscar: string, reemplazo: string) => readSession(profile, 'proponer_texto', { revision, turno: 1, buscar, reemplazo })
+    expect((await propose('F', 'X')).isError).toBe(true)
+    const modal = page.getByTestId('medical-proposal')
+    const edit = () => propose('buen psicólogo', 'gran psicólogo')
+    expect((await edit()).isError).toBe(false)
+    await expect(modal).toContainText('vos sos Farid y sos un gran psicólogo')
+    expect((await readSession(profile)).content[0].text).toBe(expected)
+    await modal.getByText('Rechazar', { exact: true }).click()
+    await expect(modal).toBeHidden()
+    expect((await readSession(profile)).content[0].text).toBe(expected)
+    expect((await edit()).isError).toBe(false)
+    if (shots) await modal.screenshot({ path: join(shots, 'propuesta.png'), scale: 'css', animations: 'disabled' })
+    const apply = modal.getByRole('button', { name: 'Guardar cambios' })
+    await apply.click()
+    await expect(modal).toBeHidden()
+    expect((await edit()).isError).toBe(true)
+    const next = await list()
+    expect(next.turnos[0].texto).toBe('vos sos F y sos un gran psicólogo')
+    expect((await readSession(profile, 'proponer_voz', { revision: next.revision, grupo: next.turnos[0].grupo, nombre: 'Lucía' })).isError).toBe(false)
+    await expect(modal).toContainText('Lucía')
+    await apply.click()
+    await expect(modal).toBeHidden()
+    const updated = (await readSession(profile)).content[0].text
+    expect(updated).toContain('L: vos sos F y sos un gran psicólogo')
+    expect(updated).not.toMatch(/Matías|Farid|Lucía/)
+    expect(updated).toContain('L: Que el jueves a las 18:00 está bien.')
+    expect((await page.evaluate(id => window.yogurt.transcript.get(id), id))[0]).toMatchObject({
+      speaker: 'Lucía', text: 'vos sos Farid y sos un gran psicólogo',
+    })
+    const current = await list()
+    expect((await readSession(profile, 'proponer_voz', { revision: current.revision, turnos: [1], vozDestino: current.turnos[1].grupo })).isError).toBe(false)
+    await expect(modal).toBeVisible()
     await page.evaluate(id => window.yogurt.notes.setEnhanced(id, 'Otro resumen', 1), id)
+    await apply.click()
+    await expect(modal.getByRole('alert')).toBeVisible()
+    expect((await page.evaluate(id => window.yogurt.transcript.get(id), id))[0].speaker).toBe('Lucía')
     expect((await readSession(profile)).isError).toBe(true)
   } finally {
     await app.close()

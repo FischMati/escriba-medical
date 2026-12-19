@@ -32,12 +32,14 @@ describe('Lectura protegida en Antigravity', () => {
     ])).toBe('Á / A: Dra. Á, Á, Á. ¿A? Mañana, Anabel, de la casa. ¡F-M!\nF: A.\nM: Á')
   })
 
-  it('espera la corrección de todas las voces y admite apodos opcionales', () => {
+  it('deja las voces sin nombre y admite apodos opcionales', () => {
     const lines = [
       { speaker: 'Farid', track: 'them', text: 'Mati, ¿cómo estás?' },
       { speaker: 'Voz 1', track: 'me', text: 'Farid saludó a María.' },
     ]
-    expect(protectedReading(lines)).toBeNull()
+    expect(protectedReading(lines)).toBe('F: Mati, ¿cómo estás?\nVoz 1: F saludó a María.')
+    expect(protectedReading([{ track: 'me', speaker: 'me', text: 'Esa voz es tuya' },
+      { track: 'them', speaker: null, text: 'Otra persona más' }])).toBe('Voz 1: Esa voz es tuya\nOtra persona: Otra persona más')
     lines[1].speaker = 'Matías'
     expect(protectedReading(lines, ['Mati'])).toBe('F: M, ¿cómo estás?\nM: F saludó a María.')
     expect(protectedReading(lines, ['a\nb'])).toBeNull()

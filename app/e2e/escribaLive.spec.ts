@@ -1,5 +1,6 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { readSession } from './medicalClient'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
@@ -317,6 +318,41 @@ test('dos bóvedas reciben frases antes del cierre, recuperan un corte y respeta
     await sync(a)
     await sync(reopened)
     expect((await cards(reopened)).some(c => c.id === cancelled)).toBe(false)
+
+    // A pending edit never leaves the recorder. Only approval updates both vaults.
+    await a.evaluate(async id => {
+      await window.escriba.medicalMcp('install')
+      const result = await window.escriba.session.review(id)
+      const options = { revision: result!.revision, otherNames: [], edit: true }
+      const preview = await window.escriba.medicalMcp('preview', id, undefined, options)
+      await window.escriba.medicalMcp('allow', id, preview.text!, options)
+    }, privateId)
+    const owner = join(dir, 'Martina')
+    const list = async () => JSON.parse((await readSession(owner, 'listar_turnos')).content[0].text)
+    const access = await list()
+    expect(access.total).toBe(1)
+    const originalLine = (await transcript(a, privateId))[0]
+    const changedLine = 'Nueva frase de prueba.'
+    const proposed = await readSession(owner, 'proponer_texto', {
+      revision: access.revision, turno: 1, buscar: access.turnos[0].texto, reemplazo: changedLine,
+    })
+    expect(proposed.isError).toBe(false)
+    const modal = a.getByTestId('medical-proposal')
+    await expect(modal).toContainText(changedLine)
+    await sync(a)
+    await sync(reopened)
+    expect(await transcript(reopened, privateId)).toEqual([originalLine])
+    await snapshot(a, 'aprobacion-antes-de-sincronizar')
+    const accept = modal.getByRole('button', { name: 'Guardar y sincronizar' })
+    await accept.click()
+    await expect(modal).toBeHidden()
+    expect(await transcript(a, privateId)).toEqual([changedLine])
+    await expect.poll(() => transcript(reopened, privateId), { timeout: 16_000 }).toEqual([changedLine])
+    const rename = await readSession(owner, 'proponer_voz', { revision: (await list()).revision, turnos: [1], nombre: 'Teresa' })
+    expect(rename.isError).toBe(false)
+    await accept.click()
+    await expect.poll(() => reopened.evaluate(async id => (await window.yogurt.transcript.get(id))[0].speaker, privateId), { timeout: 16_000 }).toBe('Teresa')
+    await a.evaluate(() => window.escriba.medicalMcp('revoke'))
 
     // Permanent removal is local, also on a second unlock.
     expect(await reopened.evaluate(id => window.yogurt.meetings.delete(id), id)).toBe('deleted')
