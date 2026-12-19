@@ -6,6 +6,10 @@ import { join } from 'node:path'
 import { openStore, type Meeting, type Store } from '../src/main/store'
 import { hookCallNames, watchIds, type WatchLine } from '../src/main/callNames'
 import { medicalCallStore } from '../src/main/callNames/medical'
+import { createSavedTranscriptions } from '../src/main/savedTranscription'
+import { createPipeline } from '../src/main/asr/pipeline'
+import { transcriptSpeaker, turns } from '../src/shared/transcript'
+import { t } from '../src/shared/i18n'
 import { readCall, type AxNode } from '../src/main/callNames/parse'
 import { attendeeMembership } from '../src/shared/people'
 
@@ -48,7 +52,8 @@ const webexLine = (t: number): WatchLine => ({ t, app: 'Cisco-Systems.Spark', wi
 
 function setup(o: { app?: string | null; attendees?: Meeting['attendees']; micPids?: Record<string, number[]>; myNames?: string[] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'yogurt-callnames-')); dirs.push(root)
-  const store = openStore(join(root, 'yogurt.db')); stores.push(store)
+  const dbPath = join(root, 'yogurt.db')
+  const store = openStore(dbPath); stores.push(store)
   const m = store.createMeeting({ title: 'Sync', startedAt: 1_000_000, endedAt: null, eventId: null, app: o.app === undefined ? 'Zoom' : o.app, attendees: o.attendees ?? [], state: 'recording' })
   let clock = 1_000_000
   const watched: string[][] = [], watchedPids: Array<number[] | undefined> = []
@@ -68,7 +73,7 @@ function setup(o: { app?: string | null; attendees?: Meeting['attendees']; micPi
   })
   const capture = new EventEmitter()
   return {
-    store, m, hook, watched, watchedPids, changed, logs, transcribed, stopped: () => stopped,
+    store, dbPath, m, hook, watched, watchedPids, changed, logs, transcribed, stopped: () => stopped,
     /** the processes of an app on the mic now */
     setMic(app: string, pids: number[]) { micPids[app] = pids },
     start() { starts.forEach((f) => f(m)); captures.forEach((f) => f(capture, m.id)) },
@@ -298,6 +303,88 @@ describe('hookCallNames', () => {
     expect(s.hook.nameFor(s.m.id, 1500, 4000)).toBe('Dana Smith')
     expect(s.hook.nameFor(s.m.id, 6000, 8000)).toBe('Ann Lee')
     expect(s.hook.nameFor('other', 1500, 4000)).toBeNull()
+  })
+
+  it('keeps both sides of a Chrome call distinct after closing and reopening without a readable window', async () => {
+    const s = setup({ app: 'Chrome' })
+    const { id } = s.m
+    s.start()
+    s.audio(0, 1_000_100)
+    s.emit({ t: 1_000_100, error: 'not-trusted' })
+    const pipe = createPipeline({
+      meetingId: id,
+      nameOf: (a, b) => s.hook.nameFor(id, a, b),
+      transcribe: async ({ track, startMs }) => [{
+        track, startMs, endMs: startMs + 1000, text: track === 'me' ? 'Local question' : 'Remote answer',
+      }],
+      save: lines => s.store.addSegments(lines), emit: () => {},
+    })
+    const phrase = Float32Array.from({ length: 32000 }, (_, i) => i < 16000 ? 0.3 * Math.sin(i / 10) : 0)
+    for (const [track, start] of [['me', 500], ['them', 3500], ['me', 6500]] as const) {
+      for (let i = 0; i < phrase.length; i += 1600) pipe.push(track, start + i / 16, phrase.subarray(i, i + 1600))
+    }
+    await pipe.finish()
+    s.stop(); s.transcribed(); await s.hook.finished(id)
+    s.store.updateMeeting(id, { state: 'stopped', endedAt: 1_009_000 })
+    s.store.close()
+    stores.splice(stores.indexOf(s.store), 1)
+    const reopened = openStore(s.dbPath)
+    stores.push(reopened)
+    const lines = reopened.segments(id)
+    expect(lines.map(l => [l.track, l.speaker])).toEqual([['me', 'me'], ['them', null], ['me', 'me']])
+    expect(turns(lines).map(([line]) => transcriptSpeaker(line))).toEqual([t('You'), t('Them'), t('You')])
+    expect(reopened.recordingSpeakers(id)).toEqual([])
+  })
+
+  it('names the missing part of an interrupted live transcript, then discards the call timeline', async () => {
+    const s = setup()
+    const { id } = s.m
+    s.start()
+    s.audio(0, 1_000_100)
+    for (let t = 1_000_000; t < 1_010_000; t += 500) {
+      s.emit(zoomLine(t, ['Alex Morgan', 'Dana Smith', 'Ann Lee'], t < 1_005_000 ? 'Dana Smith' : 'Ann Lee'))
+    }
+    const first = { meetingId: id, track: 'them' as const, startMs: 1000, endMs: 3000, text: 'First.', speaker: null }
+    s.store.addSegments([first])
+    s.stop()
+    s.store.updateMeeting(id, { state: 'stopped', transcriptionPending: true, transcriptionState: 'queued' })
+    s.transcribed()
+    await s.hook.finished(id)
+    expect(s.store.segments(id)[0].speaker).toBe('Dana Smith')
+    expect(s.store.recordingSpeakers(id).every(sample => !('unmuted' in sample))).toBe(true)
+
+    const jobs = createSavedTranscriptions({
+      store: s.store, ready: () => true, recording: () => false, changed: vi.fn(), summarize: vi.fn(),
+      tracks: async () => ({ them: (async function* () { yield new Float32Array(1600) })() }),
+      transcribe: async (meetingId, _tracks, options) => {
+        const speaker = s.hook.savedNames(meetingId)?.(6000, 8000) ?? null
+        s.store.addSegments([{ ...first, startMs: 6000, endMs: 8000, text: 'Second.', speaker }])
+        return options.fromMs?.them === 3000
+      },
+    })
+    await jobs.pump()
+    expect(s.store.segments(id).map(line => line.speaker)).toEqual(['Dana Smith', 'Ann Lee'])
+    expect(s.store.meeting(id)?.transcriptionState).toBe('done')
+    expect(s.store.recordingSpeakers(id)).toEqual([])
+  })
+
+  it('excludes the calendar owner from the saved audio just as it does at live close', async () => {
+    const s = setup()
+    const { id } = s.m
+    const owner = 'host@example.test'
+    s.store.updateMeeting(id, { eventId: 'fixture-event', ownEmail: owner, transcriptionDeferred: true })
+    s.start()
+    s.audio(0, 1_000_100)
+    for (let t = 1_000_000; t < 1_010_000; t += 500) {
+      const people = [owner.toUpperCase(), 'Ann Lee']
+      if (t >= 1_005_000) people.push('Dana Smith')
+      s.emit(zoomLine(t, people, owner.toUpperCase()))
+    }
+    s.stop(); s.transcribed(); await s.hook.finished(id)
+    const name = s.hook.savedNames(id)
+    expect(name?.(1000, 3000)).toBe('Ann Lee')
+    expect(name?.(6000, 8000)).toBeNull()
+    expect(s.store.recordingSpeakers(id).every(sample => sample.me === null)).toBe(true)
   })
 
   it('keeps the call’s timing and speakers for the saved transcript after the live reader closes', async () => {
