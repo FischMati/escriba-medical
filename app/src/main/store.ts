@@ -13,7 +13,7 @@ import { unusedPreparedNote } from '../shared/agendaNote'
 import { speakerOrder } from '../shared/speakerColors'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import { sourceOf, type TitleSource } from './titles'
+import { genericTitle, sourceOf, type TitleSource } from './titles'
 import { libraryTables } from './library/store'
 import { DEFAULT_FOLDER_APPEARANCE, isFolderIcon, isFolderColor, type FolderAppearance } from '../shared/folderAppearance'
 import { mdToDoc, type PMNode } from '../shared/markdown'
@@ -431,7 +431,10 @@ export class Store {
       const language = m.language ?? null
       const ownEmail = m.eventId ? normalizedEmail(m.ownEmail) : null
       this.rememberOwnEmail(ownEmail)
-      const titleSource = m.titleSource ?? sourceOf(m.title, m.eventId)
+      // Capture the source once. Later calendar refreshes only change eventTitle.
+      let titleSource = m.titleSource ?? sourceOf(m.title, m.eventId)
+      if (m.eventId && titleSource === 'generic' && m.eventTitle?.trim() && m.title === m.eventTitle) titleSource = 'calendar'
+      if (m.state === 'prepared' && titleSource === 'calendar' && m.eventTitle === '' && genericTitle(m.title)) titleSource = 'generic'
       this.db.prepare('INSERT INTO meetings (id, title, started_at, ended_at, event_id, app, attendees, state, language, title_source, duration_ms, event_started_at, event_ended_at, event_title, event_calendar_name, event_calendar_source, source, source_id, transcription_pending, transcription_deferred, own_email, keep_attendees, summary_manual, transcription_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(id, m.title, m.startedAt, m.endedAt, m.eventId, m.app, JSON.stringify(m.attendees), m.state, language, titleSource, m.durationMs ?? null, m.eventStartedAt ?? null, m.eventEndedAt ?? null, m.eventTitle ?? null, m.eventCalendarName ?? null, m.eventCalendarSource ?? null, m.source ?? null, m.sourceId ?? null, Number(!!m.transcriptionPending), Number(!!m.transcriptionDeferred), ownEmail, Number(!!m.keepAttendees), Number(!!m.summaryManual), m.transcriptionState ?? null)
       rememberPeople(this.db, m.attendees)

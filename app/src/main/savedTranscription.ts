@@ -15,6 +15,8 @@ export function createSavedTranscriptions(d: {
   changed: (id: string,replaced?:boolean) => void; summarize: (id: string) => void
   /** a recording's transcript is whole (new, or put in place of the old one): whether or not a summary follows */
   transcribed?: (id: string) => void
+  /** The transcript is complete, but the summary is manual or already saved. */
+  titleOnly?: (id: string) => void
 }) {
   let running: { id:string; abort:AbortController; stopped:boolean } | undefined
   let draining=false, quitting=false
@@ -60,6 +62,7 @@ export function createSavedTranscriptions(d: {
           const phoneDraft=isPhoneDraft(d.store.meeting(id))
           if(phoneDraft)phoneDraftReplaced(d.store,id)
           if(!meeting.summaryManual && (phoneDraft||(!meeting.transcriptionAgain && meeting.transcriptionDeferred)||!d.store.notes(id).enhanced?.trim()))d.summarize(id)
+          else d.titleOnly?.(id)
         } catch(error) {
           if(d.store.meeting(id)){if(job.stopped)stopped(id);else set(id,job.abort.signal.aborted?'queued':'error')}
           if(!job.abort.signal.aborted)console.error('Saved transcription failed',id,error)

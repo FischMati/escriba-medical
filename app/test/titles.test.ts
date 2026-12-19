@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { genericTitle, setGenericTitles } from '../src/main/titles'
 import { openStore, type Store } from '../src/main/store'
-import { initMeetings, renameMeeting, startMeeting, stopMeeting } from '../src/main/meeting'
+import { initMeetings, prepareMeeting, renameMeeting, startMeeting, stopMeeting } from '../src/main/meeting'
 
 const dirs: string[] = []
 const stores: Store[] = []
@@ -37,6 +37,15 @@ describe('genericTitle', () => {
 })
 
 describe('where a title came from', () => {
+  it('distinguishes a literal calendar title from an empty prepared event before the calendar changes', () => {
+    const store = openStore(':memory:'); stores.push(store); initMeetings(store)
+    const event = { id: 'e1', title: 'Meeting', start: 1, end: 2, attendees: [], url: null }
+    const a = startMeeting({ title: event.title, event, app: null })
+    stopMeeting(a.id)
+    store.rememberEvent({ ...event, title: '' })
+    expect(store.meeting(a.id)).toMatchObject({ title: 'Meeting', titleSource: 'calendar', eventTitle: '' })
+    expect(prepareMeeting({ ...event, id: 'e2', title: '' })).toMatchObject({ title: 'Meeting', titleSource: 'generic' })
+  })
   it('a meeting started from an event has a calendar title; one without, a generic one; a rename makes it theirs', () => {
     const store = openStore(':memory:'); stores.push(store); initMeetings(store)
     const event = { id: 'e1', title: 'Design review', start: 1, end: 2, attendees: [], url: null }
