@@ -1,6 +1,9 @@
 import { _electron as electron, expect, test } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
+import type { EscribaNativeBridge } from '../src/escriba/bridge'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,14 +33,16 @@ async function readSession(profile: string) {
   }
 }
 
+const launchProfile = (profile: string) => electron.launch({ args: [main], env: {
+  ...process.env, YOGURT_FAKE: '1', YOGURT_FAKE_SPEECH: '1', YOGURT_FAKE_LLM_MS: '20',
+  YOGURT_SYSTEM_LANGUAGES: 'es', YOGURT_BACKGROUND: '1', YOGURT_USER_DATA: profile,
+  ESCRIBA_TEST_VAULT_GATE: '1', ESCRIBA_FAST_KDF_FOR_TESTS: '1', ESCRIBA_TEST_DEVICE_SECRET: 'test-mcp-only',
+  ESCRIBA_LEGACY_DIR: join(profile, 'empty'), ESCRIBA_RELAY_URL: 'https://127.0.0.1:1',
+} })
+
 test('corrige todas las intervenciones antes de autorizar exactamente la vista previa en MCP', async () => {
   const profile = mkdtempSync(join(win ? tmpdir() : '/tmp', 'mcp-'))
-  const launch = () => electron.launch({ args: [main], env: {
-    ...process.env, YOGURT_FAKE: '1', YOGURT_FAKE_SPEECH: '1', YOGURT_FAKE_LLM_MS: '20',
-    YOGURT_SYSTEM_LANGUAGES: 'es', YOGURT_BACKGROUND: '1', YOGURT_USER_DATA: profile,
-    ESCRIBA_TEST_VAULT_GATE: '1', ESCRIBA_FAST_KDF_FOR_TESTS: '1', ESCRIBA_TEST_DEVICE_SECRET: 'test-mcp-only',
-    ESCRIBA_LEGACY_DIR: join(profile, 'empty'), ESCRIBA_RELAY_URL: 'https://127.0.0.1:1',
-  } })
+  const launch = () => launchProfile(profile)
   let app = await launch()
   try {
     const page = await app.firstWindow()
@@ -84,13 +89,13 @@ test('corrige todas las intervenciones antes de autorizar exactamente la vista p
     await dialog.getByRole('button', { name: /Agregar otro nombre/ }).click()
     await dialog.getByRole('textbox', { name: /Otro nombre/ }).fill('Line')
     const shots = process.env.ESCRIBA_TEST_SHOTS
-    if (shots) await dialog.screenshot({ path: join(shots, 'confirmar.png'), animations: 'disabled' })
+    if (shots) await dialog.screenshot({ path: join(shots, 'confirmar-apodo.png'), animations: 'disabled' })
     await confirm.click()
     await expect.poll(labels).toEqual(speakers('Farid', 'Matías'))
     const preview = page.getByTestId('medical-agent-preview')
     const expected = speakers('F', 'M').map((who, i) => who + ': L ' + (i + 1) + ' of the long meeting.').join('\n')
     await expect(preview).toHaveJSProperty('textContent', expected)
-    if (shots) await dialog.screenshot({ path: join(shots, 'previa.png'), animations: 'disabled' })
+    if (shots) await dialog.screenshot({ path: join(shots, 'previa-apodo.png'), animations: 'disabled' })
     expect((await readSession(profile)).isError).toBe(true)
     expect(await page.evaluate(async id => {
       const detail = await window.escriba.session.review(id)
@@ -137,6 +142,71 @@ test('corrige todas las intervenciones antes de autorizar exactamente la vista p
     expect(await again.evaluate(async id => (await window.yogurt.transcript.get(id)).map(s => s.speaker), id))
       .toEqual(speakers('Fernando', 'Matías'))
     expect((await readSession(profile)).isError).toBe(true)
+  } finally {
+    await app.close()
+    rmSync(profile, { recursive: true, force: true })
+  }
+})
+
+test('una sesión anterior conserva el diálogo, los nombres de terceros, las fechas y la puntuación', async () => {
+  const profile = mkdtempSync(join(win ? tmpdir() : '/tmp', 'mcp-'))
+  const id = randomUUID()
+  const turns = [
+    ['Voz 2', 'vos sos Farid y sos un buen psicólogo'],
+    ['Voz 1', 'Gracias, Matías. ¿Y qué dijo Julia?'],
+    ['Voz 2', 'Que el jueves a las 18:00 está bien.'],
+    ['Voz 1', 'Perfecto. El jueves, entonces.'],
+  ]
+  const expected = [
+    'M: vos sos F y sos un buen psicólogo',
+    'F: Gracias, M. ¿Y qué dijo Julia?',
+    'M: Que el jueves a las 18:00 está bien.',
+    'F: Perfecto. El jueves, entonces.',
+  ].join('\n')
+  const previous = process.env.ESCRIBA_TEST_DEVICE_SECRET
+  process.env.ESCRIBA_TEST_DEVICE_SECRET = 'test-mcp-only'
+  try {
+    const bridge = createRequire(import.meta.url)('../resources/bin/escriba-bridge.node') as EscribaNativeBridge
+    await bridge.vaultCreate(profile, 'Matías', 'clave-de-prueba')
+    try {
+      const segments = turns.map(([speaker, text], i) => ({ speaker, text, startMs: i * 3500, endMs: i * 3500 + 3000 }))
+      bridge.syncMirrorAndShare(id, 'Título fuera del MCP', 'es', Date.now() - 15000, Date.now(),
+        JSON.stringify(segments), [], 'Resumen fuera del MCP')
+    } finally { bridge.vaultLock() }
+  } catch (error) {
+    rmSync(profile, { recursive: true, force: true })
+    throw error
+  } finally {
+    if (previous === undefined) delete process.env.ESCRIBA_TEST_DEVICE_SECRET
+    else process.env.ESCRIBA_TEST_DEVICE_SECRET = previous
+  }
+  const app = await launchProfile(profile)
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(10000)
+    await page.getByTestId('escriba-unlock-pass').fill('clave-de-prueba')
+    await page.getByTestId('escriba-unlock-submit').click()
+    await expect(page.getByTestId('home')).toBeVisible({ timeout: 15000 })
+    await app.evaluate((_electron, id) => {
+      const fake = (globalThis as unknown as { __fake__: { go(route: string): void } }).__fake__
+      fake.go('/note/' + id)
+    }, id)
+    await page.getByTestId('share-button').click()
+    await page.getByTestId('medical-antigravity').click()
+    const dialog = page.getByTestId('medical-agent-dialog')
+    await dialog.getByRole('button', { name: 'Instalar en Antigravity' }).click()
+    await dialog.getByLabel('Voz 1', { exact: true }).fill('Farid')
+    await dialog.getByLabel('Voz 2', { exact: true }).fill('Matías')
+    const shots = process.env.ESCRIBA_TEST_SHOTS
+    if (shots) await dialog.screenshot({ path: join(shots, 'confirmar.png'), scale: 'css', animations: 'disabled' })
+    await page.getByTestId('medical-confirm-voices').click()
+    await expect(page.getByTestId('medical-agent-preview')).toHaveJSProperty('textContent', expected)
+    if (shots) await dialog.screenshot({ path: join(shots, 'previa.png'), scale: 'css', animations: 'disabled' })
+    await page.getByTestId('medical-grant').click()
+    await expect(page.getByTestId('medical-grant')).toHaveText('Quitar acceso')
+    expect((await readSession(profile)).content).toEqual([{ type: 'text', text: expected }])
+    expect(await page.evaluate(async id => (await window.yogurt.transcript.get(id)).map(s => s.text), id))
+      .toEqual(turns.map(([, text]) => text))
   } finally {
     await app.close()
     rmSync(profile, { recursive: true, force: true })
