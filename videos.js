@@ -106,7 +106,7 @@ export default {
   "antigravity": {
     media: "08-antigravity",
     context:
-      "La vista protegida usa una lista cerrada de temas y frases. Antigravity puede enviar esa vista a su proveedor y conservarla. Usá datos ficticios.",
+      "El video muestra la vista anterior. Ahora, después de confirmar las voces, revisás el título, el resumen y la transcripción completa con iniciales. Antigravity puede enviar el texto a su proveedor y conservarlo. Usá datos ficticios.",
     seconds: 29,
     steps: [
       [0, "Abrí Ajustes y elegí Conexiones."],
@@ -138,7 +138,7 @@ export default {
   },
   "optimizar-titulo": {
     media: "10-optimizar-titulo",
-    context: "Usamos la versión 0.2.7 para Mac, dos bóvedas de prueba y una sugerencia simulada. En Android, también vas a encontrar Optimizar título debajo del nombre de la sesión.",
+    context: "Usamos la versión 0.2.7 para Mac, dos bóvedas de prueba y una sugerencia simulada. En la versión nueva, Escriba genera el título automáticamente. Si ya elegiste uno, la flecha circular permite pedir otra opción.",
     seconds: 25,
     steps: [
       [0, "Abrí la sesión. Podés conservar el título que escribiste."],
@@ -152,7 +152,7 @@ export default {
   },
   "editar-titulo-android": {
     media: "11-editar-titulo-android",
-    context: "Vista previa de la interfaz de Android 0.2.8 con datos ficticios y una sugerencia simulada. Para optimizar títulos en tu teléfono, descargá el modelo de texto en Ajustes.",
+    context: "Vista previa de la interfaz de Android 0.2.8 con datos ficticios y una sugerencia simulada. Ahora la flecha circular reemplaza al botón del video. Para generar títulos en tu teléfono, descargá el modelo de texto en Ajustes.",
     seconds: 33,
     steps: [
       [0, "En Sesiones, abrí una conversación terminada."],
