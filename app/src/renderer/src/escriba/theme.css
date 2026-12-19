@@ -508,3 +508,18 @@ html.widget,
   .escriba-modal[open] { animation: medical-enter 155ms cubic-bezier(.16,1,.3,1); }
   @keyframes medical-enter { from { transform: translateY(5px); opacity: .6; } }
 }
+
+[data-testid="medical-agent-dialog"] .medical-panel { gap: 14px; }
+.medical-voice-example { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 400; }
+.medical-mcp-preview {
+  margin-top: 6px;
+  padding: 12px;
+  max-height: clamp(9rem, 28dvh, 22rem);
+  white-space: pre-wrap;
+  overflow: auto;
+  user-select: text;
+  line-height: 1.55;
+  background: var(--escriba-papel);
+  border: 1px solid var(--escriba-linea-fuerte);
+  border-radius: 8px;
+}

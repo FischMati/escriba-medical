@@ -93,13 +93,21 @@ cargo test --manifest-path rust/Cargo.toml -p escriba-core -p escriba-ipc -p esc
 - **Tareas, bugs y hoja de ruta (Linear):** [Escriba (`P-MAT-3`)](https://linear.app/rama-matias/project/escriba-2f99c5cb265a)
 - **Repo legado Tauri (`v0.1.x`, `relay-cf/`, `site/`, móvil):** `FischMati/escriba` (privado)
 
+## Títulos en Medical
+
+En escritorio, la aplicación diferencia los títulos genéricos y los generados de los que ya se habían elegido. Si la sesión necesita un título, intenta generarlo en el equipo. Una edición manual tiene prioridad incluso si el modelo estaba trabajando. En sesiones con título previo, la flecha **Actualizar título** ofrece una alternativa que requiere confirmación.
+
 ## Antigravity y protección de datos
 
 El conector opcional usa la [configuración global de Antigravity](https://antigravity.google/docs/mcp/). Conserva las otras entradas de `mcpServers` y se detiene si el archivo es inválido o el nombre ya está ocupado por otra aplicación. El ejecutable `escriba-medical-mcp` solo transporta mensajes por un socket local o una tubería con nombre. No puede desbloquear la bóveda.
 
-La herramienta `leer_sesion_protegida` no acepta parámetros. La aplicación construye una vista con categorías y frases predeterminadas a partir de turnos visibles. La autorización vive en memoria, para una sola sesión y una vista específica. Cada lectura comprueba que la sesión siga disponible y produzca la misma vista. No se ofrecen búsquedas, herramientas de escritura, acceso al audio ni listados de sesiones. La autorización no verifica la identidad del proceso local que llama al conector. Limitá el acceso al usuario del equipo.
+La herramienta `leer_sesion_protegida` no acepta parámetros. Antes de autorizar el acceso, la persona confirma los nombres con el editor de voces. La edición usa la revisión de la bóveda y actualiza todos los turnos de cada grupo elegido. Una sesión ya compartida sincroniza estas correcciones con sus participantes. Las sugerencias de contactos quedan en el editor y los apodos adicionales solo se usan para esa lectura.
 
-La [guía de desidentificación del HHS](https://www.hhs.gov/hipaa/for-professionals/special-topics/de-identification/index.html) incluye los identificadores presentes en texto libre y el riesgo de identificación por contexto. El filtro no acredita el cumplimiento de Safe Harbor ni constituye una evaluación de un experto. Usá datos ficticios para probar esta versión.
+La vista conserva el texto y el orden de los turnos visibles. La aplicación sustituye los nombres confirmados en las etiquetas y en las frases por iniciales. Al comparar palabras completas admite variantes de mayúsculas y tildes. Los homónimos pueden coincidir y los apodos no indicados pueden quedar visibles. Se conservan las fechas, los datos de contacto y los nombres de terceros distintos de los confirmados. El audio, el resumen, las notas privadas y el título quedan fuera.
+
+Escriba verifica que los fragmentos locales coincidan con los de la sesión firmada y que las voces sigan en la revisión confirmada. La autorización vive en memoria, para una sola sesión y una vista específica. Cada lectura comprueba que la sesión siga disponible y produzca la misma vista. No se ofrecen búsquedas, herramientas de escritura, acceso al audio ni listados de sesiones. La autorización no verifica la identidad del proceso local que llama al conector. Limitá el acceso al usuario del equipo.
+
+La [guía de desidentificación del HHS](https://www.hhs.gov/hipaa/for-professionals/special-topics/de-identification/index.html) incluye los identificadores presentes en texto libre y el riesgo de identificación por contexto. La sustitución de nombres no acredita el cumplimiento de Safe Harbor ni constituye una evaluación de un experto. Usá datos ficticios para probar esta versión.
 
 ### Acceso recordado en escritorio
 

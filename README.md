@@ -16,7 +16,7 @@ En **Cuenta**, editá **Nombre para tus contactos** y elegí **Guardar nombre**.
 
 ## Títulos de las sesiones
 
-Al completar el resumen, Escriba reemplaza los títulos genéricos por uno basado en la conversación. Si ya escribiste el título, se conserva. Para pedir otra opción, usá **Optimizar título** al lado del título de una sesión terminada. Podés revisar la propuesta y elegir **Usar título** o **Descartar**. Solo se comparte el título que aceptás si la sesión ya está compartida.
+Si no elegiste un título, Escriba intenta generarlo a partir de la conversación con el modelo local. Si ya le pusiste un nombre a la sesión, lo conserva y muestra la flecha circular **Actualizar título** para pedir otra opción. Podés revisar la propuesta y elegir **Usar título** o **Descartar**. Solo se comparte el título que aceptás si la sesión ya está compartida.
 
 ## Sesiones compartidas
 
@@ -39,12 +39,13 @@ Si no hay envíos pendientes, el servidor recibió los cambios. Al abrir la bóv
 
 ## Lectura en Antigravity
 
-**No uses datos clínicos reales en esta versión.** La vista protegida es experimental. Un conjunto de temas puede revelar la identidad de una persona por contexto. No hay certificación HIPAA.
+**No uses datos clínicos reales en esta versión.** El conector comparte la transcripción completa de la sesión que autorices. Las iniciales, el contexto, los nombres de terceros y otros datos que quedan en el texto pueden identificar a las personas. No hay certificación HIPAA.
 
 1. En **Ajustes → Conexiones**, elegí **Instalar en Antigravity**. Si el conector no aparece, reiniciá Antigravity.
-2. Abrí una sesión terminada y elegí **Compartir → Antigravity**. El conector solo muestra temas y frases generales de una lista cerrada. Se omiten detalles, fechas, nombres, cantidades, títulos, audio y notas. Las menciones pueden ser preguntas o negaciones.
-3. Solo si la vista previa es adecuada para compartir, elegí **Permitir lectura**. El agente puede consultar esa vista mediante `leer_sesion_protegida`. Cada permiso reemplaza el anterior.
-4. Para impedir nuevas lecturas, elegí **Quitar acceso** o bloqueá la bóveda. Antigravity y su proveedor pueden conservar lo que ya recibieron. En **Conexiones** también podés desinstalar el conector.
+2. Abrí una sesión terminada y elegí **Compartir → Antigravity**. Confirmá el nombre de cada voz. Cambiar «Voz 1» por «Farid» actualiza todos sus turnos en la transcripción. Si la sesión está compartida, estos cambios también se sincronizan. Para corregir una sola intervención, usá **Voces → Todos los fragmentos**.
+3. Revisá la vista previa. Por ejemplo, «vos sos Farid y sos un buen psicólogo» queda como «vos sos F y sos un buen psicólogo». Se conservan los demás datos, incluidas fechas y cantidades. Revisá apodos y homónimos. Podés agregar otros nombres del participante para esta vista.
+4. Solo si querés compartir esa transcripción, elegí **Permitir lectura**. El agente puede consultar esa vista mediante `leer_sesion_protegida`. El audio, el título, tus notas y el resumen quedan fuera. Cada permiso reemplaza el anterior.
+5. Para impedir nuevas lecturas, elegí **Quitar acceso** o bloqueá la bóveda. Antigravity y su proveedor pueden conservar lo que ya recibieron. En **Conexiones** también podés desinstalar el conector.
 
 ## Descargas y documentación
 

@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
+import { needsVoiceName } from '../../../escriba/voiceLabels'
 import type { Meeting } from '../../../shared/types'
 import type { EscribaContact, ReviewTurn, SharedSession } from '../../../escriba/preload'
 import { AudioLines, ChevronRight, Circle, Lock, Users } from '../components/Icons'
@@ -7,7 +8,7 @@ import { MedicalContext } from './MedicalTools'
 import { MedicalDialog } from './MedicalDialog'
 import { contactDetail, Recipients, scope, ShareTiming } from './SessionStart'
 
-const uncertain = (label: string) => /^(?:Voz \d+|Persona \d+|Voces superpuestas|Por revisar|Sin identificar|Micrófono|Varias voces)$/iu.test(label)
+const uncertain = needsVoiceName
 const cleanError = (err: unknown) => String(err).replace(/^Error: (?:Error invoking remote method '[^']+': (?:Error: )?)?/, '')
 
 function useSession(id: string, state?: string) {
@@ -247,11 +248,36 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
   </MedicalDialog>
 }
 
+const groupable = (label: string) => !/^(Por revisar|Sin identificar|Voces superpuestas|Varias voces|Audio)$/i.test(label)
+
+export function VoiceFields({ voices, rows, draft, update, suggestions, disabled }: {
+  voices: SharedSession['voices']; rows: ReviewTurn[]; draft: Record<string, string>
+  update: (draft: Record<string, string>) => void; suggestions?: string[]; disabled: boolean
+}) {
+  return <div className="escriba-stack">
+    {voices.map(({ label, count }) => {
+      const example = rows.find(r => r.label === label)?.text
+      return <label key={label} className="escriba-field">
+        <span>{label} · {count} {count === 1 ? 'turno' : 'turnos'}</span>
+        {example && <span className="escriba-muted medical-voice-example">{example}</span>}
+        <input aria-label={label} maxLength={60} autoComplete="off" spellCheck={false} disabled={disabled}
+          list={suggestions ? 'medical-voice-suggestions' : undefined}
+          placeholder={uncertain(label) ? 'Nombre' : label}
+          value={Object.hasOwn(draft, label) ? draft[label] : ''}
+          onChange={e => update({ ...draft, [label]: e.target.value })} />
+      </label>
+    })}
+    {suggestions && <datalist id="medical-voice-suggestions">
+      {suggestions.map(name => <option key={name} value={name} />)}
+    </datalist>}
+  </div>
+}
+
 function VoiceReview({ id, session, back, close }: { id: string; session: SharedSession; back: () => void; close: () => void }) {
   const [rows, setRows] = useState<ReviewTurn[]>([])
   const [loaded, setLoaded] = useState<number>()
   const [voiceList, setVoiceList] = useState(session.voices)
-  const [mode, setMode] = useState<'pending' | 'estimated' | 'all' | 'groups'>('pending')
+  const [mode, setMode] = useState<'pending' | 'estimated' | 'all' | 'groups'>('groups')
   const [edits, setEdits] = useState<Record<number, string>>({})
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [page, setPage] = useState(0)
@@ -267,7 +293,7 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
       setRows(result.rows)
       setVoiceList(result.voices)
       setLoaded(result.revision)
-      if (!reload && result.rows.every(r => !uncertain(r.label))) setMode('groups')
+      if (!reload && result.voices.every(v => !groupable(v.label))) setMode('pending')
     }).catch(e => { if (active) setFailure(cleanError(e)) })
     return () => { active = false }
   }, [id, reload])
@@ -309,10 +335,8 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
     {mode === 'estimated' && <p className="escriba-muted">Estas voces se estimaron a partir de los grupos de voz y el diálogo. Elegí el nombre para confirmarlo o corregirlo.</p>}
     {mode === 'groups' ? <div className="escriba-stack">
       <p className="escriba-muted">El nombre se aplica a todos los turnos de esa voz. Para corregir un solo turno, elegí Todos los fragmentos.</p>
-      {voiceList.filter(v => !/^(Por revisar|Sin identificar|Voces superpuestas)$/.test(v.label)).map(v =>
-        <label key={v.label} className="escriba-field"><span>{v.label} · {v.count} {v.count === 1 ? 'turno' : 'turnos'}</span>
-          <input maxLength={60} placeholder={v.label} value={draft[v.label] ?? ''} onChange={e => { setSaved(false); setDraft({ ...draft, [v.label]: e.target.value }) }} />
-        </label>)}
+      <VoiceFields voices={voiceList.filter(v => groupable(v.label))} rows={rows} draft={draft}
+        disabled={busy || stale} update={next => { setSaved(false); setDraft(next) }} />
     </div> : <>
       {!turns.length && loaded !== undefined && <p>No quedan fragmentos en esta vista.</p>}
       {!!turns.length && <div className="medical-turns" key={page}>

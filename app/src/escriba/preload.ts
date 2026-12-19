@@ -88,20 +88,24 @@ export type SharedSession = {
   voices: { label: string; count: number }[]
 }
 
-export type McpStatus = { installed: boolean; sharing: boolean; allowed: boolean; text: string | null }
-export type McpAction = 'status' | 'install' | 'remove' | 'allow' | 'revoke'
+export type McpReview = { revision: number; otherNames: string[] }
+export type McpStatus = {
+  installed: boolean; sharing: boolean; allowed: boolean; text: string | null
+  available: boolean; suggestions: string[]; review?: McpReview
+}
+export type McpAction = 'status' | 'preview' | 'install' | 'remove' | 'allow' | 'revoke'
 
 export type EscribaApi = {
-  medicalMcp: (action: McpAction, id?: string, reviewed?: string) => Promise<McpStatus>
+  medicalMcp: (action: McpAction, id?: string, reviewed?: string, review?: McpReview) => Promise<McpStatus>
   session: {
     incoming: () => Promise<string[]>
     live: (id: string, recipients: string[]) => Promise<void>
     plan: (id: string, contact: string | null) => Promise<void>
-    review: (id: string) => Promise<{ revision: number; voices: SharedSession['voices']; rows: ReviewTurn[] } | null>
+    review: (id: string) => Promise<{ revision: number; voices: SharedSession['voices']; rows: ReviewTurn[]; shared: boolean } | null>
     turns: (id: string, revision: number, edits: Record<number, string>) => Promise<void>
     suggestTitle: (id: string, expected: string) => Promise<string | null>
     details: (id: string) => Promise<SharedSession | null>
-    voices: (id: string, revision: number, names: Record<string, string>) => Promise<void>
+    voices: (id: string, revision: number, names: Record<string, string>) => Promise<number>
   }
   vault: {
     status: () => Promise<EscribaVaultStatus>
@@ -153,7 +157,7 @@ export type EscribaApi = {
 }
 
 export const escribaPreloadApi: EscribaApi = {
-  medicalMcp: (action, id, reviewed) => ipcRenderer.invoke('escriba:medical-mcp', action, id, reviewed),
+  medicalMcp: (action, id, reviewed, review) => ipcRenderer.invoke('escriba:medical-mcp', action, id, reviewed, review),
   session: {
     incoming: () => ipcRenderer.invoke('escriba:session:incoming'),
     live: (id, recipients) => ipcRenderer.invoke('escriba:session:live', { id, recipients }),

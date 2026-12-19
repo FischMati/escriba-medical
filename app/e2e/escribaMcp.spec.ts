@@ -1,0 +1,144 @@
+import { _electron as electron, expect, test } from '@playwright/test'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+
+const main = join(import.meta.dirname, '../out/main/index.js')
+const win = process.platform === 'win32'
+
+// Exercise the actual stdio command configured by Medical in the isolated profile.
+async function readSession(profile: string) {
+  const config = JSON.parse(readFileSync(join(profile, '.gemini/config/mcp_config.json'), 'utf8'))
+  const { command, args } = config.mcpServers['escriba-medical']
+  expect(command).toBe(join(import.meta.dirname, '../resources/bin/escriba-medical-mcp' + (win ? '.exe' : '')))
+  expect(args).toEqual([join(profile, win ? 'medical-mcp.pipe' : 'medical-mcp.sock')])
+  const child = spawn(command, args, { stdio: 'pipe' })
+  const lines = createInterface({ input: child.stdout })
+  try {
+    const reply = once(lines, 'line', { signal: AbortSignal.timeout(6000) })
+    child.stdin.write(JSON.stringify({
+      jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'leer_sesion_protegida', arguments: {} },
+    }) + '\n')
+    return JSON.parse((await reply)[0]).result
+  } finally {
+    lines.close()
+    child.stdin.end()
+    child.kill()
+  }
+}
+
+test('corrige todas las intervenciones antes de autorizar exactamente la vista previa en MCP', async () => {
+  const profile = mkdtempSync(join(win ? tmpdir() : '/tmp', 'mcp-'))
+  const launch = () => electron.launch({ args: [main], env: {
+    ...process.env, YOGURT_FAKE: '1', YOGURT_FAKE_SPEECH: '1', YOGURT_FAKE_LLM_MS: '20',
+    YOGURT_SYSTEM_LANGUAGES: 'es', YOGURT_BACKGROUND: '1', YOGURT_USER_DATA: profile,
+    ESCRIBA_TEST_VAULT_GATE: '1', ESCRIBA_FAST_KDF_FOR_TESTS: '1', ESCRIBA_TEST_DEVICE_SECRET: 'test-mcp-only',
+    ESCRIBA_LEGACY_DIR: join(profile, 'empty'), ESCRIBA_RELAY_URL: 'https://127.0.0.1:1',
+  } })
+  let app = await launch()
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(8000)
+    await page.getByTestId('escriba-create-name').fill('Matías')
+    await page.getByTestId('escriba-create-pass').fill('clave-de-prueba')
+    await page.getByTestId('escriba-create-pass2').fill('clave-de-prueba')
+    await page.getByTestId('escriba-create-submit').click()
+    await page.getByRole('checkbox', { name: 'Lo guardé en un lugar seguro' }).check()
+    await page.getByTestId('escriba-recovery-continue').click()
+    await expect(page.getByTestId('home')).toBeVisible({ timeout: 15000 })
+    const id = await app.evaluate(() => {
+      const fake = (globalThis as unknown as { __fake__: { bigMeeting(n: number): string; go(route: string): void } }).__fake__
+      const id = fake.bigMeeting(10)
+      fake.go('/note/' + id)
+      return id
+    })
+    const labels = () => page.evaluate(async id => (await window.yogurt.transcript.get(id)).map(s => s.speaker), id)
+    await page.evaluate(async id => {
+      const session = window.escriba.session
+      const review = await session.review(id)
+      await session.voices(id, review!.revision, { 'Ann Lee': 'Voz 1', 'Micrófono': 'Voz 2' })
+    }, id)
+    const speakers = (a: string, b: string) => [b, b, b, a, a, a, a, b, b, b]
+    expect(await labels()).toEqual(speakers('Voz 1', 'Voz 2'))
+    await page.getByTestId('note-transcript-toggle').click()
+    const who = page.getByTestId('transcript-who')
+    await expect(who).toHaveText(['Voz 2', 'Voz 1', 'Voz 2'])
+    await page.getByTestId('session-voices').click()
+    const editor = page.getByTestId('medical-voices')
+    await editor.getByRole('textbox', { name: 'Voz 1' }).fill('Farid')
+    await editor.getByRole('button', { name: 'Guardar voces' }).click()
+    await expect.poll(labels).toEqual(speakers('Farid', 'Voz 2'))
+    await page.keyboard.press('Escape')
+    await expect(who).toHaveText(['Voz 2', 'Farid', 'Voz 2'])
+    await page.getByTestId('share-button').click()
+    await page.getByTestId('medical-antigravity').click()
+    const dialog = page.getByTestId('medical-agent-dialog')
+    await dialog.getByRole('button', { name: 'Instalar en Antigravity' }).click()
+    const confirm = page.getByTestId('medical-confirm-voices')
+    await expect(confirm).toBeDisabled()
+    expect((await readSession(profile)).isError).toBe(true)
+    await dialog.getByLabel('Voz 2', { exact: true }).fill('Matías')
+    await dialog.getByRole('button', { name: /Agregar otro nombre/ }).click()
+    await dialog.getByRole('textbox', { name: /Otro nombre/ }).fill('Line')
+    const shots = process.env.ESCRIBA_TEST_SHOTS
+    if (shots) await dialog.screenshot({ path: join(shots, 'confirmar.png'), animations: 'disabled' })
+    await confirm.click()
+    await expect.poll(labels).toEqual(speakers('Farid', 'Matías'))
+    const preview = page.getByTestId('medical-agent-preview')
+    const expected = speakers('F', 'M').map((who, i) => who + ': L ' + (i + 1) + ' of the long meeting.').join('\n')
+    await expect(preview).toHaveJSProperty('textContent', expected)
+    if (shots) await dialog.screenshot({ path: join(shots, 'previa.png'), animations: 'disabled' })
+    expect((await readSession(profile)).isError).toBe(true)
+    expect(await page.evaluate(async id => {
+      const detail = await window.escriba.session.review(id)
+      return window.escriba.medicalMcp('allow', id, 'otra versión', { revision: detail!.revision, otherNames: ['Line'] })
+        .then(() => true, () => false)
+    }, id)).toBe(false)
+    const grant = page.getByTestId('medical-grant')
+    await grant.click()
+    await expect(grant).toHaveText('Quitar acceso')
+    expect(await readSession(profile)).toEqual({ isError: false, content: [{ type: 'text', text: expected }] })
+    await page.keyboard.press('Escape')
+    await expect(who).toHaveText(['Matías', 'Farid', 'Matías'])
+    await page.getByTestId('share-button').click()
+    await page.getByTestId('medical-antigravity').click()
+    await expect(preview).toHaveJSProperty('textContent', expected)
+    await grant.click()
+    await expect(confirm).toBeEnabled()
+    expect((await readSession(profile)).isError).toBe(true)
+    await confirm.click()
+    await grant.click()
+    await expect(grant).toHaveText('Quitar acceso')
+    await page.evaluate(async id => {
+      const session = window.escriba.session
+      const review = await session.review(id)
+      await session.voices(id, review!.revision, { Farid: 'Fernando' })
+    }, id)
+    expect((await readSession(profile)).isError).toBe(true)
+    await page.keyboard.press('Escape')
+    await page.getByTestId('share-button').click()
+    await page.getByTestId('medical-antigravity').click()
+    await confirm.click()
+    await grant.click()
+    await expect(grant).toHaveText('Quitar acceso')
+    await page.keyboard.press('Escape')
+    await page.getByTestId('escriba-lock-btn').click()
+    await expect(page.getByTestId('escriba-vault-gate')).toBeVisible()
+    // Production relaunches Electron on lock. The test gate leaves that to us.
+    await app.close()
+    app = await launch()
+    const again = await app.firstWindow()
+    await again.getByTestId('escriba-unlock-pass').fill('clave-de-prueba')
+    await again.getByTestId('escriba-unlock-submit').click()
+    await expect(again.getByTestId('escriba-toolbar')).toBeVisible({ timeout: 15000 })
+    expect(await again.evaluate(async id => (await window.yogurt.transcript.get(id)).map(s => s.speaker), id))
+      .toEqual(speakers('Fernando', 'Matías'))
+    expect((await readSession(profile)).isError).toBe(true)
+  } finally {
+    await app.close()
+    rmSync(profile, { recursive: true, force: true })
+  }
+})

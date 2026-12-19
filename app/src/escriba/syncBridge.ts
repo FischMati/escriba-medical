@@ -1,3 +1,4 @@
+import { voiceLabel } from './voiceLabels'
 import { incomingTranscriptOpen } from '../shared/transcription'
 import { LONG_PAUSE_MS, splitTimeline } from './sessionTimeline'
 import { LiveSharing } from './liveSharing'
@@ -62,7 +63,7 @@ export function projectSpeakers(store: Store, m: LegacyMeetingExport): boolean {
 }
 
 const labels = (s: LegacySegmentExport): [number, string][] =>
-  s.turns?.length ? s.turns : [[0, s.speaker === 'me' ? 'Micrófono' : s.speaker || 'Sin identificar']]
+  s.turns?.length ? s.turns : [[0, voiceLabel(s.speaker)]]
 
 export function voiceGroups(m: LegacyMeetingExport) {
   const counts = new Map<string, number>()
@@ -547,7 +548,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       seq: s.seq, text: s.text, startMs: s.startMs, label: labels(s)[0][1],
       estimated: estimates.has(s.seq) && estimates.get(s.seq) === s.speaker,
     }))
-    return { revision: m.speakerRevision, voices: voiceGroups(m), rows }
+    return { revision: m.speakerRevision ?? 0, voices: voiceGroups(m), rows, shared: !!getBridge().divisionInfo(id, true)?.participants.length }
   })
   ipcMain.handle('escriba:session:turns', (_e, { id, revision, edits }) => {
     if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada.')
@@ -595,21 +596,26 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     }
   })
   ipcMain.handle('escriba:session:voices', (_e, { id, revision, names }) => {
-    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada.')
-    const local = deps.store.meeting(id)
+    editableSession(id)
     const bridge = getBridge()
     const m = bridge.vaultExportLegacySessions([id], true).find(x => x.id === id)
-    if (!local || local.trashedAt != null || local.state === 'recording' || !m || m.recording || m.speakerRevision !== revision) {
+    if (!m || m.recording || (m.speakerRevision ?? 0) !== revision) {
       throw new Error('La sesión cambió. Volvé a abrirla para revisar las voces.')
     }
     const changes = voiceChanges(m, names)
-    if (!Object.keys(changes).length) return
+    const keys = Object.keys(changes)
+    if (!keys.length) return revision
     bridge.syncEditSpeakers(id, revision, JSON.stringify(changes))
     const next = bridge.vaultExportLegacySessions([id], true).find(x => x.id === id)
-    if (next) projectSpeakers(deps.store, next)
+    if (!next) throw new Error('Volvé a abrir la sesión para revisar las voces.')
+    deps.store.writeAtomically(() => {
+      for (const seq of keys) plans.reviewed(id, Number(seq))
+      projectSpeakers(deps.store, next)
+    })
     deps.broadcast('transcript:speakers', id)
     deps.onMeetingsChanged()
     void syncNow()
+    return next.speakerRevision ?? 0
   })
   ipcMain.handle('escriba:meetings:share', (_e, args: { meetingId: string; contactIds: string[] }) => {
     if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada')
