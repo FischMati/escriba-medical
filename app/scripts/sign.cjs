@@ -7,6 +7,7 @@ const HELPERS = {
   'yogurt-notifications.node': 'entitlements.none.plist',
   'yogurt-mac': 'entitlements.mac-helper.plist',
   'escriba-bridge.node': 'entitlements.none.plist',
+  'escriba-unlock': 'entitlements.none.plist',
   'escriba-medical-mcp': 'entitlements.none.plist',
   'escriba-llm-worker': 'entitlements.none.plist',
   'whisper-server': 'entitlements.none.plist',

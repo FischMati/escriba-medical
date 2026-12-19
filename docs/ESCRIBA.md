@@ -115,6 +115,10 @@ La [guía de desidentificación del HHS](https://www.hhs.gov/hipaa/for-professio
 
 ### Acceso recordado en escritorio
 
-Al crear o abrir una bóveda se puede elegir **Recordar en este equipo**. Solo se ofrece si el sistema admite autenticación local y Electron puede cifrar. El proceso principal guarda el valor cifrado con safeStorage en medical-access.v1. No hay alternativa en texto plano. El asistente nativo comprueba la identidad con LocalAuthentication en Mac o Windows Hello en Windows sin recibir la contraseña. Tanto el bloqueo manual como el automático requieren volver a autenticarse. Quienes puedan autenticar la misma cuenta del sistema podrán abrir la bóveda. El código de recuperación sigue siendo necesario si se pierde el acceso.
+Al crear o abrir una bóveda se puede elegir **Recordar en este equipo** si el sistema admite autenticación local. Mostrar el bloqueo o consultar el estado en Cuenta no requiere abrir el llavero de Electron. Al guardar el acceso, el proceso principal comprueba que puede cifrar con `safeStorage` antes de escribir `medical-access.v1`. Si el cifrado no está disponible, avisa y mantiene abierta la bóveda sin guardar la contraseña en texto plano.
+
+El asistente nativo comprueba la identidad con LocalAuthentication en Mac o Windows Hello en Windows sin recibir la contraseña. Solo después de esa comprobación se descifra el acceso guardado. Tanto el bloqueo manual como el automático requieren volver a autenticarse. Quienes puedan autenticar la misma cuenta del sistema podrán abrir la bóveda. El código de recuperación sigue siendo necesario si se pierde el acceso.
+
+En Mac, el permiso de acceso al llavero puede volver a pedirse al actualizar una compilación con firma ad hoc. Para que macOS reconozca la aplicación entre versiones hace falta una [firma de distribución estable](https://www.electronjs.org/docs/latest/api/safe-storage#synchronous-api).
 
 **Olvidar en este equipo** está disponible al desbloquear y en Cuenta. Cambiar o recuperar la contraseña elimina el acceso guardado. Si el sistema no está disponible o la persona cancela el aviso, puede entrar con la contraseña de Escriba.

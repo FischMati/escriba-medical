@@ -141,9 +141,12 @@ export function createVaultGate(
     })
     const saved = new DeviceAccess(userDataDir(), safeStorage)
     let opening = false
-    const available = async () => !bypassed && await devicePrompt() && safeStorage.isEncryptionAvailable()
+    // En macOS incluso consultar isEncryptionAvailable puede mostrar el llavero.
+    // Para dibujar el bloqueo y Cuenta basta con saber si se puede autenticar.
+    // DeviceAccess comprueba el cifrado al guardar o tras verificar la identidad.
+    const canAuthenticate = async () => !bypassed && await devicePrompt()
     ipcMain.handle('escriba:vault:access', async () => ({
-      available: await available(), saved: saved.saved(),
+      available: await canAuthenticate(), saved: saved.saved(),
       label: process.platform === 'win32' ? 'Windows Hello' : 'Touch ID o la contraseña de tu Mac',
     }))
     ipcMain.handle('escriba:vault:forget', () => saved.forget())
@@ -155,7 +158,7 @@ export function createVaultGate(
         const result = await operation()
         if (remember) {
           try {
-            if (!(await available())) throw new Error()
+            if (!(await canAuthenticate())) throw new Error()
             saved.remember(remember)
           } catch {
             // Enrollment is optional. Never lose a successful creation or its recovery code.

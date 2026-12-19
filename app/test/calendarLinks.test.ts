@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ICAL from 'ical.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createCalendarLinks } from '../src/main/calendarLink'
+import { createCalendarLinks, REFRESH_MS } from '../src/main/calendarLink'
 import { CalendarTooBig } from '../src/main/calendarLink/get'
 
 const ics = (name: string) => `BEGIN:VCALENDAR\nVERSION:2.0\nX-WR-CALNAME:${name}\nBEGIN:VEVENT\nUID:a@example.com\nSUMMARY:Standup\nDTSTART:20261117T170000Z\nDTEND:20261117T171500Z\nEND:VEVENT\nEND:VCALENDAR\n`
@@ -76,6 +76,58 @@ describe('calendar links (Windows and Linux): a private calendar address, kept o
     const events = await cold.events(...day, unavailable)
     expect(events).toEqual([])
     expect(unavailable).toEqual(['Work'])
+  })
+  it('shares a single keychain read across simultaneous calendar consumers', async () => {
+    const r = rig(() => ics('Work'))
+    await r.links.add('https://example.com/work.ics')
+    const open = vi.fn(() => 'https://example.com/work.ics')
+    const get = vi.fn(async () => ics('Work'))
+    const links = createCalendarLinks({ file: r.file, get, open, seal: s => s })
+    const result = await Promise.all([links.events(...day), links.events(...day), links.events(...day)])
+    expect(result.map(events => events.length)).toEqual([1, 1, 1])
+    expect(open).toHaveBeenCalledOnce()
+    expect(get).toHaveBeenCalledOnce()
+  })
+  it('does not replace a fresh reminder check when an older request finishes later', async () => {
+    const r = rig(() => ics('Work'))
+    await r.links.add('https://example.com/work.ics')
+    let finish!: (text: string) => void
+    const older = new Promise<string>(resolve => { finish = resolve })
+    const get = vi.fn(async () => ics('Work').replace('SUMMARY:Standup', 'SUMMARY:Planning'))
+      .mockReturnValueOnce(older)
+    const links = createCalendarLinks({ file: r.file, get, open: () => 'https://example.com/work.ics', seal: s => s })
+    const first = links.events(...day)
+    links.invalidate()
+    expect((await links.events(...day)).map(e => e.title)).toEqual(['Planning'])
+    finish(ics('Work'))
+    await first
+    expect((await links.events(...day)).map(e => e.title)).toEqual(['Planning'])
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+  it('waits one refresh interval after a keychain refusal, reports stale events and recovers', async () => {
+    const r = rig(() => ics('Work'))
+    await r.links.add('https://example.com/work.ics')
+    let now = 0
+    const open = vi.fn(() => 'https://example.com/work.ics')
+    const get = vi.fn(async () => ics('Work'))
+    const links = createCalendarLinks({ file: r.file, get, open, seal: s => s, now: () => now })
+    await links.events(...day)
+    open.mockClear().mockImplementationOnce(() => { throw new Error('locked') })
+    now += REFRESH_MS
+    for (let i = 0; i < 3; i++) {
+      const missing: string[] = []
+      expect(await links.events(...day, missing)).toHaveLength(1)
+      expect(missing).toEqual(['Work'])
+      now += 1_000
+    }
+    expect(open).toHaveBeenCalledOnce()
+    expect(get).toHaveBeenCalledOnce()
+    now += REFRESH_MS
+    const recovered: string[] = []
+    expect(await links.events(...day, recovered)).toHaveLength(1)
+    expect(recovered).toEqual([])
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenCalledTimes(2)
   })
   it('refreshes an accepted reminder immediately and marks any offline fallback as unavailable', async () => {
     let fail = false, text = ics('Work')

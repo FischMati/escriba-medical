@@ -26,6 +26,9 @@ describe('each helper gets only what it uses', () => {
     expect(keys(helperEntitlements(`${bin}/escriba-bridge.node`, build))).toEqual([])
     expect(keys(helperEntitlements(`${bin}/escriba-llm-worker`, build))).toEqual([])
   })
+  it('signs the local authentication helper without additional entitlements', () => {
+    expect(keys(helperEntitlements(`${bin}/escriba-unlock`, build))).toEqual([])
+  })
   it("Electron's own files keep electron-builder's choice; an unknown helper is an error", () => {
     expect(helperEntitlements('/x/Yogurt.app/Contents/Frameworks/Yogurt Helper.app', build)).toBeNull()
     expect(() => helperEntitlements(`${bin}/something-new`, build)).toThrow(/something-new/)
