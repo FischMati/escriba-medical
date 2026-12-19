@@ -64,6 +64,16 @@ function isMachO(path) {
   return ['cffaedfe', 'cefaedfe', 'cafebabe', 'cafebabf'].includes(header.toString('hex'))
 }
 
+// Revisar cada enlace antes de descender. Algunas versiones de Node siguen
+// enlaces a carpetas al enumerar de forma recursiva, incluso si forman un ciclo.
+function* entries(directory) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name)
+    yield { path, entry }
+    if (entry.isDirectory()) yield* entries(path)
+  }
+}
+
 function targets(app) {
   const contents = join(app, 'Contents')
   assert(realpathSync(contents) === contents, 'La carpeta Contents debe pertenecer al paquete')
@@ -71,8 +81,7 @@ function targets(app) {
   assert(info.CFBundleIdentifier === identifier && info.CFBundleExecutable === product &&
     info.CFBundleName === product && basename(app) === product + '.app', 'Se esperaba Escriba Medical.app')
   const files = []
-  for (const entry of readdirSync(contents, { recursive: true, withFileTypes: true })) {
-    const path = join(entry.parentPath, entry.name)
+  for (const { path, entry } of entries(contents)) {
     if (entry.isSymbolicLink()) {
       assert(realpathSync(path).startsWith(contents + '/'), 'Enlace fuera del paquete')
     } else if (entry.isDirectory() && /\.(app|framework)$/.test(entry.name)) {
