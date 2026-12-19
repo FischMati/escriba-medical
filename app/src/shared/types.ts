@@ -182,7 +182,7 @@ export type YogurtApi = {
   }
   /** the person's own notes and the enhanced notes written after the meeting (Markdown) */
   notes: {
-    get(meetingId: string): Promise<NoteView>
+    get(meetingId: string, intent?: 'open'): Promise<NoteView>
     /** saves what the person typed (sent without waiting, so a closing window still gets it out) */
     setMine(meetingId: string, md: string, revision: number): Promise<NoteSaveResult>
     /** saves the person's changes to the enhanced notes */
@@ -518,6 +518,7 @@ export type NoteStatus = 'idle' | 'waiting' | 'writing' | 'done' | 'failed' | 'e
 export type NoteSide = 'mine' | 'enhanced'
 export type NoteSaveResult = { revision: number; status: 'saved' | 'failed'; retained?: boolean; reason?: 'too-long' }
 export type NoteView = {
+  titlePending?: boolean
   meetingId: string; mine: string; enhanced: string | null; edited: boolean; status: NoteStatus; draft: string
   /** a long meeting is read in parts before the notes are written: which one */
   part?: { part: number; of: number }

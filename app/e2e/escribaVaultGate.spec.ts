@@ -160,6 +160,22 @@ test('Vault Gate bloquea arranque antes de abrir SQLCipher, cifra yogurt.db y pe
     await expect(page.getByTestId('escriba-contacts-page')).toBeVisible()
     await expect(dialog).toHaveCount(0)
 
+    // An earlier version saved a summary, but the title was still the default.
+    const old = await app.evaluate(() => {
+      const fake = (globalThis as unknown as { __fake__: { bigMeeting(n: number, fixture: 'untitled'): string } }).__fake__
+      return fake.bigMeeting(4, 'untitled')
+    })
+    const oldMeeting = () => page.evaluate(id => window.yogurt.meetings.get(id), old)
+    const oldNotes = () => page.evaluate(id => window.yogurt.notes.get(id), old)
+    expect(await oldNotes()).toMatchObject({ enhanced: 'Resumen anterior', edited: true })
+    expect(await oldMeeting()).toMatchObject({ title: 'Sesión', titleSource: 'generic' })
+    await page.evaluate(id => window.yogurt.nav.go('/note/' + id), old)
+    await expect(page.getByTestId('note-title')).toHaveText('Launch plan and release notes')
+    expect(await oldMeeting()).toMatchObject({ titleSource: 'auto' })
+    expect(await oldNotes()).toMatchObject({ enhanced: 'Resumen anterior', edited: true })
+    await expect(refresh).toHaveCount(0)
+    await page.getByTestId('nav-home').click()
+
     await page.getByTestId('escriba-lock-btn').click()
     await expect(page.getByTestId('escriba-vault-gate')).toBeVisible()
   } finally {

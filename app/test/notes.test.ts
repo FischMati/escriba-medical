@@ -847,11 +847,113 @@ describe('Título automático en Escriba Medical', () => {
 
   it.each(['calendar', 'user', 'imported', 'auto'] as const)('no consulta al modelo para reemplazar un título previo de origen %s', async titleSource => {
     const s = setup(medical)
-    s.store.updateMeeting(s.m.id, { titleSource })
+    const title = titleSource === 'auto' ? 'Entrega del martes' : 'Sesión'
+    s.store.updateMeeting(s.m.id, { titleSource, title })
     await s.notes.writeAgain(s.m.id)
     await until(() => expect(s.queue.busy()).toBe(false))
+    s.notes.recoverTitle(s.m.id)
+    await until(() => expect(s.queue.busy()).toBe(false))
     expect(s.prompts.filter(isTitle)).toHaveLength(0)
-    expect(s.store.meeting(s.m.id)).toMatchObject({ titleSource, title: 'Meeting' })
+    expect(s.store.meeting(s.m.id)).toMatchObject({ titleSource, title })
+  })
+
+  it.each(['Sesión', '**Título:** «SESION».', 'Reunión sin título', 'Plan con María', 'NONE', ''])(
+    'pide solo el tema si el título posterior al resumen no sirve (%s)', async invalid => {
+      const s = setup({ ...medical, me: 'María', reply: prompt => isTitle(prompt) ? invalid
+        : prompt.startsWith('Write only a short title') ? 'Título: «Entrega del martes».' : reply(prompt) })
+      s.store.updateMeeting(s.m.id, { title: 'Sesión', titleSource: 'generic' })
+      s.stop(); s.transcribed()
+      await until(() => expect(s.titled).toHaveBeenCalledExactlyOnceWith(s.m.id))
+      expect(s.store.meeting(s.m.id)).toMatchObject({ title: 'Entrega del martes', titleSource: 'auto' })
+      expect(s.prompts.at(-1)).toContain('short title in Spanish')
+      expect(s.prompts.at(-1)).toContain('Entrega el martes')
+      expect(s.prompts.at(-1)).not.toContain('ship tuesday')
+      expect(s.prompts.filter(isTitle)).toHaveLength(1)
+    })
+
+  it.each(['generic', 'auto'] as const)('al abrir recupera una sesión ya resumida con título %s genérico una sola vez', async titleSource => {
+    const s = setup(medical)
+    s.store.updateMeeting(s.m.id, { title: 'Sesión', titleSource, state: 'done' })
+    s.store.setNotes(s.m.id, { enhanced: 'Entrega el martes', edited: true })
+    const before = s.store.notes(s.m.id)
+    s.notes.view(s.m.id)
+    expect(s.queue.busy()).toBe(false)
+    s.notes.recoverTitle(s.m.id)
+    s.notes.recoverTitle(s.m.id)
+    expect(s.notes.view(s.m.id).titlePending).toBe(true)
+    await until(() => expect(s.queue.busy()).toBe(false))
+    s.notes.recoverTitle(s.m.id)
+    expect(s.queue.busy()).toBe(false)
+    expect(s.notes.view(s.m.id).titlePending).toBeUndefined()
+    expect(s.prompts).toHaveLength(1)
+    expect(s.prompts[0]).toContain('Entrega el martes')
+    expect(s.prompts[0]).not.toContain('ship tuesday')
+    expect(s.store.notes(s.m.id)).toEqual(before)
+    expect(s.store.meeting(s.m.id)).toMatchObject({ title: 'Entrega del martes', titleSource: 'auto' })
+    expect(s.titled).toHaveBeenCalledExactlyOnceWith(s.m.id)
+  })
+
+  it('si los dos intentos fallan, permite pedir otra sugerencia sin escribir ni sincronizar', async () => {
+    let preview = false
+    const s = setup({ ...medical, reply: prompt => {
+      if (preview && !isTitle(prompt)) return 'Sesión de planificación del martes'
+      if (isTitle(prompt)) throw new Error('temporary failure')
+      return 'Sesión'
+    } })
+    s.store.updateMeeting(s.m.id, { title: 'Sesión', titleSource: 'generic', state: 'done' })
+    s.notes.recoverTitle(s.m.id)
+    await until(() => expect(s.queue.busy()).toBe(false))
+    expect(s.prompts).toHaveLength(2)
+    expect(s.notes.view(s.m.id).titlePending).toBeUndefined()
+    preview = true
+    expect(await s.notes.suggestTitle(s.m.id, 'Sesión')).toBe('Sesión de planificación del martes')
+    expect(s.prompts).toHaveLength(4)
+    expect(s.store.meeting(s.m.id)).toMatchObject({ title: 'Sesión', titleSource: 'generic' })
+    expect(s.titled).not.toHaveBeenCalled()
+  })
+
+  it('no reemplaza el título escrito mientras se genera el segundo intento', async () => {
+    const s = setup({ ...medical, reply: prompt => {
+      if (isTitle(prompt)) return 'Sesión'
+      s.store.updateMeeting(s.m.id, { title: 'Mi título', titleSource: 'user' })
+      return 'Entrega del martes'
+    } })
+    s.store.updateMeeting(s.m.id, { title: 'Sesión', titleSource: 'generic', state: 'done' })
+    s.notes.recoverTitle(s.m.id)
+    await until(() => expect(s.queue.busy()).toBe(false))
+    expect(s.prompts).toHaveLength(2)
+    expect(s.titled).not.toHaveBeenCalled()
+    expect(s.store.meeting(s.m.id)?.title).toBe('Mi título')
+  })
+
+  it('no inicia otro intento si se bloquea la bóveda entre consultas', async () => {
+    let active = true
+    const s = setup({ ...medical, canGenerateTitle: () => active, reply: () => { active = false; return 'Sesión' } })
+    s.store.updateMeeting(s.m.id, { title: 'Sesión', titleSource: 'generic', state: 'done' })
+    s.notes.recoverTitle(s.m.id)
+    await until(() => expect(s.queue.busy()).toBe(false))
+    expect(s.prompts).toHaveLength(1)
+    expect(s.titled).not.toHaveBeenCalled()
+  })
+
+  it('omite sesiones ajenas, incompletas, en la papelera y sin contenido compartible al abrir', async () => {
+    const patches: Partial<Meeting>[] = [{ source: 'escriba-vault' }, { source: 'escriba-live' }, { source: 'escriba-idle' },
+      { source: 'import' }, { state: 'recording' }, { transcriptionPending: true }, { transcriptionAgain: true },
+      { transcriptionState: 'error' }, { trashedAt: 2 }]
+    for (const patch of patches) {
+      const s = setup(medical)
+      s.store.updateMeeting(s.m.id, { state: 'done', ...patch })
+      if (patch.trashedAt) s.store.trashMeeting(s.m.id, patch.trashedAt)
+      s.notes.recoverTitle(s.m.id)
+      expect(s.queue.busy()).toBe(false)
+      expect(s.prompts).toHaveLength(0)
+    }
+    const s = setup(medical)
+    const empty = s.store.createMeeting({ title: 'Meeting', startedAt: 1, endedAt: 2, eventId: null, app: null, attendees: [], state: 'done' })
+    s.store.setNotes(empty.id, { mine: 'Solo mis apuntes' })
+    s.notes.recoverTitle(empty.id)
+    await until(() => expect(s.queue.busy()).toBe(false))
+    expect(s.prompts).toHaveLength(0)
   })
 
   it('no titula una sesión recibida aunque figure como genérica', async () => {

@@ -1,10 +1,10 @@
 import { incomingTranscriptOpen } from '../../shared/transcription'
-import { sessionTitleKind } from '../../shared/sessionTitle'
+import { missingSessionTitle, sessionTitleKind } from '../../shared/sessionTitle'
 import { attendeeMembership as stamp, sameAttendeeMembership } from '../../shared/people'
 import type { Meeting, Store } from '../store'
 import type { NotesModel } from './model'
 import type { NoteSaveResult, NoteSide, NoteStatus, NoteView } from '../../shared/types'
-import { cleanTitle, enhance, languageName, titlePrompt, type Llm, type PartSummary } from './enhance'
+import { cleanTitle, enhance, languageName, titlePrompt, topicTitlePrompt, type Llm, type PartSummary } from './enhance'
 import { meetingWords } from '../vocab'
 import type { Queue } from './queue'
 
@@ -58,6 +58,7 @@ export function hookNotes(p: {
   /** the person's own name, so the invite's other person is known */
   me?: () => string
 }) {
+  const pendingTitles = new Set<string>()
   const stopped = new Set<string>()
   const stopping = new Map<string, Promise<void>>()
   const resuming = new Map<string, object>()
@@ -91,7 +92,7 @@ export function hookNotes(p: {
     const saved = edits.get(id)
     const saves = saved && Object.fromEntries(Object.entries(saved).map(([side, edit]) => [side, { revision: edit.revision, status: edit.status, ...(edit.reason ? { reason: edit.reason } : {}) }]))
     const membership = n.enhanced != null && !rewriteTimers.has(id) && !rewriting.has(id) ? changedMembership(id) : null
-    return { meetingId: id, mine: n.mine, enhanced: n.enhanced, edited: n.edited, status: l?.status ?? (n.enhanced != null ? 'done' : 'idle'), draft: l?.draft ?? '', peopleChanged: membership != null && !p.store.attendeeNoticeDismissed(id, membership), ...(l?.part ? { part: l.part } : {}), ...(l?.step ? { step: l.step } : {}), ...(saves ? { saves } : {}) }
+    return { meetingId: id, ...(pendingTitles.has(id) ? { titlePending: true } : {}), mine: n.mine, enhanced: n.enhanced, edited: n.edited, status: l?.status ?? (n.enhanced != null ? 'done' : 'idle'), draft: l?.draft ?? '', peopleChanged: membership != null && !p.store.attendeeNoticeDismissed(id, membership), ...(l?.part ? { part: l.part } : {}), ...(l?.step ? { step: l.step } : {}), ...(saves ? { saves } : {}) }
   }
   const set = (id: string, status: NoteStatus, draft = '', part?: { part: number; of: number }, step?: 'loading') => { live.set(id, { status, draft, part, step }); p.send(view(id)) }
 
@@ -225,16 +226,39 @@ export function hookNotes(p: {
     return cleanTitle(raw, me)
   }
 
+  // A rejected answer is not a title. Retry once using just the topic and a
+  // bounded excerpt, without continuing the original conversation with the model.
+  async function medicalTitle(llm: Llm, m: Meeting, valid: () => boolean,
+    ask: () => Promise<string>, context?: string) {
+    const useful = (title: string) => !missingSessionTitle(title) && title !== m.title
+    let first = ''
+    try { first = await ask() } catch {
+      if (!valid()) return ''
+      console.warn('Title request failed, retrying with a short excerpt', m.id)
+    }
+    if (useful(first)) return first
+    if (!valid()) return ''
+    const text = context ?? titleContext(m.id, true)
+    if (!text) return ''
+    const lang = languageName(p.summaryLanguage?.() || m.language || p.language(m.id))
+    const raw = await llm.chat(topicTitlePrompt(lang) + '\n\nText:\n' + text,
+      () => {}, { maxTokens: 40, temperature: 0.2 })
+    const second = cleanTitle(raw, p.me?.() ?? '')
+    return useful(second) ? second : ''
+  }
+
   /**
    * A title from the notes just saved, for a meeting whose title is generic (or was made from earlier notes): a job of
    * its own, so one stopped for a recording asks again later and never writes the notes again.
    */
-  const pendingTitles = new Set<string>()
   const queueTitle = (id: string, ask?: (llm: Llm) => Promise<string>, people?: Meeting['attendees']) => {
     const original = p.store.meeting(id)
     if (!original || !retitle(original) || pendingTitles.has(id)) return
     if (!ask && !p.privateNotes && original.titleSource !== 'auto') return
-    if (p.privateNotes) pendingTitles.add(id)
+    if (p.privateNotes) {
+      pendingTitles.add(id)
+      p.send(view(id))
+    }
     const attendees = JSON.stringify(people ?? original.attendees)
     const current = () => {
       const m = p.store.meeting(id)
@@ -248,14 +272,18 @@ export function hookNotes(p: {
       const context = ask ? '' : titleContext(id, !!p.privateNotes)
       if (!ask && !context) return
       const llm = await p.model.llm(signal), m = current()
-      if (!m || signal.aborted) return
-      const t = ask ? cleanTitle(await ask(llm), p.me?.() ?? '') : await titleFromContext(llm, m, context, !!p.privateNotes)
+      const valid = () => !signal.aborted && p.canGenerateTitle?.() !== false && !!current()
+      if (!m || !valid()) return
+      const first = async () => ask ? cleanTitle(await ask(llm), p.me?.() ?? '') : titleFromContext(llm, m, context, !!p.privateNotes)
+      const t = p.privateNotes ? await medicalTitle(llm, m, valid, first, ask ? undefined : context) : await first()
       // renamed or people changed while it was asked for: discard the obsolete answer.
-      if (!t || t === original.title || signal.aborted || p.canGenerateTitle?.() === false || !current()) return
+      if (!t || t === original.title || !valid()) return
       p.store.updateMeeting(id, { title: t, titleSource: 'auto' })
       p.titled?.(id)
       p.changed(id)
-    }, 'enhance', id).finally(() => pendingTitles.delete(id)).catch(() => {})
+    }, 'enhance', id).finally(() => {
+      if (pendingTitles.delete(id) && p.canGenerateTitle?.() !== false && p.store.meeting(id)) p.send(view(id))
+    }).catch(() => {})
   }
 
   /** wait for something, but never longer than this */
@@ -310,7 +338,8 @@ export function hookNotes(p: {
       const m = p.store.meeting(id)
       const status = live.get(id)?.status
       return m && !incomingTranscriptOpen(m.source) && (m.state === 'done' || m.state === 'stopped') && m.trashedAt == null
-        && sessionTitleKind(m) === 'prior' && m.title === expected && !m.transcriptionPending && !resuming.has(id)
+        && sessionTitleKind(m) !== 'generated' && m.title === expected && !m.transcriptionPending && !resuming.has(id)
+        && !pendingTitles.has(id) && p.canGenerateTitle?.() !== false
         && status !== 'waiting' && status !== 'writing' ? m : null
     }
     if (!eligible()) return null
@@ -321,9 +350,10 @@ export function hookNotes(p: {
       const context = titleContext(id, true)
       if (!context) return
       const llm = await p.model.llm(signal)
-      if (!eligible() || signal.aborted) return
-      const title = await titleFromContext(llm, m, context, true)
-      if (!signal.aborted && eligible() && title && title !== expected) suggestion = title
+      const valid = () => !signal.aborted && !!eligible()
+      if (!valid()) return
+      const title = await medicalTitle(llm, m, valid, () => titleFromContext(llm, m, context, true), context)
+      if (valid() && title) suggestion = title
     }, 'enhance', id)
     return suggestion
   }
@@ -331,6 +361,17 @@ export function hookNotes(p: {
   const notes = {
     view,
     suggestTitle,
+    // Opening a finished Medical note can repair a missed title without
+    // rewriting its summary or scanning other sessions on vault unlock.
+    recoverTitle(id: string) {
+      if (!p.privateNotes || pendingTitles.has(id) || afterStop.has(id) || resuming.has(id) || stopped.has(id)
+        || rewriting.has(id) || rewriteTimers.has(id) || ['waiting', 'writing'].includes(live.get(id)?.status ?? '')) return
+      const m = p.store.meeting(id)
+      if (!m || !retitle(m) || m.trashedAt != null || incomingTranscriptOpen(m.source) || m.transcriptionPending
+        || m.transcriptionAgain || (m.transcriptionState && m.transcriptionState !== 'done')
+        || (m.state !== 'done' && !(m.state === 'stopped' && m.summaryManual))) return
+      if (p.canGenerateTitle?.() !== false) queueTitle(id)
+    },
     // No summary follows a saved transcript if it is manual or already present.
     titleAfterTranscription(id: string) {
       if (p.privateNotes) queueTitle(id)

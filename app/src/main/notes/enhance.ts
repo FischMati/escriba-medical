@@ -343,11 +343,15 @@ export const TITLE_CHARS = 80
 export const titlePrompt = (language: string, me = '', attendees?: Person[]) =>
   `Now give this meeting a title, in ${language || 'the same language as the notes'}: short and specific, saying what it was about, and with whom when a name is known, like "Q3 hiring plan with a colleague" or "Fixing the checkout bug". Under 70 characters, no quotes, no period at the end. Answer with the title only. Never name the person these notes are for ("me" or "You")${me.trim() ? `: ${JSON.stringify(me.trim())}, including their first name` : ''}.${attendees ? ` The current attendees other than the owner are: ${JSON.stringify(attendees.filter(p => p.name.trim().toLowerCase() !== me.trim().toLowerCase()).map(p => p.name))}. Use only these names, even if the old notes or title mention others; if none, title only the topic.` : ''}`
 
+/** Retry independently of a long summary or a previous answer which named the owner. */
+export const topicTitlePrompt = (language: string) =>
+  `Write only a short title in ${language || 'the language of the text'} for the text below. Name the specific topic, decision or problem discussed in 3 to 9 words. Omit all people's names. Avoid generic labels like "Sesión", "Reunión" or "Meeting". No heading, quotes or explanation. If the text has no identifiable topic, answer NONE.`
+
 /** the title as the model wrote it, without quotes, a "Title:" label, heading or bold marks, or a closing period */
 export function cleanTitle(raw: string, me = ''): string {
   let s = raw.replace(/\r/g, '').split('\n').map((l) => l.trim()).find(Boolean) ?? ''
-  s = s.replace(/^#+\s*/, '').replace(/^(?:\*\*)?title(?:\*\*)?\s*:\s*/i, '').replace(/\*\*|__/g, '').trim()
-  s = s.replace(/^["'“”‘’«»「」『』]+|["'“”‘’«»「」『』]+$/g, '').trim().replace(/[.。]+$/, '').trim()
+  s = s.replace(/^#+\s*/, '').replace(/\*\*|__/g, '').replace(/^(?:title|t[ií]tulo)\s*:\s*/i, '').trim()
+  s = s.replace(/[.。]+$/, '').trim().replace(/^["'“”‘’«»「」『』]+|["'“”‘’«»「」『』]+$/g, '').trim().replace(/[.。]+$/, '').trim()
   if (/^none$/i.test(s)) return ''
   // Reject owner names even when the model ignores the prompt, before shortening can hide a match.
   const owner = me.trim().normalize('NFKC').split(/\s+/).filter(Boolean)

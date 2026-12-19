@@ -750,10 +750,11 @@ function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeo
       go: (r) => goTo(r),
       warn: (code) => tell({ t: 'warn', code: code as WarnCode }),
       // a long finished meeting: n lines half a second apart, voices taking turns, with quiet low-rate audio to play
-      bigMeeting: (n) => {
+      bigMeeting: (n, fixture) => {
         const store = storeRef!
         const startedAt = Date.now() - n * 500
-        const m = store.createMeeting({ title: 'Long meeting', startedAt, endedAt: startedAt + n * 500, eventId: null, app: null, attendees: [], state: 'done' })
+        const m = store.createMeeting({ title: fixture === 'untitled' ? t('Meeting') : 'Long meeting', startedAt, endedAt: startedAt + n * 500, eventId: null, app: null, attendees: [], state: 'done' })
+        if (fixture === 'untitled') store.setNotes(m.id, { enhanced: 'Resumen anterior', edited: true })
         store.addSegments(Array.from({ length: n }, (_, i) => {
           const track = i % 7 < 3 ? 'me' as const : 'them' as const
           return { meetingId: m.id, track, startMs: i * 500, endMs: i * 500 + 400, text: `Line ${i + 1} of the long meeting.`, speaker: track === 'them' ? (i % 14 < 7 ? 'Ann Lee' : 'Bo Park') : 'me' }
@@ -1450,7 +1451,11 @@ app.whenReady().then(async () => {
   } else registerDisabledMcpIpc()
   // notes only for a meeting that exists: saving one for an unknown id would throw (its row must exist)
   const known = (id: unknown): id is string => isId(id) && !!store.meeting(id)
-  ipcMain.handle('notes:get', (_e, id: unknown) => (isId(id) ? notes.view(id) : undefined))
+  ipcMain.handle('notes:get', (_e, id: unknown, intent: unknown) => {
+    if (!isId(id)) return
+    if (intent === 'open' && vaultGate.isVaultActive() && !activeMeeting()) notes.recoverTitle(id)
+    return notes.view(id)
+  })
   const saveEdit = (id: unknown, side: unknown, md: unknown, revision: unknown): NoteSaveResult => {
     if (!isId(id) || typeof md !== 'string' || !Number.isSafeInteger(revision) || Number(revision) < 1 || (side !== 'mine' && side !== 'enhanced')) return { revision: Number(revision) || 0, status: 'failed', retained: false }
     const res = side === 'mine' ? notes.setMine(id, md, Number(revision)) : notes.setEnhanced(id, md, Number(revision))
@@ -1601,7 +1606,7 @@ app.whenReady().then(async () => {
       if (expected !== undefined) {
         const current = getMeeting(id)
         if (!vaultGate.isVaultActive() || !current || current.title !== expected || current.trashedAt != null ||
-          sessionTitleKind(current) !== 'prior' || incomingTranscriptOpen(current.source) ||
+          sessionTitleKind(current) === 'generated' || incomingTranscriptOpen(current.source) ||
           current.state === 'recording' || current.stopSavePending || current.transcriptionPending) {
           throw new Error('La sesión cambió. Volvé a pedir una sugerencia.')
         }

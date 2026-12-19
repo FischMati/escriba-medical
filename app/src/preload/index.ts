@@ -145,7 +145,7 @@ const api: YogurtApi = {
     },
   },
   notes: {
-    get: (id) => ipcRenderer.invoke('notes:get', id),
+    get: (id, intent) => ipcRenderer.invoke('notes:get', id, intent),
     setMine: (id, md, revision) => ipcRenderer.invoke('notes:set-mine', id, md, revision),
     setEnhanced: (id, md, revision) => ipcRenderer.invoke('notes:set-enhanced', id, md, revision),
     flushSync: (id, side, md, revision) => ipcRenderer.sendSync('notes:flush-sync', id, side, md, revision),

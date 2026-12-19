@@ -95,7 +95,11 @@ cargo test --manifest-path rust/Cargo.toml -p escriba-core -p escriba-ipc -p esc
 
 ## Títulos en Medical
 
-En escritorio, la aplicación diferencia los títulos genéricos y los generados de los que ya se habían elegido. Si la sesión necesita un título, intenta generarlo en el equipo. Una edición manual tiene prioridad incluso si el modelo estaba trabajando. En sesiones con título previo, la flecha **Actualizar título** ofrece una alternativa que requiere confirmación.
+En escritorio, Escriba genera un título local al terminar una grabación sin título elegido. Si el modelo devuelve una etiqueta genérica como «Sesión», repite el título actual o da una respuesta que se descarta, Escriba le pide una vez más que identifique el tema concreto. Usa hasta 6000 caracteres del resumen o, si falta, de la transcripción. Excluye los apuntes privados.
+
+Al abrir una sesión propia ya terminada que conserva el título por defecto, Escriba vuelve a intentar titularla sin reescribir el resumen. Si la sesión ya se compartía, el nuevo título sigue la sincronización habitual. Las lecturas de otros componentes y el desbloqueo de la bóveda no inician una revisión masiva.
+
+Se respetan los títulos elegidos por la persona, los de calendario, los importados y los de sesiones recibidas. Una edición manual tiene prioridad incluso si el modelo estaba trabajando. Si ya había un título elegido o se agotaron ambos intentos, la flecha **Actualizar título** permite pedir una sugerencia. **Usar título** la confirma.
 
 ## Antigravity y protección de datos
 

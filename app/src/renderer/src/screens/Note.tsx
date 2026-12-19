@@ -236,7 +236,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     const off = window.yogurt.notes.onChange(v => { if (v.meetingId === id) { version++; setNotesReadFailed(false); show(v) } })
     const load = () => {
       const request = ++version
-      void window.yogurt.notes.get(id).then(v => { if (request === version) { setNotesReadFailed(false); show(v) } },
+      void window.yogurt.notes.get(id, 'open').then(v => { if (request === version) { setNotesReadFailed(false); show(v) } },
         () => { if (request === version) setNotesReadFailed(true) })
     }
     setNotesReadFailed(false); retryNotes.current = load; load()
@@ -437,7 +437,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
           <div className="medical-title-row">
             <Title id={id} title={m.title} editing={renaming} onEdit={setRenaming} />
             {medical?.license?.allowsUse && finished && !renaming && !m.transcriptionPending && (hasSummary || hasTranscript)
-              && sessionTitleKind(m) === 'prior' && <OptimizeTitle key={id + '/' + m.title} id={id} title={m.title}
+              && !notes?.titlePending && sessionTitleKind(m) !== 'generated' && <OptimizeTitle key={id + '/' + m.title} id={id} title={m.title}
                 busy={summaryPending || starting || !!session?.recording} />}
           </div>
           <div className="note-meta-row">
