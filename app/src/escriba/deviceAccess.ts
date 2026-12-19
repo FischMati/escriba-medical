@@ -59,18 +59,24 @@ export class DeviceAccess {
       this.generation++
     } finally { rmSync(tmp, { force: true }) }
   }
-  async open(verify: () => Promise<boolean>, unlock: (pass: string) => Promise<unknown>) {
+  async open(
+    verify: () => Promise<boolean>,
+    unlock: (pass: string) => Promise<unknown>,
+    onLegacyVerified?: (pass: string) => void,
+  ) {
     const generation = this.generation
     if (!this.saved() || !await verify() || generation !== this.generation) {
       throw new Error('No se confirmó tu identidad. Podés volver a intentar o usar tu contraseña.')
     }
+    let legacyPass: string | undefined
     try {
       if (this.enrolled()) {
         await this.native().vaultOpenAccess(this.dir, readFileSync(this.file))
       } else {
         // Read once only when explicitly requested with a verified device.
         if (!this.protection.isEncryptionAvailable()) throw new Error()
-        await unlock(this.protection.decryptString(readFileSync(this.legacy)))
+        legacyPass = this.protection.decryptString(readFileSync(this.legacy))
+        await unlock(legacyPass)
       }
       if (generation !== this.generation) {
         this.native().vaultLock()
@@ -79,5 +85,8 @@ export class DeviceAccess {
     } catch {
       throw new Error('No se pudo abrir la bóveda. Ingresá la contraseña para volver a guardar el acceso.')
     }
+    // Only after device verification, a successful unlock and the revocation check.
+    // The password stays in the main process and is never returned over IPC.
+    if (legacyPass) onLegacyVerified?.(legacyPass)
   }
 }

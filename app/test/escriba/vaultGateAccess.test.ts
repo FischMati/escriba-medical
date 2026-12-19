@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -170,4 +170,91 @@ it('dos intentos simultáneos de usar el acceso guardado producen una sola auten
   expect(devicePrompt).toHaveBeenCalledOnce()
   expect(safeStorage.decryptString).toHaveBeenCalledOnce()
   expect(unlock).toHaveBeenCalledOnce()
+})
+
+it('migra con una sola verificación del equipo y reabre sin otra lectura del acceso anterior', async () => {
+  writeFileSync(file(), 'sealed')
+  const ensureWindow = vi.fn()
+  const waiting = makeGate().waitForUnlock({ ensureWindow })
+  expectNoStorage()
+  await expect(call('unlock-saved', { remember: true })).resolves.toBeUndefined()
+  await waiting
+  expect(devicePrompt).toHaveBeenCalledOnce()
+  expect(vaultSealAccess).toHaveBeenCalledExactlyOnceWith(dir, 'fictional')
+  expect(existsSync(file())).toBe(false)
+  expect(readFileSync(join(dir, 'medical-access.v2'), 'utf8')).toBe('sealed')
+  for (let i = 0; i < 2; i++) {
+    const next = makeGate()
+    await next.waitForUnlock({ ensureWindow })
+    expect(next.isVaultActive()).toBe(true)
+  }
+  expect(ensureWindow).toHaveBeenCalledOnce()
+  expect(vaultOpenAccess).toHaveBeenCalledTimes(2)
+  expect(devicePrompt).toHaveBeenCalledOnce()
+  expect(safeStorage.decryptString).toHaveBeenCalledOnce()
+  expect(unlock).toHaveBeenCalledOnce()
+})
+
+it('abrir solo esta vez no permite la apertura automática', async () => {
+  writeFileSync(file(), 'sealed')
+  await call('unlock-saved', { remember: false })
+  expect(vaultSealAccess).not.toHaveBeenCalled()
+  expect(existsSync(file())).toBe(true)
+  const ensureWindow = vi.fn()
+  void makeGate().waitForUnlock({ ensureWindow })
+  expect(ensureWindow).toHaveBeenCalledOnce()
+  expect(vaultOpenAccess).not.toHaveBeenCalled()
+})
+
+it('cancelar, fallar al desbloquear o no poder guardar no descarta el acceso anterior', async () => {
+  writeFileSync(file(), 'sealed')
+  vi.mocked(devicePrompt).mockResolvedValueOnce(false)
+  await expect(call('unlock-saved', { remember: true })).rejects.toThrow('No se confirmó')
+  expectNoStorage()
+  unlock.mockRejectedValueOnce(new Error('stale'))
+  await expect(call('unlock-saved', { remember: true })).rejects.toThrow('No se pudo abrir')
+  expect(vaultSealAccess).not.toHaveBeenCalled()
+  vaultSealAccess.mockImplementationOnce(() => { throw Error('unavailable') })
+  await call('unlock-saved', { remember: true })
+  expect(dialog.showErrorBox).toHaveBeenCalledOnce()
+  expect(readFileSync(file(), 'utf8')).toBe('sealed')
+  expect(existsSync(join(dir, 'medical-access.resume'))).toBe(false)
+  expect(existsSync(join(dir, 'medical-access.v2'))).toBe(false)
+})
+
+it('si se revoca el acceso durante la confirmación no se vuelve a guardar', async () => {
+  writeFileSync(file(), 'sealed')
+  vi.mocked(devicePrompt).mockImplementationOnce(async () => {
+    await call('forget')
+    return true
+  })
+  await expect(call('unlock-saved', { remember: true })).rejects.toThrow('No se confirmó')
+  expectNoStorage()
+  expect(vaultSealAccess).not.toHaveBeenCalled()
+  expect(existsSync(file())).toBe(false)
+})
+
+it('al elegir contraseña con el casillero marcado migra sin pedir Safe Storage', async () => {
+  writeFileSync(file(), 'sealed')
+  await call('unlock', { passphrase: 'fictional', remember: true })
+  expect(existsSync(file())).toBe(false)
+  await expect(call('access')).resolves.toMatchObject({ saved: true, automatic: true })
+  expectNoStorage()
+})
+
+it('tras la inactividad se puede entrar con el dispositivo sin pedir la contraseña de Escriba', async () => {
+  const gate = makeGate()
+  await call('unlock', { passphrase: 'fictional', remember: true })
+  await vi.advanceTimersByTimeAsync(15 * 60_000)
+  expect(gate.isVaultActive()).toBe(false)
+  expect(existsSync(join(dir, 'medical-access.resume'))).toBe(false)
+  const next = makeGate()
+  const waiting = next.waitForUnlock({ ensureWindow: vi.fn() })
+  await call('unlock-saved')
+  await waiting
+  expect(next.isVaultActive()).toBe(true)
+  expect(devicePrompt).toHaveBeenCalledOnce()
+  expect(unlock).toHaveBeenCalledOnce()
+  expect(vaultOpenAccess).toHaveBeenCalledOnce()
+  expectNoStorage()
 })

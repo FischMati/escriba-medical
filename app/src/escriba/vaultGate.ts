@@ -154,23 +154,23 @@ export function createVaultGate(
     }))
     ipcMain.handle('escriba:vault:forget', () => saved.forget())
 
-    const open = async <T>(operation: () => Promise<T>, remember?: string) => {
+    const saveAccess = (passphrase: string) => {
+      try {
+        if (!supportsRemember) throw new Error()
+        saved.remember(passphrase)
+        return true
+      } catch {
+        // Never lose a successful unlock or the recovery code if saving fails.
+        dialog.showErrorBox('No se guardó el acceso', 'No se pudo activar la apertura automática. Podés volver a intentarlo al desbloquear la bóveda.')
+        return false
+      }
+    }
+    const open = async <T>(operation: (verified: (pass: string) => void) => Promise<T>, remember?: string) => {
       if (opening || unlocked || locking) throw new Error('La bóveda ya está abierta o cambiando de estado.')
       opening = true
       try {
-        const result = await operation()
-        let canResume = true
-        if (remember) {
-          try {
-            if (!supportsRemember) throw new Error()
-            saved.remember(remember)
-          } catch {
-            canResume = false
-            // Enrollment is optional. Never lose a successful creation or its recovery code.
-            dialog.showErrorBox('No se guardó el acceso', 'La próxima vez ingresá tu contraseña de Escriba.')
-          }
-        }
-        if (canResume) saved.allowResume()
+        const result = await operation(pass => { remember = pass })
+        if (!remember || saveAccess(remember)) saved.allowResume()
         unlocked = true
         lastActivity = Date.now()
         startAutoLockWatch()
@@ -180,10 +180,10 @@ export function createVaultGate(
       } finally { opening = false }
     }
     const unlock = (pass: string) => bridgeLoader().vaultUnlock(userDataDir(), pass, legacyEscribaDir())
-    ipcMain.handle('escriba:vault:unlock-saved', (event) => {
+    ipcMain.handle('escriba:vault:unlock-saved', (event, args?: { remember?: boolean }) => {
       const win = BrowserWindow.fromWebContents(event.sender)
       if (!win || !saved.saved() || !getStatus().exists) throw new Error('Ingresá tu contraseña.')
-      return open(() => saved.open(() => devicePrompt(win), unlock))
+      return open(verified => saved.open(() => devicePrompt(win), unlock, args?.remember === true ? verified : undefined))
     })
     ipcMain.handle('escriba:vault:create', (_e, args: { displayName: string; passphrase: string; remember?: boolean }) =>
       open(async () => {

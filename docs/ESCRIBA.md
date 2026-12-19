@@ -125,7 +125,7 @@ Al marcar **Recordar contraseña** y crear o desbloquear la bóveda, el puente n
 
 En una sesión activa y desbloqueada del sistema, la aplicación puede reabrir la bóveda al arrancar. El permiso de reanudación se consume antes de cada intento y solo se repone al abrir correctamente. El bloqueo manual o por inactividad lo quita antes de reiniciar. Volver a entrar requiere la contraseña de Escriba o la verificación del sistema. Destildar la opción en la pantalla de acceso o en Cuenta elimina la credencial. Cambiar o recuperar la contraseña también la elimina.
 
-Los accesos anteriores de `medical-access.v1` mantienen la verificación que se autorizó al crearlos. Se leen con Safe Storage únicamente si se elige el método anterior y se verifica la identidad. Para reemplazarlos, elegí **Activar apertura automática** y escribí tu contraseña de Escriba una vez. El acceso nuevo prescinde de Safe Storage de Electron.
+Con un acceso anterior (`medical-access.v1`), **Abrir y recordar en este equipo** usa la identificación del sistema para abrir la bóveda con la contraseña guardada. Solo después de validar la identidad, abrir la bóveda y comprobar que el permiso sigue vigente se reemplaza la credencial por la del almacén nativo. La cancelación conserva el permiso anterior. **Abrir solo esta vez** conserva el requisito de identificación en cada inicio. Si preferís **Usar contraseña de Escriba** y dejás el casillero marcado, también se activa la apertura automática sin leer Safe Storage. Si el equipo admite la verificación y hay un acceso guardado, el formulario de contraseña solo se muestra al pedirlo.
 
 ### Continuidad de la firma de Mac
 

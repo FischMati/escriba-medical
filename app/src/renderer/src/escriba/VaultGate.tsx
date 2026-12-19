@@ -48,9 +48,11 @@ export function VaultGate({
   const reqsId = useId()
   const [access, setAccess] = useState<Awaited<ReturnType<EscribaApi['vault']['access']>>>()
   const [remember, setRemember] = useState(false)
-  const [upgrade, setUpgrade] = useState(false)
+  const [usePassword, setUsePassword] = useState(false)
+  const [checkingAccess, setCheckingAccess] = useState(true)
   useEffect(() => {
     let active = true
+    setCheckingAccess(true)
     void window.escriba.vault.access().then(result => {
       if (active) {
         const saved = status.exists && result.saved
@@ -58,6 +60,7 @@ export function VaultGate({
         setRemember(saved)
       }
     }).catch(() => { if (active) setError('No se pudo consultar el acceso guardado.') })
+      .finally(() => { if (active) setCheckingAccess(false) })
     return () => { active = false }
   }, [status.exists])
   async function toggleRemember(checked: boolean) {
@@ -69,7 +72,7 @@ export function VaultGate({
     try {
       await window.escriba.vault.forget()
       setAccess({ ...access, saved: false, automatic: false })
-      setUpgrade(false)
+      setUsePassword(false)
     } catch { setRemember(true); setError('No se pudo quitar el acceso guardado.') }
     finally { setBusy(false) }
   }
@@ -80,20 +83,16 @@ export function VaultGate({
         onChange={event => void toggleRemember(event.target.checked)} />
       <span>Recordar contraseña</span>
     </label>
-    {legacy && !upgrade ? <>
-      <small>Tu contraseña ya está guardada con verificación del equipo.</small>
-      <button type="button" className="escriba-link" disabled={busy}
-        onClick={() => { setUpgrade(true); passRef.current?.focus() }}>Activar apertura automática</button>
-    </> : <small>{upgrade ? 'Ingresá tu contraseña de Escriba esta vez. ' : ''}
-      Al abrir Escriba, cualquier persona que use tu equipo desbloqueado podrá entrar. Si bloqueás la bóveda, vas a tener que identificarte.
+    {remember && (!access.saved || usePassword || !access.available) && <small>
+      Quien use tu equipo desbloqueado podrá abrir la bóveda. Si elegís Bloquear, vas a tener que identificarte.
     </small>}
   </div>
-  async function useDevice() {
+  async function useDevice(migrate: boolean) {
     if (busy) return
     setError('')
     setBusy(true)
     try {
-      await window.escriba.vault.unlockSaved()
+      await window.escriba.vault.unlockSaved(migrate)
       setPass('')
       onUnlocked()
     } catch (err) { setError(errorMessage(err)) }
@@ -135,7 +134,7 @@ export function VaultGate({
     setBusy(true)
     setError('')
     try {
-      await window.escriba.vault.unlock(pass, remember && (!legacy || upgrade))
+      await window.escriba.vault.unlock(pass, remember)
       setPass('')
       onUnlocked()
     } catch (err) {
@@ -257,13 +256,32 @@ export function VaultGate({
               {busy ? 'Protegiendo la bóveda…' : 'Crear bóveda'}
             </button>
           </form>
+        ) : mode === 'unlock' && checkingAccess ? (
+          <p className="escriba-muted" role="status">Comprobando el acceso…</p>
+        ) : mode === 'unlock' && access?.saved && access.available && !usePassword ? (
+          <div className="escriba-stack">
+            <h1>{legacy ? 'Abrir bóveda' : 'Bóveda bloqueada'}</h1>
+            <p className="escriba-muted">
+              {legacy
+                ? `Confirmá con ${access.label}. Después, quien use tu equipo desbloqueado podrá abrir la bóveda.`
+                : `Confirmá con ${access.label} para volver a entrar.`}
+            </p>
+            {option}
+            {error && <div className="escriba-alert" role="alert">{error}</div>}
+            <button type="button" className="escriba-btn escriba-btn-primary" disabled={busy}
+              data-testid="device-unlock" onClick={() => useDevice(legacy === true)}>
+              {busy ? 'Verificando…' : legacy ? 'Abrir y recordar en este equipo' : 'Desbloquear'}
+            </button>
+            {legacy && <button type="button" className="escriba-link" disabled={busy}
+              onClick={() => useDevice(false)}>Abrir solo esta vez</button>}
+            <button type="button" className="escriba-link" disabled={busy}
+              onClick={() => { setError(''); setUsePassword(true) }}>Usar contraseña de Escriba</button>
+          </div>
         ) : mode === 'unlock' ? (
           <form onSubmit={handleUnlock} className="escriba-stack">
             <h1>Desbloquear bóveda</h1>
-            {access?.saved && !upgrade && (access.available
-              ? <button type="button" className="escriba-btn escriba-btn-primary" disabled={busy}
-                data-testid="device-unlock" onClick={useDevice}>Usar {access.label}</button>
-              : <p>Ingresá la contraseña de Escriba. La verificación del equipo no está disponible.</p>)}
+            {access?.saved && !access.available &&
+              <p className="escriba-muted">El equipo no pudo verificar tu identidad. Podés entrar con la contraseña de Escriba.</p>}
             {status.hasLegacy && (
               <div className="escriba-notice" role="status">
                 Ingresá tu contraseña de Escriba para abrir tu bóveda anterior.
@@ -291,9 +309,12 @@ export function VaultGate({
             >
               {busy ? 'Verificando…' : 'Desbloquear'}
             </button>
+            {access?.saved && access.available && <button type="button" className="escriba-link" disabled={busy}
+              onClick={() => { setError(''); setPass(''); setUsePassword(false) }}>Volver al acceso guardado</button>}
             <button
               type="button"
               className="escriba-link"
+              disabled={busy}
               onClick={() => { setMode('recover'); setError(''); setPass('') }}
             >
               Usar el código de recuperación

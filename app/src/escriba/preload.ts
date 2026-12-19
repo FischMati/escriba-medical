@@ -116,7 +116,7 @@ export type EscribaApi = {
   vault: {
     status: () => Promise<EscribaVaultStatus>
     access: () => Promise<{ available: boolean; supported: boolean; saved: boolean; automatic: boolean; label: string }>
-    unlockSaved: () => Promise<void>
+    unlockSaved: (remember?: boolean) => Promise<void>
     forget: () => Promise<void>
     create: (displayName: string, passphrase: string, remember?: boolean) => Promise<{ recoveryCode: string; profile: EscribaProfile }>
     unlock: (passphrase: string, remember?: boolean) => Promise<{ profile: EscribaProfile; adoptedLegacy: boolean }>
@@ -183,7 +183,7 @@ export const escribaPreloadApi: EscribaApi = {
   vault: {
     status: () => ipcRenderer.invoke('escriba:vault:status'),
     access: () => ipcRenderer.invoke('escriba:vault:access'),
-    unlockSaved: () => ipcRenderer.invoke('escriba:vault:unlock-saved'),
+    unlockSaved: (remember) => ipcRenderer.invoke('escriba:vault:unlock-saved', { remember }),
     forget: () => ipcRenderer.invoke('escriba:vault:forget'),
     create: (displayName, passphrase, remember) => ipcRenderer.invoke('escriba:vault:create', { displayName, passphrase, remember }),
     unlock: (passphrase, remember) => ipcRenderer.invoke('escriba:vault:unlock', { passphrase, remember }),
