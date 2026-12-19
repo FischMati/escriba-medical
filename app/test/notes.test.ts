@@ -21,7 +21,7 @@ const stopsOf = (s: { store: Store; m: Meeting; stopWith: (m: Meeting) => void }
 /** waits for what an assertion needs, up to 5 s: a fixed sleep was too short on a slow Windows runner */
 const until = (check: () => void) => vi.waitFor(check, { timeout: 5000, interval: 10 })
 
-function setup(o: { source?: string; summaryLanguage?: () => string; me?: string; named?: () => Promise<void>; namesWaitMs?: number; voiced?: (id: string) => Promise<void>; reply?: string | ((prompt: string) => string); during?: () => void; load?: Promise<void>; title?: string; recording?: () => boolean; smallMac?: boolean; showLoading?: boolean } = {}) {
+function setup(o: { medical?: boolean; canGenerateTitle?: () => boolean; source?: string; summaryLanguage?: () => string; me?: string; named?: () => Promise<void>; namesWaitMs?: number; voiced?: (id: string) => Promise<void>; reply?: string | ((prompt: string) => string); during?: () => void; load?: Promise<void>; title?: string; recording?: () => boolean; smallMac?: boolean; showLoading?: boolean } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'yogurt-notes-'))
   dirs.push(d)
   const store = openStore(join(d, 'yogurt.db'))
@@ -41,12 +41,14 @@ function setup(o: { source?: string; summaryLanguage?: () => string; me?: string
     chat: async (prompt, onToken) => { prompts.push(prompt); o.during?.(); const r = typeof o.reply === 'function' ? o.reply(prompt) : o.reply ?? '## Plan\n- We ship Tuesday\n## Next steps\n- **Ann:** Send it.'; onToken(r); return r },
   }
   const queue = createQueue({ recording: o.recording ?? (() => false), smallMac: o.smallMac ?? false })
+  const titled = vi.fn()
   const notes = hookNotes({
+    privateNotes: o.medical, canGenerateTitle: o.canGenerateTitle, titled,
     store, queue, model: { llm: async (signal) => { if (signal) signals.push(signal); await o.load; return llm }, needsLoad: () => true }, showLoading: o.showLoading,
     transcribed: () => transcript, named: o.named, namesWaitMs: o.namesWaitMs, voiced: o.voiced, language: () => 'spanish', summaryLanguage: o.summaryLanguage,
     onStop: (fn) => stops.push(fn), send: (v) => sent.push(v), changed: (id) => changed.push(id), peopleRewriteMs: 30, me: () => o.me ?? '',
   })
-  return { store, m, notes, sent, prompts, changed, queue, llm, signals, stop: () => stops.forEach((f) => f(m)), stopWith: (now: Meeting) => stops.forEach((f) => f(now)), transcribed }
+  return { store, m, notes, sent, prompts, changed, titled, queue, llm, signals, stop: () => stops.forEach((f) => f(m)), stopWith: (now: Meeting) => stops.forEach((f) => f(now)), transcribed }
 }
 
 describe('hookNotes', () => {
@@ -749,6 +751,120 @@ describe('notes replaced from another app (MCP)', () => {
     expect(s.notes.replace(s.m.id, 'enhanced', 'x')).toBe('busy')
     expect(s.notes.replace(s.m.id, 'enhanced', 'x'.repeat(NOTES_MAX + 1))).toBe('too-long')
     expect(s.notes.replace('nope', 'mine', 'x')).toBe('failed')
+  })
+})
+
+describe('Título automático en Escriba Medical', () => {
+  const isTitle = (prompt: string) => prompt.startsWith('Now give this meeting a title')
+  const reply = (prompt: string) => isTitle(prompt) ? '“Entrega del martes.”' : '## Acuerdos\n- Entrega el martes.\n## Next steps\n- **Ana:** Enviar.'
+  const medical = { medical: true, title: 'Meeting', reply }
+
+  it('guarda y comunica un único título, incluso si se vuelve a abrir o resumir la sesión', async () => {
+    const s = setup(medical)
+    s.stop(); s.transcribed()
+    await s.notes.written(s.m.id)
+    await until(() => expect(s.titled).toHaveBeenCalledExactlyOnceWith(s.m.id))
+    expect(s.store.meeting(s.m.id)).toMatchObject({ title: 'Entrega del martes', titleSource: 'auto' })
+    s.notes.view(s.m.id); s.notes.recover()
+    await s.notes.writeAgain(s.m.id)
+    await until(() => expect(s.queue.busy()).toBe(false))
+    expect(await s.notes.suggestTitle(s.m.id, 'Entrega del martes')).toBeNull()
+    expect(s.prompts.filter(isTitle)).toHaveLength(1)
+    expect(s.titled).toHaveBeenCalledTimes(1)
+  })
+
+  it('espera la transcripción con resumen manual, sin leer Mis notas ni generar un resumen', async () => {
+    const s = setup(medical)
+    s.store.updateMeeting(s.m.id, { summaryManual: true })
+    stopsOf(s)
+    await Promise.resolve()
+    expect(s.prompts).toEqual([])
+    expect(s.notes.view(s.m.id).status).toBe('idle')
+    s.transcribed()
+    await until(() => expect(s.titled).toHaveBeenCalledOnce())
+    expect(s.prompts).toHaveLength(1)
+    expect(s.prompts[0]).toContain('We ship Tuesday.')
+    expect(s.prompts[0]).not.toContain('ship tuesday')
+    expect(s.store.notes(s.m.id).enhanced).toBeNull()
+  })
+
+  it('si falla la reanudación, restaura solo el título pendiente y conserva el resumen manual', async () => {
+    const s = setup(medical)
+    s.store.updateMeeting(s.m.id, { summaryManual: true })
+    s.store.setNotes(s.m.id, { enhanced: 'Mi resumen', edited: true })
+    stopsOf(s)
+    const resume = s.notes.suspendForResume(s.m.id)
+    s.transcribed()
+    await resume.settled
+    resume.release(true)
+    await until(() => expect(s.titled).toHaveBeenCalledOnce())
+    expect(s.prompts).toHaveLength(1)
+    expect(s.store.notes(s.m.id)).toMatchObject({ enhanced: 'Mi resumen', edited: true })
+  })
+
+  it('recupera una única consulta de título si falla la reanudación mientras espera el modelo', async () => {
+    let recording = true
+    const s = setup({ ...medical, smallMac: true, recording: () => recording })
+    s.store.updateMeeting(s.m.id, { summaryManual: true })
+    s.notes.titleAfterTranscription(s.m.id)
+    const resume = s.notes.suspendForResume(s.m.id)
+    await resume.settled
+    resume.release(true)
+    expect(s.queue.busy()).toBe(true)
+    recording = false
+    s.queue.recordingChanged()
+    await until(() => expect(s.titled).toHaveBeenCalledOnce())
+    expect(s.prompts).toHaveLength(1)
+    expect(s.store.notes(s.m.id).enhanced).toBeNull()
+  })
+
+  it('no titula un archivo hasta que termina la transcripción y conserva el resumen parcial', async () => {
+    const s = setup({ ...medical, source: 'audio-file' })
+    s.store.updateMeeting(s.m.id, { transcriptionPending: true })
+    await s.notes.writeAgain(s.m.id, undefined, true)
+    await until(() => expect(s.queue.busy()).toBe(false))
+    expect(s.prompts.filter(isTitle)).toHaveLength(0)
+    const summary = s.store.notes(s.m.id).enhanced
+    s.store.updateMeeting(s.m.id, { transcriptionPending: false })
+    s.notes.titleAfterTranscription(s.m.id)
+    await until(() => expect(s.titled).toHaveBeenCalledOnce())
+    expect(s.store.meeting(s.m.id)).toMatchObject({ title: 'Entrega del martes', titleSource: 'auto' })
+    expect(s.store.notes(s.m.id).enhanced).toBe(summary)
+  })
+
+  it.each(['calendar', 'user', 'imported', 'auto'] as const)('no consulta al modelo para reemplazar un título previo de origen %s', async titleSource => {
+    const s = setup(medical)
+    s.store.updateMeeting(s.m.id, { titleSource })
+    await s.notes.writeAgain(s.m.id)
+    await until(() => expect(s.queue.busy()).toBe(false))
+    expect(s.prompts.filter(isTitle)).toHaveLength(0)
+    expect(s.store.meeting(s.m.id)).toMatchObject({ titleSource, title: 'Meeting' })
+  })
+
+  it('no titula una sesión recibida aunque figure como genérica', async () => {
+    const s = setup({ ...medical, source: 'escriba-vault' })
+    await s.notes.writeAgain(s.m.id)
+    await until(() => expect(s.queue.busy()).toBe(false))
+    expect(s.prompts.filter(isTitle)).toHaveLength(0)
+    expect(s.titled).not.toHaveBeenCalled()
+  })
+
+  it.each(['edición', 'sincronización', 'papelera', 'bloqueo'])('descarta una respuesta tardía ante %s', async change => {
+    let active = true
+    const s = setup({ ...medical, canGenerateTitle: () => active, reply: prompt => {
+      if (isTitle(prompt)) {
+        if (change === 'edición') s.store.updateMeeting(s.m.id, { title: 'Elegido', titleSource: 'user' })
+        if (change === 'sincronización') s.store.updateMeeting(s.m.id, { title: 'Compartido' })
+        if (change === 'papelera') s.store.trashMeeting(s.m.id, 5)
+        if (change === 'bloqueo') active = false
+      }
+      return reply(prompt)
+    } })
+    await s.notes.writeAgain(s.m.id)
+    await until(() => expect(s.queue.busy()).toBe(false))
+    expect(s.prompts.filter(isTitle)).toHaveLength(1)
+    expect(s.titled).not.toHaveBeenCalled()
+    expect(s.store.meeting(s.m.id)?.title).toBe(change === 'edición' ? 'Elegido' : change === 'sincronización' ? 'Compartido' : 'Meeting')
   })
 })
 

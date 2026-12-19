@@ -26,7 +26,7 @@ afterEach(async()=>{for(const token of uploads.tokens(1))await uploads.cancel(1,
 async function prepare(){const file=await uploads.select(1,path);await uploads.start(1,file.token,'Planning',modifiedAt-200);await uploads.write(1,file.token,new Float32Array(3200).fill(.25),1);return file}
 it('opens a pending note immediately, then hands a durable playable WAV to the shared queue',async()=>{
  const before=await readFile(path),file=await prepare()
- expect(store.meeting(file.token)).toMatchObject({title:'Planning',transcriptionState:'preparing',transcriptionPending:true})
+ expect(store.meeting(file.token)).toMatchObject({title:'Planning',titleSource:'generic',transcriptionState:'preparing',transcriptionPending:true})
  expect(last().meetingId).toBe(file.token);await uploads.finish(1,file.token)
  expect(prepared).toHaveBeenCalledExactlyOnceWith(file.token)
  expect(store.meeting(file.token)).toMatchObject({startedAt:modifiedAt-200,endedAt:modifiedAt,durationMs:200})
@@ -52,7 +52,14 @@ it('waits for a recording and cancels a paused read without waiting for capture 
 it('rejects a changed source and can retry preparation without retaining previous samples',async()=>{
  const file=await prepare();await uploads.failed(1,file.token,'read');await uploads.start(1,file.token,'Revised title',modifiedAt)
  await uploads.write(1,file.token,new Float32Array(1600),1);await uploads.finish(1,file.token)
- expect(store.meeting(file.token)).toMatchObject({title:'Revised title',durationMs:100})
+ expect(store.meeting(file.token)).toMatchObject({title:'Revised title',titleSource:'user',durationMs:100})
+})
+it('keeps an edit made on the note when retrying the file with its default name', async () => {
+ const file = await prepare()
+ store.updateMeeting(file.token, { title: 'Nombre elegido', titleSource: 'user' })
+ await uploads.failed(1, file.token, 'read')
+ await uploads.start(1, file.token, file.title, modifiedAt)
+ expect(store.meeting(file.token)).toMatchObject({ title: 'Nombre elegido', titleSource: 'user' })
 })
 it('marks preparation interrupted by a restart as failed rather than claiming it resumed',async()=>{
  const file=await prepare();store.interruptAudioPreparations();expect(store.meeting(file.token)?.transcriptionState).toBe('error');expect(store.meeting(file.token)?.transcriptionPending).toBeUndefined()

@@ -268,7 +268,14 @@
   cursor: pointer;
   transition: background 140ms ease-out, color 140ms ease-out;
 }
-.medical-title-row > .medical-title-action { margin-inline-end: -8px; }
+.medical-title-row > .medical-title-action {
+  display: inline-grid;
+  place-items: center;
+  align-self: flex-start;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+}
 .medical-title-action:is(:hover, :focus-visible):not(:disabled) { color: var(--ink); background: var(--row-hover); }
 .medical-title-apply { background: var(--accent-soft); color: var(--accent); font-weight: 550; }
 .medical-title-apply:hover:not(:disabled) { background: var(--accent); color: var(--primary-ink); }

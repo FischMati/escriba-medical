@@ -5,6 +5,7 @@ import { PreparedRecording, usePreCall } from '../components/PreparedRecording'
 import { InlineError, ReadError } from '../components/InlineError'
 import { TranscriptionControl, transcriptionNotice } from '../components/Transcription'
 import { incomingTranscriptOpen, transcriptionBusy } from '../../../shared/transcription'
+import { sessionTitleKind } from '../../../shared/sessionTitle'
 import { citationTargetIndex } from '../../../shared/citations'
 import { NoteReadingPane } from '../components/NoteReadingPane'
 import type { LibrarySource } from '../../../shared/types'
@@ -247,7 +248,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     if (m?.state !== 'recording' && (m?.stopSavePending || m?.summaryManual || waitingForTranscript || notes?.status !== 'idle')) setFinishing(false)
   }, [m?.state, m?.stopSavePending, m?.summaryManual, waitingForTranscript, notes?.status])
   useEffect(() => {
-    if (!finishRequested || !hasEnhanced || waitingForTranscript) return
+    if (!finishRequested || !hasEnhanced || waitingForTranscript || renaming) return
     const enter = () => {
       pickTab('notes', 'enhanced', true)
       summaryButton.current?.focus({ preventScroll: true })
@@ -255,7 +256,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     if (reducedMotion) { enter(); return }
     const timer = setTimeout(enter, motion.micro)
     return () => clearTimeout(timer)
-  }, [id, finishRequested, hasEnhanced, waitingForTranscript, reducedMotion])
+  }, [id, finishRequested, hasEnhanced, waitingForTranscript, reducedMotion, renaming])
   const mineSave = useAutosave(id, 'mine', notes?.mine ?? '', notes?.saves?.mine)
   changeMine.current = mineSave.change
   const enhancedSave = useAutosave(id, 'enhanced', notes?.enhanced ?? '', notes?.saves?.enhanced)
@@ -435,8 +436,9 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
         <header className="note-header note-page-width">
           <div className="medical-title-row">
             <Title id={id} title={m.title} editing={renaming} onEdit={setRenaming} />
-            {medical?.license?.allowsUse && finished && !renaming && !waitingForTranscript && (hasSummary || hasTranscript) &&
-              <OptimizeTitle key={id + '/' + m.title} id={id} title={m.title} busy={summaryPending || starting} />}
+            {medical?.license?.allowsUse && finished && !renaming && !m.transcriptionPending && (hasSummary || hasTranscript)
+              && sessionTitleKind(m) === 'prior' && <OptimizeTitle key={id + '/' + m.title} id={id} title={m.title}
+                busy={summaryPending || starting || !!session?.recording} />}
           </div>
           <div className="note-meta-row">
             <div className="note-metadata" data-testid="note-metadata">
@@ -567,9 +569,10 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
 
 /** The note's title: click it to rename; Return or clicking away saves, Escape keeps the old one */
 function Title({ id, title, editing, onEdit }: { id: string; title: string; editing: boolean; onEdit: (on: boolean) => void }) {
-  const [draft, setDraft] = useState(title)
+  // An automatic title can arrive with the input open. Only text the person
+  // actually typed should win over the new value on blur.
+  const [draft, setDraft] = useState<string>()
   const cancelled = useRef(false)
-  useEffect(() => { if (editing) { setDraft(title); cancelled.current = false } }, [editing, title])
   const cls = 'note-title-type w-full font-sans'
   if (!editing) {
     return (
@@ -580,10 +583,12 @@ function Title({ id, title, editing, onEdit }: { id: string; title: string; edit
   }
   const done = () => {
     onEdit(false)
-    if (!cancelled.current && draft.trim() && draft.trim() !== title) void window.yogurt.meetings.rename(id, draft).catch(() => toasts.add({ title: 'No se pudo guardar el título. Revisá si hay un cambio pendiente.' }))
+    if (!cancelled.current && draft?.trim() && draft.trim() !== title) void window.yogurt.meetings.rename(id, draft).catch(() => toasts.add({ title: 'No se pudo guardar el título. Revisá si hay un cambio pendiente.' }))
+    cancelled.current = false
+    setDraft(undefined)
   }
   return (
-    <input data-testid="note-title-input" aria-label={t('Title')} autoFocus value={draft} maxLength={200}
+    <input data-testid="note-title-input" aria-label={t('Title')} autoFocus value={draft ?? title} maxLength={200}
       onFocus={(e) => e.currentTarget.select()} onChange={(e) => setDraft(e.target.value)} onBlur={done}
       onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') { cancelled.current = true; e.currentTarget.blur() } }}
       className={`${cls} -mx-1 rounded-lg bg-transparent px-1 outline-none ring-1 ring-line focus-visible:ring-accent`} />

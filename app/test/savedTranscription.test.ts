@@ -3,11 +3,11 @@ import {openStore,type Store} from '../src/main/store'
 import {createSavedTranscriptions} from '../src/main/savedTranscription'
 import {feedRecording} from '../src/main/asr/backfill'
 let store:Store,model=true,recording=false
-const transcribe=vi.fn(),summarize=vi.fn(),changed=vi.fn()
+const transcribe=vi.fn(),summarize=vi.fn(),changed=vi.fn(),titleOnly=vi.fn()
 let jobs:ReturnType<typeof createSavedTranscriptions>
 const line=(id:string,start=0,end=100,text='A sample line')=>({meetingId:id,track:'them' as const,startMs:start,endMs:end,text,speaker:null})
 const note=()=>store.createMeeting({title:'Planning',startedAt:100,endedAt:200,state:'stopped',attendees:[],eventId:null,app:null})
-const make=()=>createSavedTranscriptions({store,ready:()=>model,recording:()=>recording,tracks:async()=>({them:(async function*(){yield new Float32Array(1600)})()}),transcribe,summarize,changed})
+const make=()=>createSavedTranscriptions({store,ready:()=>model,recording:()=>recording,tracks:async()=>({them:(async function*(){yield new Float32Array(1600)})()}),transcribe,summarize,changed,titleOnly})
 beforeEach(()=>{store=openStore(':memory:');model=true;recording=false;vi.resetAllMocks();transcribe.mockResolvedValue(true);jobs=make()})
 afterEach(async()=>{jobs.shutdown();await vi.waitFor(()=>expect(store.meetings({limit:20}).some(m=>jobs.owns(m.id))).toBe(false));store.close()})
 it('stops without deleting lines, continues at their saved boundary, and summarizes only on completion',async()=>{
@@ -20,6 +20,17 @@ it('stops without deleting lines, continues at their saved boundary, and summari
  transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{expect(options.fromMs).toEqual({them:100});store.addSegments([line(id,100,200,'Next line')]);return true})
  await jobs.start(id);await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionState).toBe('done'))
  expect(store.segments(id).map(s=>s.text)).toEqual(['A sample line','Next line']);expect(summarize).toHaveBeenCalledExactlyOnceWith(id)
+ expect(titleOnly).not.toHaveBeenCalled()
+})
+it.each([true, false])('requests only a title when a saved transcript has a manual or existing summary (manual: %s)', async summaryManual => {
+ const id = note().id
+ store.updateMeeting(id, { titleSource: 'generic', source: 'audio-file', summaryManual })
+ if (!summaryManual) store.setNotes(id, { enhanced: 'Resumen parcial', edited: true })
+ transcribe.mockImplementationOnce(async () => { store.addSegments([line(id)]); return true })
+ await jobs.start(id)
+ await vi.waitFor(() => expect(titleOnly).toHaveBeenCalledExactlyOnceWith(id))
+ expect(summarize).not.toHaveBeenCalled()
+ expect(store.notes(id).enhanced).toBe(summaryManual ? null : 'Resumen parcial')
 })
 it('stages a replacement durably and keeps the old transcript and summary through quit and restart',async()=>{
  const id=note().id;store.addSegments([line(id,0,300,'Original words')]);store.db.prepare('INSERT INTO notes (meeting_id,mine,enhanced) VALUES (?,?,?)').run(id,'','Edited summary')

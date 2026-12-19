@@ -68,9 +68,21 @@ export function createAudioUploads(d:{
       if(j.cancelled||j.output)throw new Error('Audio upload is busy')
       if(typeof title!=='string'||!title.trim()||title.length>200||typeof at!=='number'||!Number.isFinite(at)||!uploadDayAllowed(at)||at<new Date(1900,0,1).getTime()||at>new Date(10000,0,1).getTime()-86400000)throw new Error('Invalid audio details')
       if(d.recording()){tell(j,{phase:'error',error:'busy'});return{size:j.file.size,decode:false}}
-      j.title=title.replace(/\s+/g,' ').trim();j.at=at
-      if(!j.id){const id=j.file.token;d.store.createMeeting({title:j.title,titleSource:'user',source:'audio-file',startedAt:at,endedAt:null,eventId:null,app:null,attendees:[],state:'stopped',transcriptionPending:true},id);j.id=id}
-      d.store.updateMeeting(j.id,{title:j.title,startedAt:at,transcriptionPending:true,transcriptionState:'preparing'});d.changed()
+      // The upload form supplies the filename until a person names the session.
+      // A retry must not put that filename back over an edit made on the note.
+      const next = title.replace(/\s+/g, ' ').trim()
+      const titleSource = next === j.file.title.replace(/\s+/g, ' ').trim() ? 'generic' : 'user'
+      if (!j.id) {
+        d.store.createMeeting({ title: next, titleSource, source: 'audio-file', startedAt: at, endedAt: null,
+          eventId: null, app: null, attendees: [], state: 'stopped', transcriptionPending: true, transcriptionState: 'preparing' }, j.file.token)
+        j.id = j.file.token
+      } else {
+        const previous = d.store.meeting(j.id)
+        const edited = previous && (previous.title !== j.title || previous.titleSource === 'user' && titleSource === 'generic')
+        d.store.updateMeeting(j.id, { ...(!edited && { title: next, titleSource }), startedAt: at, transcriptionPending: true, transcriptionState: 'preparing' })
+      }
+      j.title = next; j.at = at
+      d.changed()
       await mkdir(j.dir,{recursive:true});j.output=await open(join(j.dir,'audio.wav'),'w');await writeAll(j.output,wavBytes(new Float32Array(0)),0)
       j.writing=Promise.resolve();j.samples=0;if(!j.cancelled)tell(j,{phase:'preparing',fraction:0});return{size:j.file.size,decode:true}
       })

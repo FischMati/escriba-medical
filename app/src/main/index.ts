@@ -87,6 +87,7 @@ import { macFullName } from './user'
 import { setJargon, setOwnerName } from './vocab'
 import { cleanJargon } from '../shared/jargon'
 import { setGenericTitles } from './titles'
+import { sessionTitleKind } from '../shared/sessionTitle'
 import { installAppMenu } from './appMenu'
 import { backendOrder, engineShim, SHIM, UtilityEngine } from './engine'
 import { createNotesModel } from './notes/model'
@@ -1150,6 +1151,9 @@ app.whenReady().then(async () => {
   })
   const notes = hookNotes({
     privateNotes: vaultGate.isVaultActive(),
+    canGenerateTitle: vaultGate.isVaultActive()
+      ? () => !lockingVault && vaultGate.isVaultActive() && loadEscribaBridge().licenseStatus(userDataDir()).allowsUse
+      : undefined,
     voiced: (id) => voices.forSummary(id),
     titled: id => syncSharedMeetingUpdate(id),
     summarized: id => { folderSuggestions.schedule(id); void removeRecording(id, true); syncSharedMeetingUpdate(id) },
@@ -1197,6 +1201,7 @@ app.whenReady().then(async () => {
       // Deferred recordings finish here rather than in onMeetingStopSaved.
       liveSync?.transcriptSettled(id)
     },
+    titleOnly: notes.titleAfterTranscription,
     summarize: id => { void voices.forSummary(id).then(() => notes.writeAgain(id)); conversations.refresh() },
   })
   const uploads = hookAudioUploads({
@@ -1596,6 +1601,7 @@ app.whenReady().then(async () => {
       if (expected !== undefined) {
         const current = getMeeting(id)
         if (!vaultGate.isVaultActive() || !current || current.title !== expected || current.trashedAt != null ||
+          sessionTitleKind(current) !== 'prior' || incomingTranscriptOpen(current.source) ||
           current.state === 'recording' || current.stopSavePending || current.transcriptionPending) {
           throw new Error('La sesión cambió. Volvé a pedir una sugerencia.')
         }

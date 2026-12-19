@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Loader, RotateCw } from '../components/Icons'
 
 export function OptimizeTitle({ id, title, busy }: { id: string; title: string; busy: boolean }) {
   const [pending, setPending] = useState(false)
@@ -44,11 +45,14 @@ export function OptimizeTitle({ id, title, busy }: { id: string; title: string; 
     }
   }
 
+  const searching = pending && !suggestion
+  const label = searching ? 'Buscando título…' : 'Actualizar título'
   return <>
-    {!suggestion && <button type="button" className="medical-title-action" ref={button}
-      data-testid="optimize-title" disabled={busy || pending} onClick={preview}>
-      {pending ? 'Buscando título…' : 'Optimizar título'}
-    </button>}
+    <button type="button" className="medical-title-action" ref={button}
+      data-testid="optimize-title" aria-label={label} title={label} aria-busy={searching}
+      disabled={busy || pending || !!suggestion} onClick={preview}>
+      {searching ? <Loader size={16} aria-hidden="true" /> : <RotateCw size={18} aria-hidden="true" />}
+    </button>
     {(suggestion || error) && <div className="medical-title-result" onKeyDown={event => {
       if (event.key === 'Escape' && !pending) { event.stopPropagation(); dismiss() }
     }}>
