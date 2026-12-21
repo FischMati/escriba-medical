@@ -1,5 +1,5 @@
-import { companyDomain } from './yogurtPeople'
-export { companyDomain }
+// Yogurt's vocabulary imports companyDomain. Contact filters keep Medical's own grouping.
+export { companyDomain } from './yogurtPeople'
 import type { Person } from './types'
 export const normalizedEmail = (value: unknown): string | null => typeof value === 'string' && /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(value.trim()) ? value.trim().toLowerCase() : null
 /** Only an address already identified as ours can fill an unlinked note's self row. */
@@ -66,11 +66,17 @@ export function matchingEmailAttendee(name: string, people: Person[]): Person | 
   return matches.length === 1 ? matches[0] : undefined
 }
 
+const personalDomains = new Set(['gmail.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'yahoo.com', 'proton.me', 'protonmail.com', 'mail.example'])
+export function medicalCompanyDomain(person: Person): string {
+  const domain = normalizedEmail(person.email)?.split('@')[1]
+  return domain && !personalDomains.has(domain) ? domain : ''
+}
+
 // shortcut: company labels use domain text, use verified organization metadata when available.
 export function groupPeople<Row extends { p: Person }>(rows: Row[]) {
   const groups = new Map<string, { domain: string; label: string; people: Row[] }>()
   for (const row of rows) {
-    const domain = companyDomain(row.p)
+    const domain = medicalCompanyDomain(row.p)
     const label = domain ? domain.split('.')[0].replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : ''
     if (!groups.has(domain)) groups.set(domain, { domain, label, people: [] })
     groups.get(domain)!.people.push(row)

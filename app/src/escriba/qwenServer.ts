@@ -82,7 +82,8 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech): Whisp
         if (wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.readUInt32LE(4) !== wav.length - 8 ||
             wav.toString('ascii', 8, 16) !== 'WAVEfmt ' || wav.readUInt32LE(16) !== 16 ||
             wav.readUInt16LE(20) !== 1 || wav.readUInt16LE(22) !== 1 ||
-            wav.readUInt32LE(24) !== 16000 || wav.readUInt16LE(34) !== 16 || wav.toString('ascii', 36, 40) !== 'data' ||
+            wav.readUInt32LE(24) !== 16000 || wav.readUInt32LE(28) !== 32000 ||
+            wav.readUInt16LE(32) !== 2 || wav.readUInt16LE(34) !== 16 || wav.toString('ascii', 36, 40) !== 'data' ||
             wav.readUInt32LE(40) !== wav.length - 44 || wav.length % 2) throw new Error('Invalid audio')
         const samples = (wav.length - 44) / 2
         const segments = []

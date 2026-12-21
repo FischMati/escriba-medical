@@ -20,11 +20,14 @@ export function createSavedTranscriptions(d: {
 }) {
   let running: { id:string; abort:AbortController; stopped:boolean } | undefined
   let draining=false, quitting=false
+  let drained: Promise<void> = Promise.resolve()
   const set=(id:string,state:TranscriptionState)=>{if(d.store.meeting(id)){d.store.updateMeeting(id,{transcriptionState:state});d.changed(id)}}
   const stopped=(id:string)=>{if(d.store.meeting(id)?.transcriptionAgain){d.store.cancelTranscriptionReplacement(id);d.draft?.(id);d.changed(id)}else set(id,'stopped')}
   const pump=async()=>{
     if(draining||quitting)return
     draining=true
+    let finish!: () => void
+    drained=new Promise<void>(resolve=>{finish=resolve})
     /** a meeting held back only by its live transcript: waiting for it is not progress to reschedule on */
     let heldByLive=false
     try {
@@ -39,6 +42,7 @@ export function createSavedTranscriptions(d: {
         if(d.recording()){set(id,'waiting-recording');continue}
         if(!d.ready()){set(id,'waiting-model');continue}
         const job={id,abort:new AbortController(),stopped:false};running=job;set(id,'transcribing')
+        let draftFailed=false
         try {
           const tracks=await d.tracks(id)
           if(!Object.keys(tracks).length)throw new Error('No saved audio')
@@ -47,7 +51,16 @@ export function createSavedTranscriptions(d: {
           for(const segment of segments)fromMs[segment.track]=Math.max(fromMs[segment.track]??0,segment.endMs)
           // a phone recording is heard in the language the phone said; everything else follows the spoken setting
           const language=phoneLanguage(current)
-          const complete=await d.transcribe(id,tracks,{signal:job.abort.signal,fromMs,...(language?{language}:{}),...(meeting.transcriptionAgain?{save:segs=>{d.store.addTranscriptionDraft(id,segs);d.draft?.(id)}}:{})})
+          // The engine can catch a write error and still deliver later chunks.
+          // Keep the last durable cursor before that gap, including on shutdown.
+          const save: RecordedOptions['save'] = meeting.transcriptionAgain ? segs => {
+            if(draftFailed)throw new Error('Incomplete draft write')
+            try { d.store.addTranscriptionDraft(id,segs) }
+            catch(error){ draftFailed=true; throw error }
+            d.draft?.(id)
+          } : undefined
+          const complete=await d.transcribe(id,tracks,{signal:job.abort.signal,fromMs,...(language?{language}:{}),...(save?{save}:{})})
+          if(draftFailed)throw new Error('Incomplete draft write')
           if(!d.store.meeting(id)||d.store.meeting(id)?.trashedAt!=null)continue
           if(job.abort.signal.aborted){if(job.stopped)stopped(id);else set(id,d.recording()?'waiting-recording':'queued');continue}
           if(!complete)throw new Error('Saved transcription incomplete')
@@ -67,18 +80,33 @@ export function createSavedTranscriptions(d: {
           // A failed replacement can contain lines AFTER a gap. Resuming from
           // the last draft row would silently lose the missing words. The
           // original transcript stays visible while the draft is rebuilt.
-          if (meeting.transcriptionAgain && !job.abort.signal.aborted) d.store.clearTranscriptionDraft(id)
-          if(d.store.meeting(id)){if(job.stopped)stopped(id);else set(id,job.abort.signal.aborted?'queued':'error')}
+          const interrupted=job.abort.signal.aborted && !draftFailed
+          if(d.store.meeting(id)) {
+            if(job.stopped)stopped(id)
+            else {
+              // Persist 'error' first. If cleanup also fails, start() must
+              // discard the bad draft before it can queue another attempt.
+              set(id,interrupted?'queued':'error')
+              if(meeting.transcriptionAgain && !interrupted) {
+                try { d.store.clearTranscriptionDraft(id); d.draft?.(id) }
+                catch(cleanup){ console.error('Could not clear failed draft',id,cleanup) }
+              }
+            }
+          }
           if(!job.abort.signal.aborted)console.error('Saved transcription failed',id,error)
         } finally { if(running===job)running=undefined }
       }
-    } finally {draining=false;if(!quitting&&!heldByLive&&!d.recording()&&d.ready()&&d.store.untranscribedMeetings().some(m=>m.transcriptionState==='queued'))queueMicrotask(()=>void pump())}
+    } finally {draining=false;finish();if(!quitting&&!heldByLive&&!d.recording()&&d.ready()&&d.store.untranscribedMeetings().some(m=>m.transcriptionState==='queued'))queueMicrotask(()=>void pump())}
   }
   return {
     async start(id:string,again=false) {
       const meeting=d.store.meeting(id)
       if(!meeting||meeting.trashedAt!=null||meeting.state==='recording'||running?.id===id)return false
-      if(again)d.store.beginTranscriptionReplacement(id)
+      if(quitting)return false
+      if(again || (meeting.transcriptionAgain && meeting.transcriptionState==='error')) {
+        d.store.beginTranscriptionReplacement(id)
+        d.draft?.(id)
+      }
       d.store.updateMeeting(id,{transcriptionPending:true,transcriptionState:'queued'});d.changed(id);void pump();return true
     },
     stop(id:string) {
@@ -88,7 +116,7 @@ export function createSavedTranscriptions(d: {
       stopped(id)
     },
     pause(){running?.abort.abort()},
-    shutdown(){quitting=true;running?.abort.abort()},
+    shutdown(){quitting=true;running?.abort.abort();return drained},
     resume(){quitting=false;void pump()},
     pump,
     owns:(id:string)=>running?.id===id,

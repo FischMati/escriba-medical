@@ -155,3 +155,58 @@ it('never publishes a later draft row over a missing first line after a failed r
  await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionState).toBe('done'))
  expect(store.segments(id).map(row=>row.text)).toEqual(['Start','End'])
 })
+
+it('rejects later draft rows across a storage failure followed by a vault lock', async () => {
+ const id=note().id
+ store.addSegments([line(id,0,400,'Original')])
+ const insert=vi.spyOn(store,'addTranscriptionDraft').mockImplementationOnce(()=>{throw new Error('disk')})
+ transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{
+   expect(()=>options.save([line(id,0,100,'First')])).toThrow('disk')
+   expect(()=>options.save([line(id,300,400,'Last')])).toThrow('Incomplete draft write')
+   return new Promise(resolve=>options.signal.addEventListener('abort',()=>resolve(false),{once:true}))
+ })
+ await jobs.start(id,true)
+ await vi.waitFor(()=>expect(insert).toHaveBeenCalledOnce())
+ await jobs.shutdown()
+ expect(jobs.owns(id)).toBe(false)
+ expect(store.transcriptionDraft(id)).toEqual([])
+ expect(store.segments(id).map(row=>row.text)).toEqual(['Original'])
+ expect(store.meeting(id)?.transcriptionState).toBe('error')
+})
+it('clears the invalid draft on retry even if the initial cleanup failed', async () => {
+ const id=note().id
+ store.addSegments([line(id,0,400,'Original')])
+ transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{
+   options.save([line(id,300,400,'Last')])
+   vi.spyOn(store,'clearTranscriptionDraft').mockImplementationOnce(()=>{throw new Error('cleanup')})
+   return false
+ })
+ await jobs.start(id,true)
+ await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionState).toBe('error'))
+ expect(store.transcriptionDraft(id)).toHaveLength(1)
+ transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{
+   expect(options.fromMs).toEqual({})
+   options.save([line(id,0,400,'Complete')])
+   return true
+ })
+ await jobs.start(id)
+ await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionState).toBe('done'))
+ expect(store.segments(id).map(row=>row.text)).toEqual(['Complete'])
+})
+it('waits for the saved reader and refuses to publish a partial success on lock', async () => {
+ const id=note().id
+ store.addSegments([line(id,0,400,'Original')])
+ let closed=false
+ transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{
+   options.save([line(id,0,100,'First')])
+   await new Promise<void>(resolve=>options.signal.addEventListener('abort',()=>resolve(),{once:true}))
+   closed=true
+   return true
+ })
+ await jobs.start(id,true)
+ await vi.waitFor(()=>expect(store.transcriptionDraft(id)).toHaveLength(1))
+ await jobs.shutdown()
+ expect(closed).toBe(true)
+ expect(store.segments(id).map(row=>row.text)).toEqual(['Original'])
+ expect(store.meeting(id)?.transcriptionState).toBe('queued')
+})

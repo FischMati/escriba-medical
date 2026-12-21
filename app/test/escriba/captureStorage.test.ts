@@ -470,3 +470,18 @@ for (const { label, format, helper } of [
     }
   }, 30_000)
 }
+
+it('removes only the derived plaintext mic when sealing that copy fails', async () => {
+  parts(dir)
+  await storage().close(dir)
+  writeFileSync(join(dir,'me-clean.wav'), second[0])
+  const broken = storage({ bridge: {
+    decryptAudioToFile: bridge.decryptAudioToFile,
+    encryptAudioFile: async () => { throw new Error('could not seal copy') },
+  } })
+  await expect(broken.close(dir)).rejects.toThrow('could not seal copy')
+  expect(existsSync(join(dir,'me-clean.wav'))).toBe(false)
+  expect(plain(join(dir,'me.wav.enc')).equals(first[0])).toBe(true)
+  expect(plain(join(dir,'them.wav.enc')).equals(first[1])).toBe(true)
+  broken.assertComplete(dir)
+})

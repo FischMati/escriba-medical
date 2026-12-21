@@ -1553,7 +1553,7 @@ app.whenReady().then(async () => {
     finishing = true
     // #127: a quit left no line of its own, so what it stopped (whisper-server loading) looked like a crash
     console.info('APP quitting')
-     savedTranscriptions.shutdown()
+    const savedDrained = savedTranscriptions.shutdown()
     void (async () => {
       const flushed = await flushRenderer()
       const saved = notes.retryDrafts()
@@ -1575,7 +1575,7 @@ app.whenReady().then(async () => {
       // Music, recorder files and transcription still receive the same bounded graceful shutdown.
       // the companion says goodbye on the network (so the phone sees the computer leave), for half a second at most
       const companionStopped = Promise.race([companion?.stop(), new Promise((r) => setTimeout(r, 500))])
-      await Promise.all([media.resume(), settleRecording().then(() => settleTranscription()), companionStopped])
+      await Promise.all([savedDrained, media.resume(), settleRecording().then(() => settleTranscription()), companionStopped])
       await Promise.allSettled([drainAudio(), liveSync?.drainBeforeClose()])
       allowQuit = true
       finishQuit()
@@ -1863,11 +1863,12 @@ app.whenReady().then(async () => {
     }, sender => win?.webContents === sender)
   vaultGate.setLockTeardown(async () => {
     lockingVault = true
+    const savedDrained = savedTranscriptions.shutdown()
     closeMedicalMcp()
     serveAudio = undefined
     const rec = activeMeeting()
     if (rec) stopMeeting(rec.id, 'quit')
-    await settleRecording().then(() => settleTranscription())
+    await Promise.all([savedDrained, settleRecording().then(() => settleTranscription())])
     await Promise.allSettled([drainAudio(), escribaIpc.drainBeforeClose()])
     escribaIpc.stop()
     await Promise.all([qwen3Asr.unload(), model.unload().catch(() => {}), embedder.unload().catch(() => {})])

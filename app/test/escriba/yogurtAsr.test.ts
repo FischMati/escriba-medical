@@ -136,3 +136,44 @@ it('keeps the resume boundary before an unsuccessful save for the rest of this p
   expect(await core.transcribeRecorded('gap', { them: two() })).toBe(true)
   expect(sent.mock.calls.length).toBeGreaterThanOrEqual(2)
 })
+
+it('retries a transient vault error when removing rows after a failed recognition', async () => {
+  const lines: import('../../src/main/store').Segment[] = []
+  const remove = vi.fn(() => { lines.length = 0 }).mockImplementationOnce(() => { throw new Error('busy') })
+  const infer = vi.fn(async () => 'Segunda parte de una prueba de guardado.').mockRejectedValueOnce(new Error('inference'))
+  core.registerAsrBackend(medicalAsr({ savedNames: () => undefined, server: () => qwenServer(infer, async () => ({ start: 0, end: 32000 })) }))
+  core.hookTranscription({ modelPath: () => 'local.gguf', send: vi.fn(), warn: vi.fn(), spoken: () => 'es',
+    store: { addSegments: rows => rows.map(row => {lines.push({...row,id:77});return 77}), updateMeeting: vi.fn(),
+      segments: () => lines.slice(), deleteSegments: remove } })
+  async function* two() { yield empty; yield samples; yield empty; yield empty; yield samples; yield empty }
+  expect(await core.transcribeRecorded('cleanup', { them: two() })).toBe(false)
+  expect(remove).toHaveBeenCalledTimes(2)
+  expect(remove).toHaveBeenLastCalledWith([77])
+  expect(lines).toEqual([])
+})
+
+it('keeps Medical contact filters independent of the vocabulary company list', async () => {
+  const { medicalCompanyDomain, companyDomain } = await import('../../src/shared/people')
+  const person = { name: 'Test', email: 'sample@live.com' }
+  expect(medicalCompanyDomain(person)).toBe('live.com')
+  expect(companyDomain(person)).toBe('')
+})
+
+it('rejects a malformed byte rate or block alignment before calling Silero', async () => {
+  const detect = vi.fn(async () => ({ start: 0, end: 1 }))
+  const server = qwenServer(vi.fn(), detect)
+  dispose.push(server.kill)
+  const url = await server.url()
+  for (const offset of [28, 32]) {
+    const wav = Buffer.alloc(46)
+    wav.write('RIFF'); wav.writeUInt32LE(38,4); wav.write('WAVEfmt ',8); wav.writeUInt32LE(16,16)
+    wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22); wav.writeUInt32LE(16000,24)
+    wav.writeUInt32LE(32000,28); wav.writeUInt16LE(2,32); wav.writeUInt16LE(16,34)
+    wav.write('data',36); wav.writeUInt32LE(2,40)
+    wav[offset] = 1
+    const body = new FormData()
+    body.set('file',new Blob([new Uint8Array(wav)]),'audio.wav')
+    expect((await fetch(url + '/inference', { method: 'POST', body })).status).toBe(500)
+  }
+  expect(detect).not.toHaveBeenCalled()
+})

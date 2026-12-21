@@ -277,7 +277,15 @@ export function createCaptureStorage(o: StorageOptions) {
       rmSync(clean + '.part', { force: true })
       if (!existsSync(clean)) continue
       if (existsSync(join(live(dir), appending)) || names(dir).some(name => piece.test(name))) rmSync(clean)
-      else await sealFile(clean, join(dir, CLEAN_MIC + '.enc'), 'wav')
+      else {
+        try { await sealFile(clean, join(dir, CLEAN_MIC + '.enc'), 'wav') }
+        catch (error) {
+          // Only this derived echo-free copy can be regenerated. Never
+          // delete a recorder input if its encryption fails.
+          rmSync(clean, { force: true })
+          failure ??= error
+        }
+      }
     }
     if (directory(live(dir))) {
       rmSync(join(live(dir), appending), { force: true })
