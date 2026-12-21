@@ -206,3 +206,33 @@ it('does not ask for another native inference after losing an active connection'
     expect(await recoverer(server)('gone',used)).toBe(false)
   } finally { finish?.('A test sentence.'); await first }
 })
+
+it.each(['Control anual.', 'Se mantiene afebril.', 'Se observaron lesiones.'])(
+  'keeps the actual words when the title and custom vocabulary overlap with %s',
+  async text => {
+    const { openStore } = await import('../../src/main/store')
+    const { setJargon, meetingWords } = await import('../../src/main/vocab')
+    const store = openStore(':memory:')
+    const words = ['síndrome febril', 'sesiones semanales']
+    setJargon(() => words)
+    try {
+      const meeting = store.createMeeting({
+        title: 'Control anual', titleSource: 'user', startedAt: 1, endedAt: 4001, state: 'stopped',
+        attendees: [{ name: 'Lucas', email: null }], app: null, eventId: null,
+      })
+      const infer = vi.fn(async (_: Qwen3TranscribeOpts) => text)
+      const send = vi.fn()
+      core.registerAsrBackend(medicalAsr({ savedNames: () => undefined,
+        server: () => qwenServer(infer, async () => ({ start: 0, end: 32000 })) }))
+      core.hookTranscription({ modelPath: () => 'local.gguf', send, warn: vi.fn(), spoken: () => 'es', store })
+      async function* track() { yield empty; yield samples; yield empty }
+      expect(await core.transcribeRecorded(meeting.id, { them: track() })).toBe(true)
+      expect(infer.mock.calls[0][0].prompt).toBe('With Lucas.')
+      expect(store.segments(meeting.id).map(row => row.text)).toEqual([text])
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ text }))
+      expect(meetingWords(store.meeting(meeting.id)!)).toMatchObject({ title: 'Control anual', jargon: words })
+    } finally {
+      setJargon(() => [])
+      store.close()
+    }
+  })

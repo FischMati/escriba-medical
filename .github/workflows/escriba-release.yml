@@ -134,11 +134,14 @@ jobs:
           pnpm exec electron-builder --win nsis --x64 --publish never
           if ($LASTEXITCODE -ne 0) { throw "Falló el empaquetado de Windows" }
           $bin = "dist/win-unpacked/resources/bin"
-          foreach ($file in @("escriba-llm-worker.exe", "escriba-bridge.node", "escriba-medical-mcp.exe", "yogurt-audio.exe", "yogurt-system.exe", "vulkan-1.dll")) {
+          foreach ($file in @("escriba-llm-worker.exe","whisper-vad-speech-segments.exe", "ggml-silero-v6.2.0.bin",  "escriba-bridge.node", "escriba-medical-mcp.exe", "yogurt-audio.exe", "yogurt-system.exe", "vulkan-1.dll")) {
             if (!(Test-Path "$bin/$file" -PathType Leaf) -or (Get-Item "$bin/$file").Length -eq 0) {
               throw "Falta $file en la aplicación de Windows"
             }
           }
+          # Ejecutar el detector empaquetado por la misma vía de entrada que Qwen.
+          node scripts/check-packaged-vad.mjs "$bin"
+          if ($LASTEXITCODE -ne 0) { throw "El detector de voz de Windows no pasó la prueba de silencio" }
           # El worker debe poder cargar sus DLL y salir al recibir fin de entrada.
           node -e "const r=require('node:child_process').spawnSync('./$bin/escriba-llm-worker.exe',[],{input:'',timeout:15000}); if(r.status!==0) throw Error('El motor no inició o no pudo cerrar con normalidad. Código '+r.status)"
 

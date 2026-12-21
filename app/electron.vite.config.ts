@@ -1,4 +1,4 @@
-import { recordingAliases } from './recordingAliases.ts'
+import { medicalSpeechVocabulary, recordingAliases } from './recordingAliases.ts'
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
@@ -6,6 +6,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   main: {
+    plugins: [medicalSpeechVocabulary],
     resolve: { alias: recordingAliases },
     build: {
       // yauzl, yazl and zod are bundled in, so their licences go next to the bundle
