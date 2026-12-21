@@ -963,7 +963,10 @@ app.whenReady().then(async () => {
   },
     refresh: (id) => { win?.webContents.send('transcript:speakers', id); sendWidgetTranscript('transcript:speakers', id) },
     sendPartial: (part) => { continuity.transcript(part); win?.webContents.send('transcript:partial', part); sendWidgetTranscript('transcript:partial', part) },
-    warn: (code) => tell({ t: 'warn', code }), pidFile: join(userDataDir(), 'whisper-server.pid'),
+    warn: (code) => {
+      if (code === 'transcribe-failed') savedTranscriptions.recognitionFailed()
+      tell({ t: 'warn', code })
+    }, pidFile: join(userDataDir(), 'whisper-server.pid'),
     // whisper-server went down mid-meeting (#127): the rest is read from the saved recording once the transcript is settled
     queued: () => { void savedTranscriptions.pump() },
     // the mic without the other side's echo is kept beside the recording, for listening back (#166)

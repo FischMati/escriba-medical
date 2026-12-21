@@ -18,10 +18,10 @@ export function createSavedTranscriptions(d: {
   /** The transcript is complete, but the summary is manual or already saved. */
   titleOnly?: (id: string) => void
 }) {
-  let running: { id:string; abort:AbortController; stopped:boolean } | undefined
+  let running: { id:string; abort:AbortController; stopped:boolean; recognitionFailed:boolean } | undefined
   let draining=false, quitting=false
   let drained: Promise<void> = Promise.resolve()
-  const set=(id:string,state:TranscriptionState)=>{if(d.store.meeting(id)){d.store.updateMeeting(id,{transcriptionState:state});d.changed(id)}}
+  const set=(id:string,state:TranscriptionState)=>{if(d.store.meeting(id)){d.store.updateMeeting(id,{transcriptionState:state,...(state==='queued'||state==='waiting-recording'||state==='error'?{transcriptionPending:true}:{})});d.changed(id)}}
   const stopped=(id:string)=>{if(d.store.meeting(id)?.transcriptionAgain){d.store.cancelTranscriptionReplacement(id);d.draft?.(id);d.changed(id)}else set(id,'stopped')}
   const pump=async()=>{
     if(draining||quitting)return
@@ -41,11 +41,12 @@ export function createSavedTranscriptions(d: {
         if(d.live?.(id)){heldByLive=true;continue}
         if(d.recording()){set(id,'waiting-recording');continue}
         if(!d.ready()){set(id,'waiting-model');continue}
-        const job={id,abort:new AbortController(),stopped:false};running=job;set(id,'transcribing')
+        const job={id,abort:new AbortController(),stopped:false,recognitionFailed:false};running=job;set(id,'transcribing')
         let draftFailed=false
         try {
           const tracks=await d.tracks(id)
           if(!Object.keys(tracks).length)throw new Error('No saved audio')
+          if(!meeting.transcriptionAgain)d.store.retryAsrCleanup(id)
           const segments=meeting.transcriptionAgain?d.store.transcriptionDraft(id):d.store.segments(id,{hidden:true})
           const fromMs:Partial<Record<Track,number>>={}
           for(const segment of segments)fromMs[segment.track]=Math.max(fromMs[segment.track]??0,segment.endMs)
@@ -54,13 +55,13 @@ export function createSavedTranscriptions(d: {
           // The engine can catch a write error and still deliver later chunks.
           // Keep the last durable cursor before that gap, including on shutdown.
           const save: RecordedOptions['save'] = meeting.transcriptionAgain ? segs => {
-            if(draftFailed)throw new Error('Incomplete draft write')
+            if(draftFailed || job.recognitionFailed)throw new Error('Incomplete draft write')
             try { d.store.addTranscriptionDraft(id,segs) }
             catch(error){ draftFailed=true; throw error }
             d.draft?.(id)
           } : undefined
           const complete=await d.transcribe(id,tracks,{signal:job.abort.signal,fromMs,...(language?{language}:{}),...(save?{save}:{})})
-          if(draftFailed)throw new Error('Incomplete draft write')
+          if(draftFailed || job.recognitionFailed)throw new Error('Incomplete draft write')
           if(!d.store.meeting(id)||d.store.meeting(id)?.trashedAt!=null)continue
           if(job.abort.signal.aborted){if(job.stopped)stopped(id);else set(id,d.recording()?'waiting-recording':'queued');continue}
           if(!complete)throw new Error('Saved transcription incomplete')
@@ -80,7 +81,7 @@ export function createSavedTranscriptions(d: {
           // A failed replacement can contain lines AFTER a gap. Resuming from
           // the last draft row would silently lose the missing words. The
           // original transcript stays visible while the draft is rebuilt.
-          const interrupted=job.abort.signal.aborted && !draftFailed
+          const interrupted=job.abort.signal.aborted && !draftFailed && !job.recognitionFailed
           if(d.store.meeting(id)) {
             if(job.stopped)stopped(id)
             else {
@@ -115,6 +116,9 @@ export function createSavedTranscriptions(d: {
       if(running?.id===id){running.stopped=true;running.abort.abort();return}
       stopped(id)
     },
+    // A failed chunk can be followed by successful chunks before the lock.
+    // Don't let a cancellation hide that failure and bless a partial draft.
+    recognitionFailed(){if(running?.id && d.store.meeting(running.id)?.transcriptionAgain)running.recognitionFailed=true},
     pause(){running?.abort.abort()},
     shutdown(){quitting=true;running?.abort.abort();return drained},
     resume(){quitting=false;void pump()},

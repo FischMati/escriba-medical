@@ -1,9 +1,13 @@
 // Medical owns persistence and distribution. All ASR decisions live in Core.
 import * as local from '../yogurt'
+import type { Store } from '../store'
 import type { HookTranscriptionOptions } from './recordingBackend'
 export * from '../yogurt'
 
-type LocalOptions = Omit<Parameters<typeof local.hookTranscription>[0], 'send'> & Pick<HookTranscriptionOptions, 'send'>
+type OriginalOptions = Parameters<typeof local.hookTranscription>[0]
+type LocalOptions = Omit<OriginalOptions, 'send' | 'store'> & Pick<HookTranscriptionOptions, 'send'> & {
+  store: OriginalOptions['store'] & Partial<Pick<Store, 'deferAsrCleanup'>>
+}
 
 // Only broadcast a final when its exact object was successfully committed.
 export function hookTranscription({ store, send, warn, ...options }: LocalOptions) {
@@ -25,7 +29,11 @@ export function hookTranscription({ store, send, warn, ...options }: LocalOption
       try { store.deleteSegments!(ids) }
       catch {
         try { store.deleteSegments!(ids) }
-        catch (error) { warn('transcribe-failed'); throw error }
+        catch (error) {
+          store.deferAsrCleanup?.(ids)
+          warn('transcribe-failed')
+          throw error
+        }
       }
     }),
     addSegments(lines) {

@@ -79,11 +79,11 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech): Whisp
         const file = data.get('file')
         if (!file || typeof file === 'string') throw new Error('Missing audio')
         const wav = Buffer.from(await file.arrayBuffer())
-        if (wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.readUInt32LE(4) !== wav.length - 8 ||
-            wav.toString('ascii', 8, 16) !== 'WAVEfmt ' || wav.readUInt32LE(16) !== 16 ||
+        if (wav.length < 44 || wav.toString('latin1', 0, 4) !== 'RIFF' || wav.readUInt32LE(4) !== wav.length - 8 ||
+            wav.toString('latin1', 8, 16) !== 'WAVEfmt ' || wav.readUInt32LE(16) !== 16 ||
             wav.readUInt16LE(20) !== 1 || wav.readUInt16LE(22) !== 1 ||
             wav.readUInt32LE(24) !== 16000 || wav.readUInt32LE(28) !== 32000 ||
-            wav.readUInt16LE(32) !== 2 || wav.readUInt16LE(34) !== 16 || wav.toString('ascii', 36, 40) !== 'data' ||
+            wav.readUInt16LE(32) !== 2 || wav.readUInt16LE(34) !== 16 || wav.toString('latin1', 36, 40) !== 'data' ||
             wav.readUInt32LE(40) !== wav.length - 44 || wav.length % 2) throw new Error('Invalid audio')
         const samples = (wav.length - 44) / 2
         const segments = []
@@ -136,11 +136,11 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech): Whisp
   return {
     url, kill, async stop() { kill() },
     get running() { return !!address }, get ready() { return !!address }, get launches() { return launches },
-    async alive(at) { return !!server?.listening && (!at || at === address) },
+    async alive(at) { return !active.size && !!server?.listening && (!at || at === address) },
     async wedged(at) {
       // Restarting the HTTP listener cannot interrupt an in-flight native call.
       // Hand control back to Yogurt's failure path instead of queuing duplicates.
-      if (at === address && active.size) throw new Error('Qwen is still processing audio')
+      if (active.size) throw new Error('Qwen is still processing audio')
       if (at === address) kill()
       return url()
     },

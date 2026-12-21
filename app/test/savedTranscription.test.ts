@@ -210,3 +210,54 @@ it('waits for the saved reader and refuses to publish a partial success on lock'
  expect(store.segments(id).map(row=>row.text)).toEqual(['Original'])
  expect(store.meeting(id)?.transcriptionState).toBe('queued')
 })
+
+it('never resumes a replacement from a row after a failed recognition and a vault lock', async () => {
+ const id=note().id
+ store.addSegments([line(id,0,400,'Original')])
+ transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{
+   options.save([line(id,300,400,'Later')])
+   jobs.recognitionFailed()
+   return new Promise(resolve=>options.signal.addEventListener('abort',()=>resolve(false),{once:true}))
+ })
+ await jobs.start(id,true)
+ await vi.waitFor(()=>expect(store.transcriptionDraft(id)).toHaveLength(1))
+ await jobs.shutdown()
+ expect(store.segments(id).map(row=>row.text)).toEqual(['Original'])
+ expect(store.transcriptionDraft(id)).toEqual([])
+ jobs=make()
+ transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{
+   expect(options.fromMs).toEqual({})
+   options.save([line(id,0,400,'Full transcript')])
+   return true
+ })
+ await jobs.start(id)
+ await vi.waitFor(()=>expect(store.segments(id)[0].text).toBe('Full transcript'))
+})
+it('keeps an upload pending when locking after recognition but before the reader finishes', async () => {
+ const id=note().id
+ store.updateMeeting(id,{source:'audio-file'})
+ transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{
+   store.updateMeeting(id,{transcriptionPending:false})
+   return new Promise(resolve=>options.signal.addEventListener('abort',()=>resolve(true),{once:true}))
+ })
+ await jobs.start(id)
+ await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionPending).toBeUndefined())
+ await jobs.shutdown()
+ expect(store.untranscribedMeetings().map(m=>m.id)).toContain(id)
+})
+it('cleans only marked rows of the current recording before computing its cursor', async () => {
+ const id=note().id, other=note().id
+ const ids=store.addSegments([line(id,0,100,'Before'),line(id,300,400,'After')])
+ const more=store.addSegments([line(other,0,100,'Another recording')])
+ store.deferAsrCleanup([ids[1],more[0]])
+ const blocked=vi.spyOn(store,'deleteSegments').mockImplementationOnce(()=>{throw new Error('still busy')})
+ await jobs.start(id)
+ await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionState).toBe('error'))
+ expect(transcribe).not.toHaveBeenCalled()
+ await jobs.start(id)
+ await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionState).toBe('done'))
+ expect(transcribe.mock.calls[0][2].fromMs).toEqual({them:100})
+ expect(store.segments(other)).toHaveLength(1)
+ store.retryAsrCleanup(id)
+ expect(blocked).toHaveBeenCalledTimes(2)
+})

@@ -164,16 +164,45 @@ it('rejects a malformed byte rate or block alignment before calling Silero', asy
   const server = qwenServer(vi.fn(), detect)
   dispose.push(server.kill)
   const url = await server.url()
-  for (const offset of [28, 32]) {
+  for (const offset of [0, 8, 36, 28, 32]) {
     const wav = Buffer.alloc(46)
     wav.write('RIFF'); wav.writeUInt32LE(38,4); wav.write('WAVEfmt ',8); wav.writeUInt32LE(16,16)
     wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22); wav.writeUInt32LE(16000,24)
     wav.writeUInt32LE(32000,28); wav.writeUInt16LE(2,32); wav.writeUInt16LE(16,34)
     wav.write('data',36); wav.writeUInt32LE(2,40)
-    wav[offset] = 1
+    wav[offset] ^= 128
     const body = new FormData()
     body.set('file',new Blob([new Uint8Array(wav)]),'audio.wav')
     expect((await fetch(url + '/inference', { method: 'POST', body })).status).toBe(500)
   }
   expect(detect).not.toHaveBeenCalled()
+})
+
+it('persists failed cleanup IDs if both immediate attempts fail', async () => {
+  const lines: import('../../src/main/store').Segment[] = []
+  const remove = vi.fn(() => { throw new Error('busy') })
+  const mark = vi.fn()
+  const infer = vi.fn(async () => 'Segunda parte de una prueba de guardado.').mockRejectedValueOnce(new Error('inference'))
+  core.registerAsrBackend(medicalAsr({ savedNames: () => undefined, server: () => qwenServer(infer, async () => ({ start: 0, end: 32000 })) }))
+  const store = { addSegments: (rows: Omit<import('../../src/main/store').Segment,'id'>[]) => rows.map(row => {lines.push({...row,id:77});return 77}), updateMeeting: vi.fn(),
+    segments: () => lines.slice(), deleteSegments: remove, deferAsrCleanup: mark }
+  core.hookTranscription({ modelPath: () => 'local.gguf', send: vi.fn(), warn: vi.fn(), spoken: () => 'es', store })
+  async function* two() { yield empty; yield samples; yield empty; yield empty; yield samples; yield empty }
+  expect(await core.transcribeRecorded('cleanup-again', { them: two() })).toBe(false)
+  expect(remove).toHaveBeenCalledTimes(2)
+  expect(mark).toHaveBeenCalledExactlyOnceWith([77])
+})
+it('does not ask for another native inference after losing an active connection', async () => {
+  const { recoverer } = await import('../../src/main/yogurt/server')
+  let finish!: (text: string) => void
+  const infer = vi.fn(() => new Promise<string>(resolve=>{finish=resolve}))
+  const server = qwenServer(infer,async()=>({start:0,end:32000}))
+  dispose.push(server.kill)
+  const used=await server.url()
+  const read=createTranscriber({url:server.url,language:()=> 'es'})
+  const first=read(chunk)
+  try {
+    await vi.waitFor(()=>expect(infer).toHaveBeenCalledOnce())
+    expect(await recoverer(server)('gone',used)).toBe(false)
+  } finally { finish?.('A test sentence.'); await first }
 })

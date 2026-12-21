@@ -678,6 +678,21 @@ export class Store {
     return r?.language == null ? null : String(r.language)
   }
 
+  // Persist only the IDs Yogurt selected for cleanup. If deletion fails twice,
+  // a restart must not treat these rows as the last reliable audio position.
+  deferAsrCleanup(ids: number[]) {
+    this.writeAtomically(() => {
+      this.db.exec('CREATE TABLE IF NOT EXISTS asr_cleanup (segment_id INTEGER PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE)')
+      const mark = this.db.prepare('INSERT OR IGNORE INTO asr_cleanup SELECT id FROM segments WHERE id=?')
+      for (const id of ids) mark.run(id)
+    })
+  }
+  retryAsrCleanup(meetingId: string) {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='asr_cleanup'").get()) return
+    const rows = this.db.prepare('SELECT id FROM segments JOIN asr_cleanup ON segment_id=id WHERE meeting_id=?').all(meetingId)
+    if (rows.length) this.deleteSegments(rows.map(row => Number(row.id)))
+  }
+
   /** Lines found to be echoes once the meeting is over (the mic's copy of the other side): gone, from search too (the fts trigger) */
   deleteSegments(ids: number[]) {
     if (!ids.length) return
