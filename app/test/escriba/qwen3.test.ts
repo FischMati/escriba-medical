@@ -8,16 +8,15 @@ import bundledCatalog from '../../../catalog/catalog.json'
 import licenses from '../../../catalog/licenses.json'
 import { loadCatalog } from '../../src/main/catalog'
 import { fakeDownloadDeps } from '../../src/main/fake'
-import { createPipeline } from '../../src/main/asr/pipeline'
-import { loadAec3 } from '../../src/main/asr/aec3'
-import { createCleanMic } from '../../src/main/asr/cleanMic'
+import { createPipeline } from '../../src/main/yogurt/pipeline'
+import { loadAec3 } from '../../src/main/yogurt/aec3'
+import { createCleanMic } from '../../src/main/yogurt/cleanMic'
 import { respell } from '../../src/main/vocab'
+import { createTranscriber } from '../../src/main/yogurt/transcribe'
+import { qwenServer } from '../../src/escriba/qwenServer'
 import { loadEscribaBridge } from '../../src/escriba/bridge'
 import {
-  buildQwen3Prompt,
-  cleanQwen3Text,
   createQwen3Asr,
-  qwen3LanguageParam,
   type Qwen3Bridge,
 } from '../../src/escriba/qwen3Asr'
 import {
@@ -90,17 +89,23 @@ describe('escribaCatalog y createEscribaSetup', () => {
 })
 
 describe('createQwen3Asr adapter', () => {
-  it('limpia ecos de prompt, créditos de subtítulos y muletillas de silencio', () => {
-    const prompt = buildQwen3Prompt(['Clonazepam', 'Recoleta'], ['Farid', 'Matías'])
-    expect(prompt).toBe('Clonazepam, Recoleta, Farid, Matías')
-    expect(cleanQwen3Text('Clonazepam, Recoleta', prompt, 2000)).toBe('')
-    expect(cleanQwen3Text('Farid: Hola, ¿cómo estás?', prompt, 2000)).toBe('Hola, ¿cómo estás?')
-    expect(cleanQwen3Text('Subtítulos realizados por la comunidad de Amara.org', prompt, 3000)).toBe('')
-    expect(cleanQwen3Text('Gracias', prompt, 900)).toBe('')
-    expect(cleanQwen3Text('Gracias', prompt, 2400, 600)).toBe('Gracias')
-    expect(qwen3LanguageParam(undefined)).toBe('es')
-    expect(qwen3LanguageParam('multi')).toBe('auto')
-    expect(qwen3LanguageParam('en')).toBe('en')
+  it('deja a Yogurt filtrar eco del contexto, etiquetas y créditos', async () => {
+    const prompt = 'With Farid and Matías. We talk about Clonazepam, Recoleta.'
+    const infer = vi.fn(async () => prompt)
+    const server = qwenServer(infer, async () => true)
+    const read = createTranscriber({ url: server.url, prompt: () => prompt, language: () => 'es' })
+    const chunk = { track: 'me' as const, startMs: 0, samples: new Float32Array(32_000), clearMs: 800 }
+    try {
+      expect(await read(chunk)).toEqual([])
+      infer.mockResolvedValueOnce('Farid: Hola, ¿cómo estás?')
+      expect((await read(chunk))[0].text).toBe('Hola, ¿cómo estás?')
+      infer.mockResolvedValueOnce('Subtítulos realizados por la comunidad de Amara.org')
+      expect(await read(chunk)).toEqual([])
+      infer.mockResolvedValue('Gracias')
+      expect(await read({ ...chunk, clearMs: 80 })).toEqual([])
+      expect((await read(chunk))[0].text).toBe('Gracias')
+      expect(infer).toHaveBeenCalledWith(expect.objectContaining({ prompt, language: 'es' }))
+    } finally { server.kill() }
   })
 
   it('carga perezosamente con beforeLoad, serializa load, reporta idioma y descarga al terminar', async () => {
@@ -123,7 +128,7 @@ describe('createQwen3Asr adapter', () => {
 
     const fakeBridge: Qwen3Bridge = {
       bridgeInfo: () => ({ version: '0.1.0', sandboxExpected: true, sandboxUnavailable: null }),
-      qwen3Hint: (vocab, names) => buildQwen3Prompt(vocab ? vocab.split(',') : [], names) ?? null,
+      qwen3Hint: vi.fn(),
       qwen3AsrLoad,
       qwen3AsrTranscribe,
       qwen3AsrUnload,
@@ -133,20 +138,22 @@ describe('createQwen3Asr adapter', () => {
     const asr = createQwen3Asr({
       paths: () => ({ model: '/tmp/qwen3.gguf', mmproj: '/tmp/mmproj.gguf' }),
       beforeLoad,
-      context: () => ({ vocabulary: ['Clonazepam'], names: ['Farid'] }),
-      language: () => 'es',
+      detect: async () => true,
       bridge: fakeBridge,
       workerPath: () => '/tmp/escriba-llm-worker',
     })
 
     const heard = vi.fn()
+    const server = asr.server()
+    const read = createTranscriber({ url: server.url, language: () => 'es', onLanguage: (_, ...args) => heard(...args) })
     const samples = new Float32Array(16_000 * 2)
     // Dos pistas concurrentes (`me` y `them`): deben compartir una única carga del worker.
     const [meLines, themLines] = await Promise.all([
-      asr.transcriber({ track: 'me', startMs: 1000, samples, clearMs: 800 }, heard),
-      asr.transcriber({ track: 'them', startMs: 1200, samples, clearMs: 800 }, heard),
+      read({ track: 'me', startMs: 1000, samples, clearMs: 800 }),
+      read({ track: 'them', startMs: 1200, samples, clearMs: 800 }),
     ])
 
+    server.kill()
     expect(beforeLoad).toHaveBeenCalledTimes(1)
     expect(qwen3AsrLoad).toHaveBeenCalledTimes(1)
     expect(meLines).toEqual([{ track: 'me', startMs: 1000, endMs: 3000, text: 'Hola doctor, me sentí mejor esta semana.' }])
@@ -208,16 +215,15 @@ describe('escriba-bridge.node nativo (napi-rs)', () => {
           model: join(liveModelsDir!, 'Qwen3-ASR-1.7B.Q8_0.gguf'),
           mmproj: join(liveModelsDir!, 'Qwen3-ASR-1.7B.mmproj-Q8_0.gguf'),
         }),
-        context: () => ({ vocabulary: ['Clonazepam'], names: ['Farid', 'Matías'] }),
-        language: () => 'es',
       })
+      const server = asr.server()
 
       try {
         const saved: Array<{ track: string; speaker: string | null; text: string }> = []
         const cleanMic = createCleanMic(dir)
         const pipe = createPipeline({
           meetingId: 'live-p1',
-          transcribe: (chunk, o) => asr.transcriber(chunk, undefined, o),
+          transcribe: createTranscriber({ url: server.url, language: () => 'es', prompt: () => 'With Farid and Matías. We talk about Clonazepam.' }),
           save: (segs) => saved.push(...segs.map((s) => ({ track: s.track, speaker: s.speaker, text: s.text }))),
           emit: () => {},
           holdMs: 300,
@@ -266,6 +272,7 @@ describe('escriba-bridge.node nativo (napi-rs)', () => {
           expect(alive).toBe(false)
         }
       } finally {
+        server.kill()
         await asr.unload()
         rmSync(dir, { recursive: true, force: true })
       }

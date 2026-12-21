@@ -65,7 +65,7 @@ export function matchingEmailAttendee(name: string, people: Person[]): Person | 
 }
 
 const personalDomains = new Set(['gmail.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'yahoo.com', 'proton.me', 'protonmail.com', 'mail.example'])
-export function companyDomain(person: Person): string {
+export function companyDomain(person: Pick<Person, 'email'>): string {
   const domain = normalizedEmail(person.email)?.split('@')[1]
   return domain && !personalDomains.has(domain) ? domain : ''
 }

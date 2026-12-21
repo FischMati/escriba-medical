@@ -20,9 +20,11 @@ if (current() !== sha) {
   console.log('Initializing private recording Core at ' + sha)
   execFileSync('git', ['submodule', 'update', '--init', '--checkout', '--', path], { cwd: root, stdio: 'inherit' })
 }
-if (current() !== sha || git('-C', core, 'status', '--porcelain', '--', 'tools', 'app')) {
+if (current() !== sha || git('-C', core, 'status', '--porcelain', '--', 'tools', 'app', 'yogurt', 'yogurt.lock.json')) {
   throw new Error('Expected an unmodified Core at ' + sha + '. Commit Core changes and stage the gitlink first.')
 }
 const { materialize } = await import('../vendor/escriba-core/tools/materialize.mjs')
 const { files, changed } = materialize({ root, core, check, update })
 console.log('Recording Core ' + sha.slice(0, 12) + ' | ' + files + ' files | ' + changed + ' updated')
+const { installYogurt } = await import('../vendor/escriba-core/tools/yogurt.mjs')
+console.log('Yogurt ASR | ' + installYogurt(root, check) + ' files')

@@ -57,10 +57,10 @@ import { createTray, linuxTrayHost } from './tray'
 import { trayWindowEnd } from './trayMenu'
 import { createRecordingMenu } from '../escriba/recordingMenu'
 import { asrFor, SetupController } from './setup'
-import { fakeMeasure, fakeParakeetMeasure, fakeParakeetTry, measureParakeet, measureSpeed, speedClipPath, speedStore, stopTiming } from './asr/speedCheck'
-import { killStale, parakeetServerPath, vadModelPath, whisperServerPath } from './asr/server'
-import { asrKillSwitch, needsWhisper } from './asr/parakeet'
-import { createRereads } from './asr/reread'
+import { fakeMeasure, fakeParakeetMeasure, fakeParakeetTry, measureParakeet, measureSpeed, speedClipPath, speedStore, stopTiming } from './yogurt/speedCheck'
+import { killStale, parakeetServerPath, vadModelPath, whisperServerPath } from './yogurt/server'
+import { asrKillSwitch, needsWhisper } from './yogurt/parakeet'
+import { createRereads } from './yogurt/reread'
 import { openStore, type Store } from './store'
 import { calendars, eventIds, matchesEvent, setCalendarSelection, setCalendarOwnEmail, calendarStatus, createHelperRunner, helperPath, killAllHelpers, refreshCalendarStatus, requestCalendarAccess, runHelper, setCalendarLinkSource, systemCalendarStatus, setCalendarSupported, setHelper, upcoming, type CalEvent } from './calendar'
 import { createCalendarLinks } from './calendarLink'
@@ -928,14 +928,6 @@ app.whenReady().then(async () => {
   const qwen3Asr = createQwen3Asr({
     paths: () => setup.qwen3Paths(),
     beforeLoad: () => queue.beforeSpeech(),
-    context: () => {
-      const s = loadSettings(settingsFile)
-      const active = activeMeeting()
-      const m = active ? store.meeting(active.id) : undefined
-      const names = [...(m?.attendees.map((a) => a.name).filter((n) => n && !n.includes('@')) ?? []), me()].filter(Boolean)
-      return { vocabulary: cleanJargon(s.jargon), names }
-    },
-    language: () => loadSettings(settingsFile).spoken ?? 'es',
   })
   // Abort notes before any recording path can warm speech (including capture restarts and Resume).
   onMeetingStart(() => queue.recordingChanged())
@@ -946,7 +938,7 @@ app.whenReady().then(async () => {
   const closingAudio = () => finishing || lockingVault
   const captureStorage = createCaptureStorage({ meetingsDir, encrypted: vaultGate.isVaultActive(), format: audioKinds[0] })
   registerAsrBackend(medicalAsr({
-    transcriber: isFake() ? undefined : qwen3Asr.transcriber,
+    server: isFake() ? undefined : qwen3Asr.server,
     nameOf: (id, a, b) => callNames.nameFor(id, a, b),
     savedNames: id => callNames.savedNames(id),
     speech: isFake() && process.env.YOGURT_FAKE_SPEECH === '1' ? {

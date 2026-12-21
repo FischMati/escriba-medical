@@ -1,70 +1,6 @@
-import type { Chunk } from '../main/asr/chunker'
-import { isPromptEcho, isSilenceGuess, isSubtitleCredit, withoutPromptLabel } from '../main/asr/hallucination'
-import { isGarbled, type Line } from '../main/asr/transcribe'
-import { loadEscribaBridge, workerBinaryPath, type EscribaNativeBridge, type Qwen3Status } from './bridge'
+import { loadEscribaBridge, workerBinaryPath, type EscribaNativeBridge, type Qwen3Status, type Qwen3TranscribeOpts } from './bridge'
 import type { Qwen3Paths } from './qwen3Setup'
-
-const MIN_AUDIO_SAMPLES = 16 * 80 // 80 ms a 16 kHz, igual que Escriba crates/core / ai.rs
-
-/** Nombre de idioma esperado por `store.meeting.language` y `enhancePrompt`. */
-const WHISPER_LANGUAGE_NAME: Record<string, string> = {
-  es: 'spanish',
-  en: 'english',
-  pt: 'portuguese',
-  fr: 'french',
-  de: 'german',
-  it: 'italian',
-}
-
-/**
- * Construye el prompt de vocabulario/nombres igual que `escriba_core::prompts::qwen3_hint`
- * (delegando al puente Rust cuando está disponible, con fallback puro JS para tests unitarios).
- */
-export function buildQwen3Prompt(
-  vocabulary: readonly string[],
-  names: readonly string[],
-  bridge?: Pick<EscribaNativeBridge, 'qwen3Hint'>,
-): string | undefined {
-  const vocabCsv = vocabulary.join(', ')
-  if (bridge) {
-    return bridge.qwen3Hint(vocabCsv, [...names]) ?? undefined
-  }
-  const terms: string[] = []
-  let len = 0
-  const push = (raw: string) => {
-    const value = raw.trim().replace(/\.+$/, '').trim()
-    if (!value) return
-    const clipped = value.slice(0, 50)
-    const addLen = clipped.length + (terms.length ? 2 : 0)
-    if (len + addLen <= 500 && !terms.some((t) => t.toLowerCase() === clipped.toLowerCase())) {
-      len += addLen
-      terms.push(clipped)
-    }
-  }
-  for (const w of vocabCsv.split(/[,;\n]/).slice(0, 100)) push(w)
-  for (const n of names.slice(0, 12)) push(n)
-  return terms.length ? terms.join(', ') : undefined
-}
-
-/** Mapea el ajuste `spoken` de Yogurt al parámetro `language` de `escriba-llm-worker` (default `'es'`). */
-export function qwen3LanguageParam(spoken: string | undefined): string {
-  if (!spoken) return 'es'
-  if (spoken === 'multi' || spoken === 'auto') return 'auto'
-  return spoken
-}
-
-/** Limpia salidas espurias (etiqueta de prompt, eco del prompt, créditos de subtítulos o repetición). */
-export function cleanQwen3Text(raw: string, prompt: string | undefined, audioMs: number, clearMs?: number): string {
-  let text = raw.trim()
-  if (!text) return ''
-  if (prompt) {
-    text = withoutPromptLabel(text, prompt).trim()
-    if (!text || isPromptEcho(text, prompt)) return ''
-  }
-  if (isSubtitleCredit(text) || isGarbled(text)) return ''
-  if ((audioMs < 1500 || (clearMs !== undefined && clearMs < 300)) && isSilenceGuess(text)) return ''
-  return text
-}
+import { qwenServer } from './qwenServer'
 
 export type Qwen3Bridge = Pick<
   EscribaNativeBridge,
@@ -76,25 +12,17 @@ export type Qwen3AsrOptions = {
   paths: () => Qwen3Paths | undefined
   /** Libera memoria del LLM de notas en equipos de <32 GB antes de cargar Qwen3-ASR. */
   beforeLoad?: () => Promise<void> | undefined
-  /** Vocabulario (jerga de Ajustes) y nombres conocidos de la reunión activa. */
-  context: () => { vocabulary: string[]; names: string[] }
-  /** Idioma hablado (`'es'`, `'en'`, `'multi'`, etc.). Por defecto `'es'`. */
-  language: () => string | undefined
   /** Usar aceleración GPU (Metal en Mac, Vulkan en Windows). Por defecto `true`. */
   gpu?: () => boolean
   /** Inyección para tests unitarios (si se omite, carga `escriba-bridge.node`). */
   bridge?: Qwen3Bridge
+  detect?: Parameters<typeof qwenServer>[1]
   /** Ruta explícita a `escriba-llm-worker` (opcional; por defecto `resources/bin/`). */
   workerPath?: () => string
 }
 
 export type Qwen3AsrController = {
-  /** Callback `transcriber` compatible 1:1 con `hookTranscription` de Yogurt. */
-  transcriber: (
-    chunk: Chunk,
-    heard?: (language: string, chars: number, locked?: boolean) => void,
-    o?: { partial?: boolean },
-  ) => Promise<Line[]>
+  server: () => ReturnType<typeof qwenServer>
   /** Cierra el sidecar `escriba-llm-worker` para liberar ~2,5 GB antes del resumen en PCs de 16 GB. */
   unload: () => Promise<boolean>
   /** Descarga el sidecar solo si no hay sesiones activas ni transcripciones en curso. */
@@ -122,7 +50,7 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
     const bridge = getBridge()
     const gpu = opts.gpu ? opts.gpu() : true
     const key = `${paths.model}|${paths.mmproj}|${gpu ? '1' : '0'}`
-    if (loadedKey === key && (inFlight > 0 || bridge.qwen3AsrStatus().loaded)) {
+    if (loadedKey === key && (inFlight > 1 || bridge.qwen3AsrStatus().loaded)) {
       return bridge
     }
     if (!loading) {
@@ -148,33 +76,11 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
     return bridge
   }
 
-  const transcriber: Qwen3AsrController['transcriber'] = async (chunk, heard, o) => {
-    if (chunk.samples.length < MIN_AUDIO_SAMPLES) return []
-    const bridge = await ensureLoaded()
-    const ctx = opts.context()
-    const prompt = buildQwen3Prompt(ctx.vocabulary, ctx.names, bridge)
-    const langParam = qwen3LanguageParam(opts.language())
-    const partial = !!o?.partial
-
+  const infer = async (input: Qwen3TranscribeOpts) => {
     inFlight++
     try {
-      const res = await bridge.qwen3AsrTranscribe({
-        pcm: chunk.samples,
-        language: langParam,
-        prompt,
-        partial,
-        maxTokens: partial ? 192 : 384,
-      })
-      const text = cleanQwen3Text(res.text, prompt, res.audioMs, chunk.clearMs)
-      if (!text) return []
-
-      const knownLang = WHISPER_LANGUAGE_NAME[langParam]
-      if (knownLang && !partial) {
-        heard?.(knownLang, text.length, true)
-      }
-
-      const endMs = chunk.startMs + Math.round(chunk.samples.length / 16)
-      return [{ track: chunk.track, startMs: chunk.startMs, endMs, text }]
+      const bridge = await ensureLoaded()
+      return (await bridge.qwen3AsrTranscribe(input)).text
     } catch (err) {
       loadedKey = undefined
       throw err
@@ -204,5 +110,5 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
     return native.qwen3AsrStatus()
   }
 
-  return { transcriber, unload, unloadIfIdle, status }
+  return { server: () => qwenServer(infer, opts.detect), unload, unloadIfIdle, status }
 }

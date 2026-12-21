@@ -12,21 +12,21 @@ vi.mock('../../src/main/asr', () => ({
 afterEach(() => { core.resetAsrBackend(); vi.clearAllMocks() })
 
 it('uses only the device transcriber and local attribution for a live Medical session', () => {
-  const transcriber = vi.fn(() => [])
+  const server = vi.fn()
   const nameOf = () => 'local'
   const remote = vi.fn()
   const send = vi.fn()
-  core.registerAsrBackend(medicalAsr({ transcriber, nameOf, savedNames: () => undefined }))
+  core.registerAsrBackend(medicalAsr({ server, nameOf, savedNames: () => undefined }))
   core.hookTranscription({
     modelPath: () => 'local.bin', send, warn: vi.fn(),
     store: { addSegments: vi.fn(), updateMeeting: vi.fn() },
     server: remote, transcriber: remote, speech: remote,
   })
   const params = vi.mocked(local.hookTranscription).mock.calls[0][0]
-  expect(params.transcriber).toBe(transcriber)
+  expect(params.transcriber).toBeUndefined()
   expect(params.nameOf).toBe(nameOf)
   expect(params.send).toBe(send)
-  expect(params.server).toBeUndefined()
+  expect(params.server).toBe(server)
   expect(params.speech).toBeUndefined()
   expect(core.liveSilentMs('m1')).toBe(12)
   expect(remote).not.toHaveBeenCalled()
@@ -43,6 +43,6 @@ it('reuses the saved call names and cancellation signal for a local reread', asy
   expect(await core.transcribeRecorded('m1', {}, stop, { language: null, signal: controller.signal, fromMs, save })).toBe(true)
   expect(savedNames).toHaveBeenCalledWith('m1')
   expect(local.transcribeRecorded).toHaveBeenCalledWith('m1', {}, stop, {
-    nameOf, language: undefined, signal: controller.signal, fromMs, save,
+    nameOf, language: null, signal: controller.signal, fromMs, save,
   })
 })

@@ -1,7 +1,7 @@
 // Compila los helpers nativos estrictamente necesarios para Escriba Desktop en app/resources/bin:
 // - macOS: yogurt-notifications.node, yogurt-mac, yogurt-audio + escriba-bridge.node + escriba-llm-worker
 // - Windows: yogurt-audio.exe, yogurt-system.exe, diccionario words + escriba-bridge.node + escriba-llm-worker.exe
-// Omite whisper-server, parakeet-server, Silero VAD y yogurt-mcp (Escriba usa Qwen3-ASR 1.7B).
+// Qwen usa el detector Silero de la misma revisión de whisper.cpp que Yogurt.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -165,3 +165,5 @@ if (process.env.ESCRIBA_NO_WORKER === '1') {
     console.log(`built ${workerOut}`)
   }
 }
+
+if (process.env.ESCRIBA_NO_WORKER !== '1') run(process.execPath, [join(here, 'qwen-vad.mjs')])

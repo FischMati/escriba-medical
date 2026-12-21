@@ -241,3 +241,9 @@ CLAUDE.md
 /app/test/widgetMorph.test.ts
 /app/test/widgetMorphRenderer.test.ts
 # END escriba-core
+
+# Literal Yogurt ASR from the pinned recording Core
+/.escriba-yogurt.json
+/app/src/main/yogurt/
+/app/src/main/vocab.ts
+/app/src/shared/dictionary.ts

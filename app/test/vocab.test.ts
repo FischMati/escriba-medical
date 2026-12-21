@@ -138,7 +138,8 @@ describe('personal jargon', () => {
   it('leaves everyday words alone, as for names and companies', () => {
     const w = { ...none, jargon: ['Stripe', 'API'] }
     expect(respell('a stripe of paint and a strip of tape, the APO', w)).toBe('a stripe of paint and a strip of tape, the APO')
-    expect(respell('Strip is where we pay.', w)).toBe('Stripe is where we pay.')
+    // Yogurt v0.3.123 distinguishes a normal sentence capital from a name in the middle.
+    expect(respell('Strip is where we pay, and we pay with Strip.', w)).toBe('Strip is where we pay, and we pay with Stripe.')
   })
 })
 

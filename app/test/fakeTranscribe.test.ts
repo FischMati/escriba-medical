@@ -19,12 +19,14 @@ describe('fake transcription', () => {
     ])
   })
 
-  it('keeps partials after a pause on the current words instead of restarting the sentence', async () => {
+  it('uses the scripted prefix only for previews and the actual interval for final fixture words', async () => {
     const read = async (startMs: number) => (await fakeTranscribe(
       { track: 'me', startMs, samples: new Float32Array(800 * 16) }, { partial: true },
     ))[0]?.text
     expect(await read(640)).toBe('Hi, thanks')
-    expect(await read(3140)).toBe('plan for')
+    expect(await read(3140)).toBe('Hi, thanks')
+    const final = await fakeTranscribe({ track: 'me', startMs: 3140, samples: new Float32Array(800 * 16) })
+    expect(final[0].text).toBe('for next week?')
     expect(await read(60000)).toBe('Great. Who')
   })
 
