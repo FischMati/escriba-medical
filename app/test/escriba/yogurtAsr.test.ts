@@ -108,9 +108,15 @@ it('uses the speech interval in the original meeting clock and preserves enough 
   const server = qwenServer(infer, async () => ({ start: 64000, end: 108000 }))
   dispose.push(server.kill)
   const read = createTranscriber({ url: server.url, language: () => 'es' })
-  const result = await read({ ...chunk, samples: new Float32Array(14 * 16000) })
+  const pcm = new Float32Array(14 * 16000)
+  pcm[56000] = 0.5
+  pcm[115999] = -0.5
+  const result = await read({ ...chunk, samples: pcm })
   expect(result).toMatchObject([{ startMs: 4700, endMs: 7450 }])
-  expect(infer.mock.calls[0][0].pcm.length).toBe(60000)
+  const sent = infer.mock.calls[0][0].pcm
+  expect(sent.length).toBe(60000)
+  expect(sent[0]).toBeCloseTo(0.5, 4)
+  expect(sent.at(-1)).toBeCloseTo(-0.5, 4)
 })
 
 it('keeps the resume boundary before an unsuccessful save for the rest of this pass', async () => {

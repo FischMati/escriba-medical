@@ -40,6 +40,8 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
 
   let loading: Promise<void> | undefined
   let loadedKey: string | undefined
+  let loadingKey: string | undefined
+  let generation = 0
   let inFlight = 0
   let pendingRelease: (() => boolean) | undefined
 
@@ -51,12 +53,18 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
     const bridge = getBridge()
     const gpu = opts.gpu ? opts.gpu() : true
     const key = `${paths.model}|${paths.mmproj}|${gpu ? '1' : '0'}`
+    if ((loading && loadingKey !== key) || (inFlight > 1 && loadedKey && loadedKey !== key)) {
+      throw new Error('Qwen model changed during transcription')
+    }
     if (loadedKey === key && (inFlight > 1 || bridge.qwen3AsrStatus().loaded)) {
       return bridge
     }
     if (!loading) {
+      const version = generation
+      loadingKey = key
       loading = (async () => {
         await opts.beforeLoad?.()
+        if (version !== generation) throw new Error('Qwen load cancelled')
         const workerPath = opts.workerPath ? opts.workerPath() : workerBinaryPath()
         const ready = await bridge.qwen3AsrLoad({
           workerPath,
@@ -64,12 +72,17 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
           mmprojPath: paths.mmproj,
           gpu,
         })
+        if (version !== generation) {
+          await bridge.qwen3AsrUnload()
+          throw new Error('Qwen load cancelled')
+        }
         loadedKey = key
         console.info(
           'ESCRIBA ASR',
           `Qwen3-ASR cargado (${ready.model}, ${ready.info}, sandbox=${ready.sandboxed}, pid=${ready.pid ?? '?'})`,
         )
       })().finally(() => {
+        loadingKey = undefined
         loading = undefined
       })
     }
@@ -81,7 +94,9 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
     inFlight++
     try {
       signal.throwIfAborted()
+      const version = generation
       const bridge = await ensureLoaded()
+      if (version !== generation) throw new Error('Qwen load cancelled')
       signal.throwIfAborted()
       return (await bridge.qwen3AsrTranscribe(input)).text
     } catch (err) {
@@ -98,7 +113,8 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
   }
 
   const unload = async (): Promise<boolean> => {
-    loading = undefined
+    generation++
+    pendingRelease = undefined
     loadedKey = undefined
     if (!native) return false
     const unloaded = await native.qwen3AsrUnload()

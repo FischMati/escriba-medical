@@ -110,8 +110,12 @@ describe('createQwen3Asr adapter', () => {
 
   it('carga perezosamente con beforeLoad, serializa load, reporta idioma y descarga al terminar', async () => {
     let loaded = false
+    let unblock!: () => void
+    const loading = new Promise<void>(resolve => { unblock = resolve })
     const beforeLoad = vi.fn(async () => {})
+    const detect = vi.fn(async () => ({ start: 0, end: 32000 }))
     const qwen3AsrLoad = vi.fn(async () => {
+      await loading
       loaded = true
       return { model: 'Qwen3-ASR-1.7B.Q8_0.gguf', nCtx: 4096, info: 'metal', sandboxed: true, pid: 1234 }
     })
@@ -138,7 +142,7 @@ describe('createQwen3Asr adapter', () => {
     const asr = createQwen3Asr({
       paths: () => ({ model: '/tmp/qwen3.gguf', mmproj: '/tmp/mmproj.gguf' }),
       beforeLoad,
-      detect: async () => ({ start: 0, end: 32000 }),
+      detect,
       bridge: fakeBridge,
       workerPath: () => '/tmp/escriba-llm-worker',
     })
@@ -148,11 +152,14 @@ describe('createQwen3Asr adapter', () => {
     const read = createTranscriber({ url: server.url, language: () => 'es', onLanguage: (_, ...args) => heard(...args) })
     const samples = new Float32Array(16_000 * 2)
     // Dos pistas concurrentes (`me` y `them`): deben compartir una única carga del worker.
-    const [meLines, themLines] = await Promise.all([
+    const pair = Promise.all([
       read({ track: 'me', startMs: 1000, samples, clearMs: 800 }),
       read({ track: 'them', startMs: 1200, samples, clearMs: 800 }),
     ])
 
+    await vi.waitFor(() => expect(detect).toHaveBeenCalledTimes(2))
+    unblock()
+    const [meLines, themLines] = await pair
     server.kill()
     expect(beforeLoad).toHaveBeenCalledTimes(1)
     expect(qwen3AsrLoad).toHaveBeenCalledTimes(1)
@@ -289,8 +296,12 @@ it('cancels during load without passing audio to Qwen, then releases the idle wo
     qwen3AsrLoad: vi.fn(async () => { await loading; return { model: 'local', nCtx: 4096, info: 'cpu', sandboxed: true, pid: 1 } }),
     qwen3AsrTranscribe: vi.fn(), qwen3AsrUnload: vi.fn(async () => true),
   }
+  let endpointSignal: AbortSignal | undefined
   const asr = createQwen3Asr({ paths: () => ({ model: 'local', mmproj: 'local' }), bridge,
-    workerPath: () => 'test-worker', detect: async () => ({ start: 0, end: 16000 }) })
+    workerPath: () => 'test-worker', detect: async (_, signal) => {
+      endpointSignal = signal
+      return { start: 0, end: 16000 }
+    } })
   const server = asr.server()
   const signal = new AbortController()
   const read = createTranscriber({ url: server.url, language: () => 'es', signal: signal.signal })
@@ -300,9 +311,36 @@ it('cancels during load without passing audio to Qwen, then releases the idle wo
     signal.abort()
     await expect(reading).rejects.toThrow()
     expect(await asr.unloadIfIdle(() => false)).toBe(false)
-    server.kill()
+    await vi.waitFor(() => expect(endpointSignal?.aborted).toBe(true))
     finishLoad()
     await vi.waitFor(() => expect(bridge.qwen3AsrUnload).toHaveBeenCalledOnce())
     expect(bridge.qwen3AsrTranscribe).not.toHaveBeenCalled()
   } finally { server.kill(); finishLoad() }
+})
+
+it('does not resurrect the worker when the vault closes before the model starts loading', async () => {
+  let unblock!: () => void
+  const waiting = new Promise<void>(resolve => { unblock = resolve })
+  const beforeLoad = vi.fn(() => waiting)
+  const bridge: Qwen3Bridge = {
+    bridgeInfo: vi.fn(), qwen3Hint: vi.fn(), qwen3AsrStatus: () => ({ loaded: false }),
+    qwen3AsrLoad: vi.fn(), qwen3AsrTranscribe: vi.fn(), qwen3AsrUnload: vi.fn(async () => true),
+  }
+  let model = 'first'
+  const asr = createQwen3Asr({ paths: () => ({ model, mmproj: 'local' }), beforeLoad, bridge,
+    workerPath: () => 'test-worker', detect: async () => ({ start: 0, end: 16000 }) })
+  const server = asr.server()
+  const read = createTranscriber({ url: server.url, language: () => 'es' })
+  const chunk = { track: 'me' as const, startMs: 0, samples: new Float32Array(16000) }
+  try {
+    const first = read(chunk)
+    await vi.waitFor(() => expect(beforeLoad).toHaveBeenCalledOnce())
+    model = 'second'
+    await expect(read(chunk)).rejects.toThrow('500')
+    await asr.unload()
+    unblock()
+    await expect(first).rejects.toThrow('500')
+    expect(bridge.qwen3AsrLoad).not.toHaveBeenCalled()
+    expect(bridge.qwen3AsrTranscribe).not.toHaveBeenCalled()
+  } finally { unblock(); server.kill() }
 })

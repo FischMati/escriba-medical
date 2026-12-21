@@ -39,12 +39,16 @@ export function medicalAsr({ savedNames, ...device }: MedicalOptions): AsrBacken
           }
         } }
       }
+      const failures: unknown[] = []
+      let complete = false
       try {
-        return await local.transcribeRecorded(id, inputs, stopped, { ...options, nameOf: savedNames(id) })
-      } finally {
-        const closed = await Promise.allSettled([...open].map(async it => it.return?.()))
-        for (const result of closed) if (result.status === 'rejected') throw result.reason
-      }
+        complete = await local.transcribeRecorded(id, inputs, stopped, { ...options, nameOf: savedNames(id) })
+      } catch (error) { failures.push(error) }
+      const closed = await Promise.allSettled([...open].map(async it => it.return?.()))
+      for (const result of closed) if (result.status === 'rejected') failures.push(result.reason)
+      if (failures.length > 1) throw new AggregateError(failures, 'Failed to transcribe and close recording')
+      if (failures.length) throw failures[0]
+      return complete
     },
   }
 }
