@@ -64,6 +64,10 @@ export function createSavedTranscriptions(d: {
           if(!meeting.summaryManual && (phoneDraft||(!meeting.transcriptionAgain && meeting.transcriptionDeferred)||!d.store.notes(id).enhanced?.trim()))d.summarize(id)
           else d.titleOnly?.(id)
         } catch(error) {
+          // A failed replacement can contain lines AFTER a gap. Resuming from
+          // the last draft row would silently lose the missing words. The
+          // original transcript stays visible while the draft is rebuilt.
+          if (meeting.transcriptionAgain && !job.abort.signal.aborted) d.store.clearTranscriptionDraft(id)
           if(d.store.meeting(id)){if(job.stopped)stopped(id);else set(id,job.abort.signal.aborted?'queued':'error')}
           if(!job.abort.signal.aborted)console.error('Saved transcription failed',id,error)
         } finally { if(running===job)running=undefined }

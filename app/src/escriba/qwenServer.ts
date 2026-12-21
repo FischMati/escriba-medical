@@ -9,12 +9,13 @@ import type { WhisperServer } from '../main/yogurt/server'
 import type { Qwen3TranscribeOpts } from './bridge'
 import { workerBinaryPath } from './bridge'
 
-type Infer = (input: Qwen3TranscribeOpts) => Promise<string>
-type Detect = (wav: Buffer, signal: AbortSignal) => Promise<boolean>
+type Infer = (input: Qwen3TranscribeOpts, signal: AbortSignal) => Promise<string>
+type Speech = false | { start: number; end: number }
+type Detect = (wav: Buffer, signal: AbortSignal) => Promise<Speech>
 const maxBody = 2 * 1024 * 1024
 
 // Unmodified whisper.cpp CLI, same Silero model and defaults as whisper-server.
-// The pipe carries the exact WAV that Yogurt emitted. No decoded audio on disk.
+// Only the detector gets silence at the edges. No decoded audio on disk.
 export const containsSpeech: Detect = (wav, signal) => new Promise((resolve, reject) => {
   const dir = dirname(workerBinaryPath())
   const binary = join(dir, 'whisper-vad-speech-segments' + (process.platform === 'win32' ? '.exe' : ''))
@@ -27,15 +28,30 @@ export const containsSpeech: Detect = (wav, signal) => new Promise((resolve, rej
   child.on('close', code => {
     const count = output.match(/^Detected (\d+) speech segments:/m)
     if (code !== 0 || !count) reject(new Error('Speech detection failed'))
-    else resolve(Number(count[1]) > 0)
+    else if (Number(count[1]) === 0) resolve(false)
+    else {
+      // whisper.cpp emits centiseconds. Qwen produces one line per input, so
+      // retain interior pauses and map that line back to the first/last speech.
+      const times = [...output.matchAll(/^Speech segment \d+: start = ([\d.]+), end = ([\d.]+)/gm)]
+      const start = Math.max(0, Math.round(Number(times[0]?.[1]) * 160) - 8000)
+      const end = Math.min((wav.length - 44) / 2, Math.round(Number(times.at(-1)?.[2]) * 160) - 8000)
+      if (times.length !== Number(count[1]) || !(start >= 0 && start < end)) reject(new Error('Invalid speech timing'))
+      else resolve({ start, end })
+    }
   })
-  child.stdin.end(wav)
+  // Context for the detector only. Leave both the audio and clock of the
+  // transcription intact, including very quiet words near a cut.
+  const framed = Buffer.concat([wav.subarray(0, 44), Buffer.alloc(16000), wav.subarray(44), Buffer.alloc(16000)])
+  framed.writeUInt32LE(framed.length - 8, 4)
+  framed.writeUInt32LE(framed.length - 44, 40)
+  child.stdin.end(framed)
 })
 
 export function qwenServer(infer: Infer, detect: Detect = containsSpeech): WhisperServer {
   let address: string | undefined
   let opening: Promise<string> | undefined
   let launches = 0
+  const active = new Set<AbortController>()
   let server: ReturnType<typeof createServer> | undefined
   function url(): Promise<string> {
     if (address) return Promise.resolve(address)
@@ -58,6 +74,7 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech): Whisp
         }
         const buffers: Buffer[] = []
         for await (const chunk of req) buffers.push(chunk)
+        active.add(stop)
         const data = await new Response(new Uint8Array(Buffer.concat(buffers)), { headers: { 'content-type': type } }).formData()
         const file = data.get('file')
         if (!file || typeof file === 'string') throw new Error('Missing audio')
@@ -67,21 +84,25 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech): Whisp
             wav.readUInt32LE(40) !== wav.length - 44 || wav.length % 2) throw new Error('Invalid audio')
         const samples = (wav.length - 44) / 2
         const segments = []
-        if (samples && await detect(wav, stop.signal)) {
+        const speech = samples && await detect(wav, stop.signal)
+        if (speech) {
+          const { start, end } = speech
           stop.signal.throwIfAborted()
-          const pcm = Float32Array.from({ length: samples }, (_, i) => wav.readInt16LE(44 + i * 2) / 32768)
+          const from = Math.max(0, start - 8000)
+          const until = Math.min(samples, end + 8000)
+          const pcm = Float32Array.from({ length: until - from }, (_, i) => wav.readInt16LE(44 + (from + i) * 2) / 32768)
           const partial = data.get('beam_size') === '1'
           const language = String(data.get('language') ?? 'auto')
           const prompt = String(data.get('prompt') ?? '') || undefined
-          const text = await infer({ pcm, language, prompt, partial, maxTokens: partial ? 192 : 384 })
+          const text = await infer({ pcm, language, prompt, partial, maxTokens: partial ? 192 : 384 }, stop.signal)
           // Qwen reports one string, no word timestamps, language probabilities or logprobs.
-          if (text) segments.push({ start: 0, end: samples / 16000, text })
+          if (text) segments.push({ start: start / 16000, end: end / 16000, text })
         }
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
         res.end(JSON.stringify({ segments }))
       } catch {
         if (!res.destroyed) res.writeHead(500).end()
-      }
+      } finally { active.delete(stop) }
     })
     server = http
     opening = new Promise<string>((resolve, reject) => {
@@ -103,6 +124,7 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech): Whisp
     return opening
   }
   function kill() {
+    for (const pending of active) pending.abort()
     const prior = server
     address = opening = server = undefined
     prior?.close()
@@ -112,7 +134,13 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech): Whisp
     url, kill, async stop() { kill() },
     get running() { return !!address }, get ready() { return !!address }, get launches() { return launches },
     async alive(at) { return !!server?.listening && (!at || at === address) },
-    async wedged(at) { if (at === address) kill(); return url() },
+    async wedged(at) {
+      // Restarting the HTTP listener cannot interrupt an in-flight native call.
+      // Hand control back to Yogurt's failure path instead of queuing duplicates.
+      if (at === address && active.size) throw new Error('Qwen is still processing audio')
+      if (at === address) kill()
+      return url()
+    },
     // Hardware selection and the life of the native worker belong to its bridge.
     cpuOnly: false, cpuRtf: null, tooSlow: false, timeoutMs: requestTimeoutMs,
     gpuAgain: () => false, resetBudget() {}, timed() {}, slow() {},

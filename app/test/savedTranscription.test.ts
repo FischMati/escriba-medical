@@ -134,3 +134,24 @@ it('does not spin while a live transcript is the only thing holding a queued mee
   expect(spy.mock.calls.length).toBeLessThanOrEqual(2)
   local.shutdown()
 })
+
+it('never publishes a later draft row over a missing first line after a failed replacement', async () => {
+ const id=note().id
+ store.addSegments([line(id,0,400,'Original')])
+ transcribe.mockImplementationOnce(async (_id,_tracks,options)=>{
+   options.save([line(id,300,400,'Only the end')])
+   return false
+ })
+ await jobs.start(id,true)
+ await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionState).toBe('error'))
+ expect(store.segments(id).map(row=>row.text)).toEqual(['Original'])
+ expect(store.transcriptionDraft(id)).toEqual([])
+ transcribe.mockImplementationOnce(async (_id,_tracks,options)=>{
+   expect(options.fromMs).toEqual({})
+   options.save([line(id,0,200,'Start'),line(id,300,400,'End')])
+   return true
+ })
+ await jobs.start(id)
+ await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionState).toBe('done'))
+ expect(store.segments(id).map(row=>row.text)).toEqual(['Start','End'])
+})

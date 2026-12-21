@@ -19,6 +19,9 @@ describe('each helper gets only what it uses', () => {
   it('notification bridge runs inside the signed app with no extra entitlements', () => {
     expect(keys(helperEntitlements(`${bin}/yogurt-notifications.node`, build))).toEqual([])
   })
+  it('the local speech detector needs no entitlements', () => {
+    expect(keys(helperEntitlements(`${bin}/whisper-vad-speech-segments`, build))).toEqual([])
+  })
   it('whisper-server: nothing', () => {
     expect(keys(helperEntitlements(`${bin}/whisper-server`, build))).toEqual([])
   })

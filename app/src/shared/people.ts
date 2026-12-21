@@ -1,3 +1,5 @@
+import { companyDomain } from './yogurtPeople'
+export { companyDomain }
 import type { Person } from './types'
 export const normalizedEmail = (value: unknown): string | null => typeof value === 'string' && /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(value.trim()) ? value.trim().toLowerCase() : null
 /** Only an address already identified as ours can fill an unlinked note's self row. */
@@ -62,12 +64,6 @@ export function matchingEmailAttendee(name: string, people: Person[]): Person | 
     return email && (personEmail(p.name) === email || echoesEmail(p.name.trim(), emailName(email))) && locals.includes(fold(email.split('@')[0]))
   })
   return matches.length === 1 ? matches[0] : undefined
-}
-
-const personalDomains = new Set(['gmail.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'yahoo.com', 'proton.me', 'protonmail.com', 'mail.example'])
-export function companyDomain(person: Pick<Person, 'email'>): string {
-  const domain = normalizedEmail(person.email)?.split('@')[1]
-  return domain && !personalDomains.has(domain) ? domain : ''
 }
 
 // shortcut: company labels use domain text, use verified organization metadata when available.

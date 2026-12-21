@@ -8,18 +8,30 @@ type LocalOptions = Omit<Parameters<typeof local.hookTranscription>[0], 'send'> 
 // Only broadcast a final when its exact object was successfully committed.
 export function hookTranscription({ store, send, warn, ...options }: LocalOptions) {
   const committed = new WeakMap<object, number>()
+  // A retry resumes at the last committed line. Once a write fails, never
+  // advance that boundary across missing audio in this pass.
+  const failed = new Set<string>()
   const storage: LocalOptions['store'] = {
-    updateMeeting: store.updateMeeting.bind(store),
+    updateMeeting(id, changes) {
+      if (changes.transcriptionPending === true) failed.delete(id)
+      return store.updateMeeting(id, changes)
+    },
     meeting: store.meeting?.bind(store),
     segments: store.segments?.bind(store),
     hideSegments: store.hideSegments?.bind(store),
     deleteSegments: store.deleteSegments?.bind(store),
     addSegments(lines) {
+      const id = lines[0]?.meetingId
+      if (id && failed.has(id)) throw new Error('Incomplete transcript write')
       try {
         const ids = store.addSegments(lines)
         lines.forEach((line, i) => committed.set(line, ids[i]))
         return ids
-      } catch (err) { warn('transcribe-failed'); throw err }
+      } catch (err) {
+        if (id) failed.add(id)
+        warn('transcribe-failed')
+        throw err
+      }
     },
   }
   return local.hookTranscription({ ...options, store: storage, warn, send(line) {

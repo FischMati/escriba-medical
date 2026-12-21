@@ -2,7 +2,7 @@
 // No Whisper weights or transcription server are necessary for Qwen.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -27,7 +27,7 @@ function download(url, file, sha) {
 mkdirSync(dir, { recursive: true })
 mkdirSync(bin, { recursive: true })
 download(model, join(bin, 'ggml-silero-v6.2.0.bin'), hash)
-const build = join(dir, 'build-' + process.platform + '-' + process.arch)
+const build = join(dir, 'build-' + process.platform + '-' + process.arch + '-mac14.4-utf8')
 const target = 'whisper-vad-speech-segments'
 const name = target + (win ? '.exe' : '')
 const output = join(build, 'bin', win ? 'Release' : '', name)
@@ -39,7 +39,27 @@ if (!existsSync(output)) {
   const cmake = process.env.CMAKE || 'cmake'
   run(cmake, '-S', 'whisper.cpp-' + commit, '-B', build, '-DCMAKE_BUILD_TYPE=Release',
     '-DBUILD_SHARED_LIBS=OFF', '-DGGML_METAL=OFF', '-DGGML_NATIVE=OFF', '-DWHISPER_BUILD_TESTS=OFF',
-    '-DGGML_OPENMP=OFF', ...(win ? ['-G', 'Visual Studio 17 2022', '-A', 'x64'] : []))
+    '-DGGML_OPENMP=OFF', ...(process.platform === 'darwin' ? ['-DCMAKE_OSX_DEPLOYMENT_TARGET=14.4'] : []), ...(win ? ['-G', 'Visual Studio 17 2022', '-A', 'x64'] : []))
   run(cmake, '--build', build, '--config', 'Release', '--target', target, '--parallel', '4')
 }
+// Match the Windows UTF-8 manifest of Yogurt's whisper-build.mjs (MIT, Frigade).
+function utf8Manifest(exe) {
+  const kits = 'C:\\Program Files (x86)\\Windows Kits\\10\\bin'
+  const mt = readdirSync(kits).filter((v) => /^10\./.test(v)).sort().reverse()
+    .map((v) => join(kits, v, 'x64', 'mt.exe')).find((p) => existsSync(p))
+  if (!mt) { console.error('mt.exe (Windows SDK) is needed'); process.exit(1) }
+  const manifest = join(build, 'utf8.manifest')
+  writeFileSync(manifest, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security>
+  </trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings><activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage></windowsSettings>
+  </application>
+</assembly>
+`)
+  run(mt, '-nologo', '-manifest', manifest, `-outputresource:${exe};#1`)
+}
 copyFileSync(output, join(bin, name))
+if (win) utf8Manifest(join(bin, name))

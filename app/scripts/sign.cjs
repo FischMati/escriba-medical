@@ -10,6 +10,7 @@ const HELPERS = {
   'escriba-unlock': 'entitlements.none.plist',
   'escriba-medical-mcp': 'entitlements.none.plist',
   'escriba-llm-worker': 'entitlements.none.plist',
+  'whisper-vad-speech-segments': 'entitlements.none.plist',
   'whisper-server': 'entitlements.none.plist',
   'parakeet-server': 'entitlements.none.plist',
   'yogurt-mcp': 'entitlements.none.plist',

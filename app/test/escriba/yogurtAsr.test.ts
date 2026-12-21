@@ -18,7 +18,7 @@ afterEach(async () => {
 
 it('passes audio, language and preview mode through the native Yogurt request, without leaking an endpoint to a web origin', async () => {
   const infer = vi.fn(async (_: Qwen3TranscribeOpts) => 'Un turno de prueba.')
-  const local = qwenServer(infer, async () => true)
+  const local = qwenServer(infer, async () => ({ start: 0, end: 32000 }))
   dispose.push(local.kill)
   const [a, b] = await Promise.all([local.url(), local.url()])
   expect(a).toBe(b)
@@ -39,7 +39,7 @@ it('passes audio, language and preview mode through the native Yogurt request, w
 
 it('distinguishes silence, failed detection and native failure', async () => {
   const infer = vi.fn(async () => 'Inventado')
-  const detect = vi.fn(async () => false)
+  const detect = vi.fn(async (): Promise<false | { start: number; end: number }> => false)
   const local = qwenServer(infer, detect)
   dispose.push(local.kill)
   const read = createTranscriber({ url: local.url })
@@ -47,7 +47,8 @@ it('distinguishes silence, failed detection and native failure', async () => {
   expect(infer).not.toHaveBeenCalled()
   detect.mockRejectedValueOnce(new Error('VAD'))
   await expect(read(chunk)).rejects.toThrow('500')
-  detect.mockResolvedValueOnce(true)
+  expect(infer).not.toHaveBeenCalled()
+  detect.mockResolvedValueOnce({ start: 0, end: 32000 })
   infer.mockRejectedValueOnce(new Error('worker'))
   await expect(read(chunk)).rejects.toThrow('500')
 })
@@ -58,7 +59,7 @@ it('sends a recorded track through the registered backend, preserves its speaker
   const bypass = vi.fn()
   const infer = vi.fn(async (_: Qwen3TranscribeOpts) => 'Podemos vernos el jueves por la tarde.')
   const warn = vi.fn()
-  const backend = medicalAsr({ savedNames: () => () => 'Participante', server: () => qwenServer(infer, async () => true) })
+  const backend = medicalAsr({ savedNames: () => () => 'Participante', server: () => qwenServer(infer, async () => ({ start: 0, end: 32000 })) })
   core.registerAsrBackend(backend)
   core.hookTranscription({
     modelPath: () => 'local.gguf', send: sent, warn, spoken: () => 'es',
@@ -67,7 +68,7 @@ it('sends a recorded track through the registered backend, preserves its speaker
   })
   async function* track() { yield empty; yield samples; yield empty }
   expect(await core.transcribeRecorded('ok', { them: track() }, undefined, { language: 'pt' })).toBe(true)
-  expect(infer).toHaveBeenCalledWith(expect.objectContaining({ language: 'pt' }))
+  expect(infer).toHaveBeenCalledWith(expect.objectContaining({ language: 'pt' }), expect.any(AbortSignal))
   expect(bypass).not.toHaveBeenCalled()
   expect(saved).toHaveBeenCalledBefore(sent)
   expect(sent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 47, speaker: 'Participante', track: 'them' }))
@@ -84,4 +85,48 @@ it('sends a recorded track through the registered backend, preserves its speaker
   async function* second(): AsyncGenerator<Float32Array> { throw new Error('decoder') }
   expect(await core.transcribeRecorded('broken', { me: first(), them: second() })).toBe(false)
   expect(closed).toHaveBeenCalledOnce()
+})
+
+it('does not retry the same chunk while the native worker is still processing it', async () => {
+  const { recoverer } = await import('../../src/main/yogurt/server')
+  let finish!: (text: string) => void
+  const pending = new Promise<string>(resolve => { finish = resolve })
+  const infer = vi.fn(() => pending)
+  const server = qwenServer(infer, async () => ({ start: 0, end: samples.length }))
+  dispose.push(server.kill)
+  await server.url()
+  const read = createTranscriber({ url: server.url, timeoutMs: 250, recover: recoverer(server) })
+  try {
+    await expect(read(chunk)).rejects.toThrow()
+    expect(infer).toHaveBeenCalledOnce()
+    expect(server.launches).toBe(1)
+  } finally { finish('Done') }
+})
+
+it('uses the speech interval in the original meeting clock and preserves enough audio for quiet edges', async () => {
+  const infer = vi.fn(async (_: Qwen3TranscribeOpts) => 'Un ensayo de prueba.')
+  const server = qwenServer(infer, async () => ({ start: 64000, end: 108000 }))
+  dispose.push(server.kill)
+  const read = createTranscriber({ url: server.url, language: () => 'es' })
+  const result = await read({ ...chunk, samples: new Float32Array(14 * 16000) })
+  expect(result).toMatchObject([{ startMs: 4700, endMs: 7450 }])
+  expect(infer.mock.calls[0][0].pcm.length).toBe(60000)
+})
+
+it('keeps the resume boundary before an unsuccessful save for the rest of this pass', async () => {
+  const write = vi.fn(() => [77]).mockImplementationOnce(() => { throw new Error('storage') })
+  const sent = vi.fn()
+  const warn = vi.fn()
+  const infer = vi.fn(async () => 'Primera parte de una prueba de guardado.')
+  core.registerAsrBackend(medicalAsr({ savedNames: () => undefined, server: () => qwenServer(infer, async () => ({ start: 0, end: 32000 })) }))
+  core.hookTranscription({ modelPath: () => 'local.gguf', send: sent, warn, spoken: () => 'es',
+    store: { addSegments: write, updateMeeting: vi.fn() } })
+  async function* two() { yield empty; yield samples; yield empty; yield empty; yield samples; yield empty }
+  expect(await core.transcribeRecorded('gap', { them: two() })).toBe(false)
+  expect(infer.mock.calls.length).toBeGreaterThanOrEqual(2)
+  expect(write).toHaveBeenCalledOnce()
+  expect(sent).not.toHaveBeenCalled()
+  expect(warn).toHaveBeenCalledOnce()
+  expect(await core.transcribeRecorded('gap', { them: two() })).toBe(true)
+  expect(sent.mock.calls.length).toBeGreaterThanOrEqual(2)
 })

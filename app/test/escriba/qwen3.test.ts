@@ -92,7 +92,7 @@ describe('createQwen3Asr adapter', () => {
   it('deja a Yogurt filtrar eco del contexto, etiquetas y créditos', async () => {
     const prompt = 'With Farid and Matías. We talk about Clonazepam, Recoleta.'
     const infer = vi.fn(async () => prompt)
-    const server = qwenServer(infer, async () => true)
+    const server = qwenServer(infer, async () => ({ start: 0, end: 32000 }))
     const read = createTranscriber({ url: server.url, prompt: () => prompt, language: () => 'es' })
     const chunk = { track: 'me' as const, startMs: 0, samples: new Float32Array(32_000), clearMs: 800 }
     try {
@@ -104,7 +104,7 @@ describe('createQwen3Asr adapter', () => {
       infer.mockResolvedValue('Gracias')
       expect(await read({ ...chunk, clearMs: 80 })).toEqual([])
       expect((await read(chunk))[0].text).toBe('Gracias')
-      expect(infer).toHaveBeenCalledWith(expect.objectContaining({ prompt, language: 'es' }))
+      expect(infer).toHaveBeenCalledWith(expect.objectContaining({ prompt, language: 'es' }), expect.any(AbortSignal))
     } finally { server.kill() }
   })
 
@@ -138,7 +138,7 @@ describe('createQwen3Asr adapter', () => {
     const asr = createQwen3Asr({
       paths: () => ({ model: '/tmp/qwen3.gguf', mmproj: '/tmp/mmproj.gguf' }),
       beforeLoad,
-      detect: async () => true,
+      detect: async () => ({ start: 0, end: 32000 }),
       bridge: fakeBridge,
       workerPath: () => '/tmp/escriba-llm-worker',
     })
@@ -279,4 +279,30 @@ describe('escriba-bridge.node nativo (napi-rs)', () => {
     },
     60_000,
   )
+})
+
+it('cancels during load without passing audio to Qwen, then releases the idle worker', async () => {
+  let finishLoad!: () => void
+  const loading = new Promise<void>(resolve => { finishLoad = resolve })
+  const bridge: Qwen3Bridge = {
+    bridgeInfo: vi.fn(), qwen3Hint: vi.fn(), qwen3AsrStatus: () => ({ loaded: true }),
+    qwen3AsrLoad: vi.fn(async () => { await loading; return { model: 'local', nCtx: 4096, info: 'cpu', sandboxed: true, pid: 1 } }),
+    qwen3AsrTranscribe: vi.fn(), qwen3AsrUnload: vi.fn(async () => true),
+  }
+  const asr = createQwen3Asr({ paths: () => ({ model: 'local', mmproj: 'local' }), bridge,
+    workerPath: () => 'test-worker', detect: async () => ({ start: 0, end: 16000 }) })
+  const server = asr.server()
+  const signal = new AbortController()
+  const read = createTranscriber({ url: server.url, language: () => 'es', signal: signal.signal })
+  try {
+    const reading = read({ track: 'me', startMs: 0, samples: new Float32Array(16000) })
+    await vi.waitFor(() => expect(bridge.qwen3AsrLoad).toHaveBeenCalledOnce())
+    signal.abort()
+    await expect(reading).rejects.toThrow()
+    expect(await asr.unloadIfIdle(() => false)).toBe(false)
+    server.kill()
+    finishLoad()
+    await vi.waitFor(() => expect(bridge.qwen3AsrUnload).toHaveBeenCalledOnce())
+    expect(bridge.qwen3AsrTranscribe).not.toHaveBeenCalled()
+  } finally { server.kill(); finishLoad() }
 })

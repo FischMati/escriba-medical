@@ -1186,7 +1186,10 @@ app.whenReady().then(async () => {
       try {
         return await transcribeRecorded(id, tracks, undefined, options)
       } finally {
-        await qwen3Asr.unloadIfIdle(transcribing).catch(e => console.error('ESCRIBA ASR', e))
+        // A saved pass can write a clean microphone copy even if recognition
+        // failed. Seal it before allowing a retry, deletion or vault lock.
+        try { if (vaultGate.isVaultActive()) await secureAudio(id) }
+        finally { await qwen3Asr.unloadIfIdle(transcribing).catch(e => console.error('ESCRIBA ASR', e)) }
       }
     },
     draft:id=>win?.webContents.send('transcript:draft',id),
@@ -1198,7 +1201,6 @@ app.whenReady().then(async () => {
     // a recording transcribed from its saved audio (an upload, a meeting transcribed after the call or by hand) is
     // finished too: its voices are told apart then, and its summary waits for them as after a meeting (notes/index.ts)
     transcribed: (id) => {
-      if (vaultGate.isVaultActive()) void secureAudio(id).catch((e) => console.error('post-transcribe audio encrypt failed', id, e))
       // Deferred recordings finish here rather than in onMeetingStopSaved.
       liveSync?.transcriptSettled(id)
     },

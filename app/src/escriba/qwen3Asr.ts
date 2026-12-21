@@ -41,6 +41,7 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
   let loading: Promise<void> | undefined
   let loadedKey: string | undefined
   let inFlight = 0
+  let pendingRelease: (() => boolean) | undefined
 
   const ensureLoaded = async (): Promise<Qwen3Bridge> => {
     const paths = opts.paths()
@@ -76,16 +77,23 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
     return bridge
   }
 
-  const infer = async (input: Qwen3TranscribeOpts) => {
+  const infer = async (input: Qwen3TranscribeOpts, signal: AbortSignal) => {
     inFlight++
     try {
+      signal.throwIfAborted()
       const bridge = await ensureLoaded()
+      signal.throwIfAborted()
       return (await bridge.qwen3AsrTranscribe(input)).text
     } catch (err) {
-      loadedKey = undefined
+      if (!signal.aborted) loadedKey = undefined
       throw err
     } finally {
       inFlight--
+      if (!inFlight && pendingRelease) {
+        const busy = pendingRelease
+        pendingRelease = undefined
+        if (!busy()) await unload().catch(err => console.error('ASR unload failed', err))
+      }
     }
   }
 
@@ -101,7 +109,8 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
   }
 
   const unloadIfIdle = async (busy: () => boolean): Promise<boolean> => {
-    if (inFlight > 0 || busy()) return false
+    if (busy()) return false
+    if (inFlight > 0) { pendingRelease = busy; return false }
     return unload()
   }
 
