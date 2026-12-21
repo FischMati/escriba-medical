@@ -104,6 +104,13 @@ jobs:
           key: win-vulkan-${{ env.VULKAN_VERSION }}
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Compilar y probar el detector de voz antes de compilar los motores
+        env:
+          CMAKE_TOOLCHAIN_FILE: ${{ github.workspace }}/ci/ggml-portable.cmake
+        run: |
+          node app/scripts/qwen-vad.mjs
+          if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar el detector de voz" }
+          node app/scripts/check-packaged-vad.mjs app/resources/bin
       - name: Build native helpers, escriba-bridge (SQLCipher), escriba-llm-worker (Vulkan), and Electron bundle
         env:
           ESCRIBA_LICENSE_PUBKEY: ${{ vars.ESCRIBA_LICENSE_PUBKEY || secrets.ESCRIBA_LICENSE_PUBKEY }}

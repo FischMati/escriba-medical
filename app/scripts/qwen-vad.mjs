@@ -27,10 +27,11 @@ function download(url, file, sha) {
 mkdirSync(dir, { recursive: true })
 mkdirSync(bin, { recursive: true })
 download(model, join(bin, 'ggml-silero-v6.2.0.bin'), hash)
-const build = join(dir, 'build-' + process.platform + '-' + process.arch + '-mac14.4-utf8')
+// Reuse the same MSVC environment and single-config generator as the other Windows workers.
+const build = join(dir, 'build-' + process.platform + '-' + process.arch + (win ? '-ninja-utf8' : '-mac14.4-utf8'))
 const target = 'whisper-vad-speech-segments'
 const name = target + (win ? '.exe' : '')
-const output = join(build, 'bin', win ? 'Release' : '', name)
+const output = join(build, 'bin', name)
 if (!existsSync(output)) {
   const archive = join(dir, 'whisper.tar.gz')
   download('https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/' + commit, archive,
@@ -39,7 +40,7 @@ if (!existsSync(output)) {
   const cmake = process.env.CMAKE || 'cmake'
   run(cmake, '-S', 'whisper.cpp-' + commit, '-B', build, '-DCMAKE_BUILD_TYPE=Release',
     '-DBUILD_SHARED_LIBS=OFF', '-DGGML_METAL=OFF', '-DGGML_NATIVE=OFF', '-DWHISPER_BUILD_TESTS=OFF',
-    '-DGGML_OPENMP=OFF', ...(process.platform === 'darwin' ? ['-DCMAKE_OSX_DEPLOYMENT_TARGET=14.4'] : []), ...(win ? ['-G', 'Visual Studio 17 2022', '-A', 'x64'] : []))
+    '-DGGML_OPENMP=OFF', ...(process.platform === 'darwin' ? ['-DCMAKE_OSX_DEPLOYMENT_TARGET=14.4'] : []), ...(win ? ['-G', 'Ninja'] : []))
   run(cmake, '--build', build, '--config', 'Release', '--target', target, '--parallel', '4')
 }
 // Match the Windows UTF-8 manifest of Yogurt's whisper-build.mjs (MIT, Frigade).
