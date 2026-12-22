@@ -1,7 +1,7 @@
 // Compila los helpers nativos estrictamente necesarios para Escriba Desktop en app/resources/bin:
 // - macOS: yogurt-notifications.node, yogurt-mac, yogurt-audio + escriba-bridge.node + escriba-llm-worker
 // - Windows: yogurt-audio.exe, yogurt-system.exe, diccionario words + escriba-bridge.node + escriba-llm-worker.exe
-// Qwen usa el detector Silero de la misma revisión de whisper.cpp que Yogurt.
+// Qwen y el respaldo whisper-server comparten el modelo Silero de Yogurt.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -74,7 +74,7 @@ if (!existsSync(transport) || statSync(medical).mtimeMs > statSync(transport).mt
   run('rustc', ['--edition=2021', '--cfg', 'feature="escriba-medical"', '-O', medical, '-o', transport])
 }
 
-// 1. Helpers de captura y sistema de Yogurt (sin whisper-server, parakeet-server ni yogurt-mcp).
+// 1. Helpers de captura y sistema de Yogurt.
 if (mac) {
   run('xcrun', ['swiftc', '-O', '-target', 'arm64-apple-macos14.4', join(appDir, 'native', 'escriba-unlock', 'main.swift'), '-o', join(binDir, 'escriba-unlock')])
   run(process.execPath, [join(here, 'notification-native.mjs')])
@@ -166,4 +166,6 @@ if (process.env.ESCRIBA_NO_WORKER === '1') {
   }
 }
 
-if (process.env.ESCRIBA_NO_WORKER !== '1') run(process.execPath, [join(here, 'qwen-vad.mjs')])
+if (process.env.ESCRIBA_NO_WORKER !== '1') {
+  run(process.execPath, [join(here, 'qwen-vad.mjs'), ...(mac || win ? ['--with-server'] : [])])
+}

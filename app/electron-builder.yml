@@ -16,11 +16,14 @@ files:
   - out/**
   - package.json
 extraResources:
-  # Helpers nativos compilados por scripts/escriba-native.mjs:
+  # Helpers nativos compilados por scripts/escriba-native.mjs. Incluye whisper-server,
+  # el detector y el modelo Silero compartido con Qwen, y en Windows las DLL de GGML.
   # - macOS: yogurt-notifications.node, yogurt-mac, yogurt-audio, escriba-bridge.node, escriba-llm-worker
   # - Windows: yogurt-audio.exe, yogurt-system.exe, escriba-bridge.node, escriba-llm-worker.exe
   - from: resources/bin
     to: bin
+  # Clip de Yogurt para medir la velocidad de transcripción.
+  - { from: resources/speed, to: speed }
   # Íconos de barra de menú en macOS
   - { from: resources, to: ., filter: ["tray.png", "tray@2x.png", "tray-titled.png", "tray-titled@2x.png"] }
   # Licencias y atribuciones de terceros (incluye MIT de FrigadeHQ/yogurt y llama.cpp)

@@ -35,7 +35,9 @@ jobs:
           workspaces: rust
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Build native helpers, escriba-bridge, escriba-llm-worker, and Electron bundle
+      - name: Verificar el build de Whisper y sus bibliotecas
+        run: node --test app/scripts/medical-whisper.test.mjs
+      - name: Build native helpers, escriba-bridge, escriba-llm-worker, whisper-server and Electron bundle
         env:
           ESCRIBA_LICENSE_PUBKEY: ${{ vars.ESCRIBA_LICENSE_PUBKEY || secrets.ESCRIBA_LICENSE_PUBKEY }}
           ESCRIBA_DEFAULT_RELAY: ${{ vars.ESCRIBA_DEFAULT_RELAY || secrets.ESCRIBA_DEFAULT_RELAY }}
@@ -46,6 +48,7 @@ jobs:
         working-directory: app
         run: |
           pnpm exec electron-builder --mac dir --arm64 --publish never -c.mac.identity=null
+          node scripts/check-packaged-whisper.mjs "dist/mac-arm64/Escriba Medical.app/Contents/Resources/bin"
           ditto -c -k --keepParent "dist/mac-arm64/Escriba Medical.app" dist/medical-needs-signing.zip
       - uses: actions/upload-artifact@v4
         with:
@@ -85,7 +88,7 @@ jobs:
           ninja --version
           cmake --version
           Write-Host "Using RC=$rc"
-      - name: Instalar Vulkan SDK (aceleración GPU para Qwen3-ASR 1.7B)
+      - name: Instalar Vulkan SDK (aceleración GPU para Qwen3-ASR y Whisper)
         uses: jakoch/install-vulkan-sdk-action@v1.8.0
         with:
           vulkan_version: ${{ env.VULKAN_VERSION }}
@@ -104,6 +107,8 @@ jobs:
           key: win-vulkan-${{ env.VULKAN_VERSION }}
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Verificar el build de Whisper y sus bibliotecas
+        run: node --test app/scripts/medical-whisper.test.mjs
       - name: Compilar y probar el detector de voz antes de compilar los motores
         env:
           CMAKE_TOOLCHAIN_FILE: ${{ github.workspace }}/ci/ggml-portable.cmake
@@ -111,7 +116,7 @@ jobs:
           node app/scripts/qwen-vad.mjs
           if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar el detector de voz" }
           node app/scripts/check-packaged-vad.mjs app/resources/bin
-      - name: Build native helpers, escriba-bridge (SQLCipher), escriba-llm-worker (Vulkan), and Electron bundle
+      - name: Build native helpers, escriba-bridge (SQLCipher), escriba-llm-worker and whisper-server (Vulkan), and Electron bundle
         env:
           ESCRIBA_LICENSE_PUBKEY: ${{ vars.ESCRIBA_LICENSE_PUBKEY || secrets.ESCRIBA_LICENSE_PUBKEY }}
           ESCRIBA_DEFAULT_RELAY: ${{ vars.ESCRIBA_DEFAULT_RELAY || secrets.ESCRIBA_DEFAULT_RELAY }}
@@ -141,14 +146,13 @@ jobs:
           pnpm exec electron-builder --win nsis --x64 --publish never
           if ($LASTEXITCODE -ne 0) { throw "Falló el empaquetado de Windows" }
           $bin = "dist/win-unpacked/resources/bin"
-          foreach ($file in @("escriba-llm-worker.exe","whisper-vad-speech-segments.exe", "ggml-silero-v6.2.0.bin",  "escriba-bridge.node", "escriba-medical-mcp.exe", "yogurt-audio.exe", "yogurt-system.exe", "vulkan-1.dll")) {
+          foreach ($file in @("escriba-llm-worker.exe", "whisper-server.exe", "whisper-vad-speech-segments.exe", "ggml-silero-v6.2.0.bin", "escriba-bridge.node", "escriba-medical-mcp.exe", "yogurt-audio.exe", "yogurt-system.exe", "vulkan-1.dll")) {
             if (!(Test-Path "$bin/$file" -PathType Leaf) -or (Get-Item "$bin/$file").Length -eq 0) {
               throw "Falta $file en la aplicación de Windows"
             }
           }
-          # Ejecutar el detector empaquetado por la misma vía de entrada que Qwen.
-          node scripts/check-packaged-vad.mjs "$bin"
-          if ($LASTEXITCODE -ne 0) { throw "El detector de voz de Windows no pasó la prueba de silencio" }
+          node scripts/check-packaged-whisper.mjs "$bin"
+          if ($LASTEXITCODE -ne 0) { throw "Falló la prueba de Whisper y Silero en el paquete de Windows" }
           # El worker debe poder cargar sus DLL y salir al recibir fin de entrada.
           node -e "const r=require('node:child_process').spawnSync('./$bin/escriba-llm-worker.exe',[],{input:'',timeout:15000}); if(r.status!==0) throw Error('El motor no inició o no pudo cerrar con normalidad. Código '+r.status)"
 
