@@ -74,7 +74,7 @@ it('uses the current app appearance and updates the native background without le
 })
 
 
-/** Real meeting lifecycle, with only the native windows and notifications replaced. */
+/** Real meeting lifecycle, with only the native windows and notifications replaced; Yogurt's window is away. */
 async function recording() {
   const meeting = await import('../src/main/meeting')
   const { openStore } = await import('../src/main/store')
@@ -86,19 +86,25 @@ async function recording() {
   prompts.hide()
   prompts = createPrompts({ windowVisible: () => false, takeNotes: vi.fn(), stop, dismissed: vi.fn(), keepGoing, dismissStop, open })
   prompts.askStop(m)
-  return { ...meeting, store, m, stop, keepGoing, dismissStop, open, card: state.windows.at(-1), notice: state.notices.at(-1) }
+  return { ...meeting, store, m, stop, keepGoing, dismissStop, open, card: state.windows.at(-1) }
 }
 
-it('stopping by hand immediately closes the stop card and its native notification', async () => {
+it('with Yogurt away, the Take notes and Stop recording cards come without a native notification', async () => {
+  const r = await recording()
+  try {
+    prompts.offer({ key: 'call', app: 'Slack', title: '' } as any)
+    expect(state.windows.filter(w => !w.dead)).toHaveLength(1)
+    expect(state.notices).toHaveLength(0)
+    expect(prompts.notice()).toBeNull()
+  } finally { r.store.close() }
+})
+
+it('stopping by hand immediately closes the stop card', async () => {
   const r = await recording()
   try {
     r.stopMeeting(r.m.id)
     expect(r.card.isDestroyed()).toBe(true)
-    expect(r.notice.close).toHaveBeenCalledOnce()
-    expect(prompts.notice()).toBeNull()
     expect(state.handlers.get('prompt:state')!()).toBeNull()
-    r.notice.listeners.get('click')!()
-    expect(r.stop).not.toHaveBeenCalled()
   } finally { r.store.close() }
 })
 
@@ -108,35 +114,30 @@ it('closes at capture stop even when saving the stopped state fails', async () =
   try {
     expect(r.stopMeeting(r.m.id)?.stopSavePending).toBe(true)
     expect(r.card.isDestroyed()).toBe(true)
-    expect(r.notice.close).toHaveBeenCalledOnce()
   } finally { save.mockRestore(); r.store.close() }
 })
 
-it('stopping a different stored recording leaves the active meeting card and notification alone', async () => {
+it('stopping a different stored recording leaves the active meeting card alone', async () => {
   const r = await recording()
   try {
     const other = r.store.createMeeting({ ...r.m, title: 'Other fixture' })
     r.stopMeeting(other.id)
     expect(r.activeMeeting()?.id).toBe(r.m.id)
     expect(r.card.isDestroyed()).toBe(false)
-    expect(r.notice.close).not.toHaveBeenCalled()
     expect(state.handlers.get('prompt:state')!()).toMatchObject({ meetingId: r.m.id })
   } finally { r.store.close() }
 })
 
-it.each(['stop', 'keep-going', 'close', 'notification'] as const)('a stale %s action just closes without stopping or snoozing another recording', async action => {
+it.each(['stop', 'keep-going', 'close'] as const)('a stale %s action just closes without stopping or snoozing another recording', async action => {
   const r = await recording()
   try {
     r.stopMeeting(r.m.id)
     const next = r.startMeeting({ title: 'Next fixture', event: null, app: null })
     // A late/stale presentation must remain harmless even after the lifecycle event was missed.
     prompts.askStop(r.m)
-    const card = state.windows.at(-1), notice = state.notices.at(-1)
-    if (action === 'notification') notice.listeners.get('click')!()
-    else state.handlers.get('prompt:act')!({}, action)
+    const card = state.windows.at(-1)
+    state.handlers.get('prompt:act')!({}, action)
     expect(card.isDestroyed()).toBe(true)
-    expect(notice.close).toHaveBeenCalledOnce()
-    expect(prompts.notice()).toBeNull()
     expect(r.stop).not.toHaveBeenCalled()
     expect(r.keepGoing).not.toHaveBeenCalled()
     expect(r.dismissStop).not.toHaveBeenCalled()
@@ -151,10 +152,9 @@ it('Stop on an already-ended meeting closes the stale card and leaves its summar
     r.stopMeeting(r.m.id)
     r.store.setNotes(r.m.id, { mine: 'Original notes', enhanced: 'Existing summary' })
     prompts.askStop(r.m)
-    const card = state.windows.at(-1), notice = state.notices.at(-1)
+    const card = state.windows.at(-1)
     state.handlers.get('prompt:act')!({}, 'stop')
     expect(card.isDestroyed()).toBe(true)
-    expect(notice.close).toHaveBeenCalledOnce()
     expect(r.stop).not.toHaveBeenCalled()
     expect(r.keepGoing).not.toHaveBeenCalled()
     expect(r.dismissStop).not.toHaveBeenCalled()
@@ -163,13 +163,11 @@ it('Stop on an already-ended meeting closes the stale card and leaves its summar
   } finally { r.store.close() }
 })
 
-it.each(['stop', 'keep-going', 'notification'] as const)('the live %s action still works and closes both surfaces', async action => {
+it.each(['stop', 'keep-going'] as const)('the live %s action still works and closes the card', async action => {
   const r = await recording()
   try {
-    if (action === 'notification') r.notice.listeners.get('click')!()
-    else state.handlers.get('prompt:act')!({}, action)
+    state.handlers.get('prompt:act')!({}, action)
     expect(r.card.isDestroyed()).toBe(true)
-    expect(r.notice.close).toHaveBeenCalledOnce()
     if (action === 'keep-going') {
       expect(r.keepGoing).toHaveBeenCalledOnce()
       expect(r.activeMeeting()?.id).toBe(r.m.id)
@@ -186,8 +184,8 @@ it('preserves the informational call-ended notice after closing the obsolete sto
     r.stopMeeting(r.m.id)
     prompts.stopped(r.m)
     expect(r.card.isDestroyed()).toBe(true)
-    expect(r.notice.close).toHaveBeenCalledOnce()
     expect(prompts.notice()?.title).toBe('Recording stopped when the call ended.')
+    expect(JSON.stringify(state.notices.at(-1).options)).not.toContain(r.m.title)
     prompts.clickNotice()
     expect(r.open).toHaveBeenCalledWith(r.m.id)
     expect(r.stop).not.toHaveBeenCalled()
@@ -198,7 +196,7 @@ it('a recording cut by the computer going to sleep says so even with the window 
   const r = await recording()
   try {
     const { createPrompts } = await import('../src/main/prompts')
-    prompts.hide(); state.notices.length = 0
+    prompts.hide()
     prompts = createPrompts({ windowVisible: () => true, takeNotes: vi.fn(), stop: r.stop, dismissed: vi.fn(), keepGoing: vi.fn(), dismissStop: vi.fn(), open: r.open })
     r.stopMeeting(r.m.id)
     prompts.stopped(r.m, true)
@@ -214,13 +212,11 @@ it('a recording cut by the computer going to sleep says so even with the window 
   } finally { r.store.close() }
 })
 
-it('Close hides the card and system notification without stopping or snoozing the recording', async () => {
+it('Close hides the card without stopping or snoozing the recording', async () => {
   const r = await recording()
   try {
     state.handlers.get('prompt:act')!({}, 'close')
     expect(r.card.isDestroyed()).toBe(true)
-    expect(r.notice.close).toHaveBeenCalledOnce()
-    expect(prompts.notice()).toBeNull()
     expect(r.dismissStop).toHaveBeenCalledOnce()
     expect(r.stop).not.toHaveBeenCalled()
     expect(r.keepGoing).not.toHaveBeenCalled()

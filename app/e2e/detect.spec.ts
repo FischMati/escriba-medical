@@ -174,30 +174,3 @@ test('when the call ends the card asks, and Stop stops the meeting; Keep going w
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', /^(stopped|done)$/)
   } finally { await app.close() }
 })
-
-test('the window is away: clicking the "Take notes?" notification starts the notes and opens them; the stop one stops', async () => {
-  const { app, page } = await launch({ askFirst: true, background: true })
-  const notice = () => app.evaluate(() => (globalThis as unknown as { __fake__: { notice(): unknown } }).__fake__.notice()) as Promise<{ title: string; body: string } | null>
-  const clickNotice = () => app.evaluate(() => (globalThis as unknown as { __fake__: { noticeClick(): void } }).__fake__.noticeClick())
-  try {
-    // test runs keep the window hidden: away, as far as Yogurt can tell
-    await signals(app, { micApps: [zoom], events: [event()] })
-    await expect((await card(app)).getByTestId('prompt-heading')).toHaveText('Take notes?')
-    await expect.poll(notice).toEqual({ title: 'Take notes?', body: 'Design review' })
-    await clickNotice()
-    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
-    await expect(page.getByTestId('note-title')).toHaveText('Design review')
-    // the card closed with it
-    await expect.poll(() => app.windows().filter((w) => !w.isClosed() && w.url().includes('#prompt')).length).toBe(0)
-    expect(await notice()).toBeNull()
-    // the call ends quietly: the stop card and its notification
-    await app.evaluate(() => (globalThis as any).__fake__.silence(60_000))
-    await signals(app, { micApps: [], events: [event()] })
-    await advance(app, 31_000)
-    await expect.poll(notice).toMatchObject({ title: 'Stop recording?' })
-    await expect((await card(app)).getByTestId('prompt-heading')).toHaveText('Stop recording?')
-    await clickNotice()
-    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', /^(stopped|done)$/)
-    expect(await notice()).toBeNull()
-  } finally { await app.close() }
-})
