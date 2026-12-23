@@ -422,14 +422,6 @@ impl UnlockedVault {
         self.get("contact", &id.to_string())?.ok_or(Error::NotFound("contacto"))
     }
 
-    fn active_contact(&self, id: &Uuid) -> Result<Contact> {
-        let c = self.contact(id)?;
-        if c.status != ContactStatus::Active {
-            return Err(Error::Forbidden("el contacto todavía no confirmó la vinculación"));
-        }
-        Ok(c)
-    }
-
     fn contact_by_sign_pk(&self, pk: &[u8; 32]) -> Result<Option<Contact>> {
         Ok(self.list::<Contact>("contact")?.into_iter().find(|c| &c.identity.sign_pk == pk))
     }
@@ -650,7 +642,10 @@ impl UnlockedVault {
             if meeting.shared_with.contains(cid) {
                 continue;
             }
-            let c = &self.active_contact(cid)?;
+            let c = &self.contact(cid)?;
+            if c.status != ContactStatus::Active {
+                return Err(Error::Forbidden("el contacto todavía no confirmó la vinculación"));
+            }
             meeting.shared_with.push(c.id);
             self.queue(c, Body::MeetingShare {
                 meeting: shared_view(&meeting),
