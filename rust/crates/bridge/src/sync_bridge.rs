@@ -11,16 +11,17 @@ use std::{
 };
 
 use escriba_core::{
-    division::{LONG_PAUSE_MS, SplitRequestView},
+    division::LONG_PAUSE_MS,
     identity::Identity,
     invite::InviteSecrets,
-    model::{Contact, ContactStatus, Meeting, MeetingStatus, OutboxItem, RawSegment, Segment},
+    model::{Contact, Meeting, MeetingStatus, OutboxItem, RawSegment},
     now_ms,
     speakers::Turn,
     vault::{Incoming, UnlockedVault},
 };
 use escriba_relay::client::{ClientError, RelayClient};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::vault_state::with_vault;
@@ -63,31 +64,14 @@ fn relay_client() -> &'static RelayClient {
     CLIENT.get_or_init(RelayClient::new)
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContactDto {
-    pub id: Uuid,
-    pub display_name: String,
-    pub status: ContactStatus,
-    pub verified: bool,
-    pub safety_number: String,
-}
-
-fn to_contact_dto(v: &UnlockedVault, c: Contact) -> ContactDto {
-    ContactDto {
-        safety_number: v.safety_number(&c),
-        id: c.id,
-        display_name: c.display_name,
-        status: c.status,
-        verified: c.verified,
-    }
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InviteDto {
-    pub invite_id: String,
-    pub label: Option<String>,
+fn contact_json(v: &UnlockedVault, c: Contact) -> Value {
+    json!({
+        "id": c.id,
+        "displayName": c.display_name,
+        "status": c.status,
+        "verified": c.verified,
+        "safetyNumber": v.safety_number(&c),
+    })
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -122,43 +106,6 @@ pub struct SyncTickResult {
     pub events: Vec<SyncEventDto>,
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DivisionInfoDto {
-    pub mine: bool,
-    pub recording: bool,
-    pub participants: Vec<ParticipantDto>,
-    pub threshold_ms: u64,
-    pub dismissed: Vec<u32>,
-    pub hidden_echoes: Vec<u32>,
-    pub resumes: BTreeMap<u32, u64>,
-    pub pending_split_request: Option<SplitRequestView>,
-    pub segments: Vec<DivisionSegmentDto>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ParticipantDto {
-    pub id: Uuid,
-    pub name: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DivisionSegmentDto {
-    pub seq: u32,
-    pub start_ms: u64,
-    pub end_ms: u64,
-    pub speaker: Option<String>,
-    pub text: String,
-}
-
-impl From<Segment> for DivisionSegmentDto {
-    fn from(s: Segment) -> Self {
-        Self { seq: s.seq, start_ms: s.start_ms, end_ms: s.end_ms, speaker: s.speaker, text: s.text }
-    }
-}
-
 pub fn get_settings() -> Result<SyncSettings, String> {
     with_vault(|s| settings(&s.vault))
 }
@@ -181,16 +128,13 @@ pub fn save_settings(sync_enabled: Option<bool>, relay_url: Option<String>) -> R
     })
 }
 
-pub fn contacts_list() -> Result<Vec<ContactDto>, String> {
-    with_vault(|s| Ok(s.vault.contacts()?.into_iter().map(|c| to_contact_dto(&s.vault, c)).collect()))
+pub fn contacts_list() -> Result<Vec<Value>, String> {
+    with_vault(|s| Ok(s.vault.contacts()?.into_iter().map(|c| contact_json(&s.vault, c)).collect()))
 }
 
-pub fn invites_list() -> Result<Vec<InviteDto>, String> {
+pub fn invites_list() -> Result<Vec<Value>, String> {
     with_vault(|s| {
-        Ok(s.vault.invites()?
-            .into_iter()
-            .map(|i| InviteDto { invite_id: i.invite_id, label: i.label })
-            .collect())
+        Ok(s.vault.invites()?.into_iter().map(|i| json!({ "inviteId": i.invite_id, "label": i.label })).collect())
     })
 }
 
@@ -220,7 +164,7 @@ pub async fn invite_cancel(invite_id: String) -> Result<bool, String> {
     Ok(true)
 }
 
-pub async fn invite_join(code: String) -> Result<ContactDto, String> {
+pub async fn invite_join(code: String) -> Result<Value, String> {
     let settings = get_settings()?;
     let secrets = InviteSecrets::from_code(&code)?;
     let sealed = relay_client()
@@ -231,15 +175,15 @@ pub async fn invite_join(code: String) -> Result<ContactDto, String> {
     let offer = secrets.open_offer(&sealed)?;
     with_vault(|s| {
         let c = s.vault.accept_offer(&secrets, &offer, &settings.relay_url)?;
-        Ok(to_contact_dto(&s.vault, c))
+        Ok(contact_json(&s.vault, c))
     })
 }
 
-pub fn contact_verify(id: &str, verified: bool) -> Result<ContactDto, String> {
+pub fn contact_verify(id: &str, verified: bool) -> Result<Value, String> {
     let uid = Uuid::parse_str(id).map_err(|_| "ID de contacto inválido")?;
     with_vault(|s| {
         let c = s.vault.set_contact_verified(&uid, verified)?;
-        Ok(to_contact_dto(&s.vault, c))
+        Ok(contact_json(&s.vault, c))
     })
 }
 
@@ -519,32 +463,35 @@ pub fn edit_speakers(
     })
 }
 
-pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<DivisionInfoDto>, String> {
+pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<Value>, String> {
     let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido")?;
     with_vault(|s| {
-        let Ok(m) = s.vault.meeting(&uid) else {
+        let v = &s.vault;
+        let Ok(m) = v.meeting(&uid) else {
             return Ok(None);
         };
-        Ok(Some(DivisionInfoDto {
-            mine: s.vault.is_mine(&m),
-            recording: m.status == MeetingStatus::Recording,
-            participants: m
-                .shared_with
-                .iter()
-                .filter_map(|cid| s.vault.contact(cid).ok())
-                .map(|c| ParticipantDto { id: c.id, name: c.display_name })
-                .collect(),
-            threshold_ms: LONG_PAUSE_MS,
-            dismissed: m.division.dismissed.iter().copied().collect(),
-            hidden_echoes: if metadata_only { Vec::new() } else {
-                s.vault.hidden_echoes(&uid)?.into_iter().collect()
-            },
-            resumes: m.division.resumes.iter().map(|(&seq, r)| (seq, r.pause_ms())).collect(),
-            pending_split_request: s.vault.split_request_view(&uid)?,
-            segments: if metadata_only { Vec::new() } else {
-                s.vault.segments(&uid)?.into_iter().map(Into::into).collect()
-            },
-        }))
+        let participants: Vec<Value> = m.shared_with.iter()
+            .filter_map(|cid| v.contact(cid).ok())
+            .map(|c| json!({ "id": c.id, "name": c.display_name }))
+            .collect();
+        let resumes: BTreeMap<u32, u64> = m.division.resumes.iter().map(|(&seq, r)| (seq, r.pause_ms())).collect();
+        let hidden = if metadata_only { Default::default() } else { v.hidden_echoes(&uid)? };
+        let pending = v.split_request_view(&uid)?;
+        let signed = if metadata_only { Vec::new() } else { v.segments(&uid)? };
+        let segments: Vec<Value> = signed.into_iter()
+            .map(|s| json!({ "seq": s.seq, "startMs": s.start_ms, "endMs": s.end_ms, "speaker": s.speaker, "text": s.text }))
+            .collect();
+        Ok(Some(json!({
+            "mine": v.is_mine(&m),
+            "recording": m.status == MeetingStatus::Recording,
+            "participants": participants,
+            "thresholdMs": LONG_PAUSE_MS,
+            "dismissed": m.division.dismissed,
+            "hiddenEchoes": hidden,
+            "resumes": resumes,
+            "pendingSplitRequest": pending,
+            "segments": segments,
+        })))
     })
 }
 
