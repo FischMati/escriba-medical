@@ -468,6 +468,8 @@ export class Store {
       vals.push(attendeeMembership(patch.attendees))
     }
     this.db.prepare(`UPDATE meetings SET ${assignments.join(', ')} WHERE id = ?`).run(...vals, id)
+    // everything was read, and its audio may go: no later reading may take these lines out (deferAsrCleanup)
+    if (patch.transcriptionPending === false) this.db.prepare('UPDATE segments SET after_gap = 0 WHERE meeting_id = ? AND after_gap = 1').run(id)
   }
   /** Refresh every note still linked to this occurrence, including alternate calendar IDs. */
   rememberEvent(event: CalEvent): Meeting[] {
@@ -697,9 +699,6 @@ export class Store {
   retryAsrCleanup(meetingId: string) {
     const rows = this.db.prepare('SELECT id FROM segments WHERE meeting_id = ? AND after_gap = 1').all(meetingId)
     if (rows.length) this.deleteSegments(rows.map(row => Number(row.id)))
-  }
-  cancelAsrCleanup(meetingId: string) {
-    this.db.prepare('UPDATE segments SET after_gap = 0 WHERE meeting_id = ? AND after_gap = 1').run(meetingId)
   }
 
   /** Lines found to be echoes once the meeting is over (the mic's copy of the other side): gone, from search too (the fts trigger) */

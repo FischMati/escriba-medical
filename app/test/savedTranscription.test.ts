@@ -353,4 +353,9 @@ it('cleans only marked rows of the current recording before computing its cursor
  expect(store.segments(other)).toHaveLength(1)
  store.retryAsrCleanup(id)
  expect(blocked).toHaveBeenCalledTimes(2)
+ // once everything was read its audio may be gone, so a mark left behind takes nothing out later
+ store.deferAsrCleanup([ids[0]])
+ store.updateMeeting(id,{transcriptionPending:false})
+ store.retryAsrCleanup(id)
+ expect(store.segments(id).map(l=>l.text)).toEqual(['Before'])
 })

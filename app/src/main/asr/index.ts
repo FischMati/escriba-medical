@@ -6,7 +6,7 @@ export * from '../yogurt'
 
 type OriginalOptions = Parameters<typeof local.hookTranscription>[0]
 type LocalOptions = Omit<OriginalOptions, 'send' | 'store'> & Pick<HookTranscriptionOptions, 'send'> & {
-  store: OriginalOptions['store'] & Partial<Pick<Store, 'deferAsrCleanup' | 'cancelAsrCleanup'>>
+  store: OriginalOptions['store'] & Partial<Pick<Store, 'deferAsrCleanup'>>
 }
 
 // Only broadcast a final when its exact object was successfully committed.
@@ -22,7 +22,7 @@ export function hookTranscription({ store, send, warn, ...options }: LocalOption
   const storage: LocalOptions['store'] = {
     updateMeeting(id, changes) {
       if (changes.transcriptionPending === true) { unsaved.delete(id); open.set(id, false) }
-      if (changes.transcriptionPending === false && open.get(id)) store.cancelAsrCleanup?.(id)
+      else if (changes.transcriptionPending === false) open.delete(id)
       return store.updateMeeting(id, changes)
     },
     meeting: store.meeting?.bind(store),

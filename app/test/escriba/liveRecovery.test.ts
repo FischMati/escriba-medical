@@ -163,6 +163,7 @@ it('audio that fails in the session that just stopped does not cost the next one
   await r.stop(id)
   await settleTranscription(500)
   expect(r.store.meeting(id)?.transcriptionPending).toBeFalsy()
+  // its audio may be gone by then: continuing the session never reads this part again
   r.store.retryAsrCleanup(id)
   expect(r.store.segments(id)).toHaveLength(1)
 })
