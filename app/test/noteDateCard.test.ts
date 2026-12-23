@@ -37,7 +37,7 @@ function render(status?: CalendarStatus, { picking = false, linked = false, cale
 it.each([
   ['notDetermined', 'Calendar access is off', 'Connect calendar'],
   ['denied', 'Calendar access is off', 'Open System Settings'],
-  ['error', "Yogurt couldn't read your calendar", 'Try again'],
+  ['error', "Escriba Medical couldn't read your calendar", 'Try again'],
 ] as const)('keeps date and duration with a normal recovery action for %s', (status, message, action) => {
   for (const picking of [false, true]) {
     const html = render(status, { picking })

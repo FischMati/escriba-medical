@@ -226,7 +226,7 @@ it.each(['repeated cursor', 'missing cursor', 'unsplittable range'])('refuses pa
     meetings: [], ...(broken === 'repeated cursor' ? { next_cursor: 'same' }
       : broken === 'missing cursor' ? { has_more: true } : { completion_status: 'incomplete' }),
   } }))
-  await expect(f.items()).rejects.toThrow("Yogurt couldn't read Granola's response")
+  await expect(f.items()).rejects.toThrow("Escriba Medical couldn't read Granola's response")
   expect(f.queries.length).toBeLessThan(50)
   if (broken === 'repeated cursor') expect(f.queries).toHaveLength(2)
   if (broken === 'missing cursor') expect(f.queries).toHaveLength(1)
@@ -322,7 +322,7 @@ it('follows a long transcript page by page and joins a line cut between pages', 
   expect((await unpaged.read())[0].transcript).toBe('Ana Ruiz: First point.')
   expect(unpaged.pages.every(p => p.offset === undefined)).toBe(true)
   const stuck = readFixture(details, ({ meeting_id }) => ({ structuredContent: { meeting_id, transcript: 'Again', truncated: true, next_offset: 0 } }))
-  await expect(stuck.read()).rejects.toThrow("Yogurt couldn't read Granola's response")
+  await expect(stuck.read()).rejects.toThrow("Escriba Medical couldn't read Granola's response")
 })
 
 it('asks again, alone, for a meeting Granola left out of a full response', async () => {
