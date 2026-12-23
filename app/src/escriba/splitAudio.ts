@@ -28,9 +28,9 @@ export function ownAudio(
   const meeting = store.meeting(id), lines = store.segments(id)
   const continued = (meeting?.endedAt ?? 0) > Math.max(...cuts.map(cut => cut.at))
   const others = cuts.map(cut => {
-    const before = lines.filter(line => line.startMs < cut.offset).map(line => line.endMs)
+    const before = lines.filter(line => line.startMs <= cut.offset).map(line => Math.min(line.endMs, cut.offset))
     // Read again, it goes on from the first line it has after the split, if any. Read for the first time, lines may be missing.
-    const after = meeting?.transcriptionAgain ? lines.filter(line => line.startMs >= cut.offset).map(line => line.startMs) : []
+    const after = meeting?.transcriptionAgain ? lines.filter(line => line.startMs > cut.offset).map(line => line.startMs) : []
     return {
       // Words nobody caught in the pause could be from either: each half stays with the line next to it.
       from: (Math.max(0, ...before) + cut.offset) / 2,

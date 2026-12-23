@@ -68,9 +68,9 @@ async function session() {
   const { id } = store.createMeeting({ title: 'Consulta', startedAt: 1, endedAt: 134_000, eventId: null, app: null, attendees: [], state: 'done', transcriptionState: 'done' })
   const add = (startMs: number, text: string, meetingId = id) => store.addSegments([{ meetingId, track: 'me', startMs, endMs: startMs + 4000, text, speaker: 'me' }])
   const texts = (key: string) => store.segments(key).map(s => s.text)
-  const split = async (key: string) => {
+  const split = async (key: string, line = 1) => {
     const info = await handlers.get('escriba:division:info')!({}, { meetingId: key })
-    return await handlers.get('escriba:division:split')!({}, { meetingId: key, seq: info.segments[1].boundary }) as string
+    return await handlers.get('escriba:division:split')!({}, { meetingId: key, seq: info.segments[line].boundary }) as string
   }
   const readAgain = async (key = id) => {
     await saved.start(key, true)
@@ -88,6 +88,15 @@ it('volver a transcribir la primera sesión no trae nada de la que se separó', 
   expect(await s.readAgain()).toBe('done')
   expect(s.texts(s.id)).toEqual(['Primer paciente', 'Se despide el primero'])
   expect(s.texts(second)).toEqual(['Lo del segundo'])
+})
+
+it.each([62_000, 65_000])('si a los %d ms hablaban a la vez, tampoco trae lo que decía la otra voz', async start => {
+  const s = await session()
+  s.add(start, 'Hablan a la vez')
+  await s.split(s.id, 2)
+  s.files.set(s.id, { me: [[0, start / 1000], [1, 3], [0, 10]], them: [[0, 65], [2, 4], [0, 10]] })
+  expect(await s.readAgain()).toBe('done')
+  expect(s.texts(s.id)).not.toContain('Segundo paciente')
 })
 
 it('lee lo que se siguió grabando después de dividir, con su hora, y saltea lo separado aunque se haya vuelto a dividir', async () => {
