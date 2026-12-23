@@ -137,6 +137,7 @@ import { loadEscribaBridge } from '../escriba/bridge'
 import { createVaultGate } from '../escriba/vaultGate'
 import { SessionPlans } from '../escriba/sessionPlans'
 import { createEncryptedAudioHandler, decryptedTrackIterable, encryptedTrackFile } from '../escriba/encryptedAudio'
+import { ownAudio } from '../escriba/splitAudio'
 import { createCaptureStorage, discardAbandonedJoins } from '../escriba/captureStorage'
 import { resumeOffset } from '../escriba-work/audioScribe/recordingAppend'
 import { medicalMcp } from '../escriba/medicalMcp'
@@ -1190,7 +1191,7 @@ app.whenReady().then(async () => {
         if(file?.endsWith('.wav')||file?.endsWith('.wav.enc'))tracks[track]=decryptedTrackIterable(file,uploadedAudio)
         else if(file)tracks[track]=decryptedTrackIterable(file,p=>helperDecode(audioHelperPath(),p))
       }
-      return tracks
+      return vaultGate.isVaultActive() ? ownAudio(id, store.meeting(id)?.endedAt, tracks) : tracks
     },
     transcribe: async (id, tracks, options) => {
       await callNames.finished(id)

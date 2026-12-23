@@ -218,7 +218,7 @@ describe('Transcripción compartida', () => {
     expect(store.segments(id).at(-1)?.speaker).toBe('Alex')
     const child = { ...session, id: 'hija', segments: [{ ...line, startMs: 0, endMs: 50 }] }
     session.segments = []
-    session.cuts = [{ child: child.id, first: 1, last: 1, offset: 100 }]
+    session.cuts = [{ at: 0, child: child.id, first: 1, last: 1, offset: 100 }]
     const bridge = { vaultExportLegacySessions: () => [session, child], vaultExportLegacyAudioEnc: async () => false }
     await reconcileVaultIntoStore(store, dir, bridge, { affectedIds: new Set([id, child.id]), ownSplitIds: new Set([id]) })
     expect(store.segments(id).map(row => row.text)).toEqual(['Antes'])
