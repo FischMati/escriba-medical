@@ -91,17 +91,18 @@ describe('escribaCatalog y createEscribaSetup', () => {
 describe('createQwen3Asr adapter', () => {
   it('deja a Yogurt filtrar eco del contexto, etiquetas y créditos', async () => {
     const prompt = 'With Farid and Matías. We talk about Clonazepam, Recoleta.'
-    const infer = vi.fn(async () => prompt)
+    const says = (text: string) => ({ text, elapsedMs: 0, audioMs: 0 })
+    const infer = vi.fn(async () => says(prompt))
     const server = qwenServer(infer, async () => [{ start: 0, end: 32000 }])
     const read = createTranscriber({ url: server.url, prompt: () => prompt, language: () => 'es' })
     const chunk = { track: 'me' as const, startMs: 0, samples: new Float32Array(32_000), clearMs: 800 }
     try {
       expect(await read(chunk)).toEqual([])
-      infer.mockResolvedValueOnce('Farid: Hola, ¿cómo estás?')
+      infer.mockResolvedValueOnce(says('Farid: Hola, ¿cómo estás?'))
       expect((await read(chunk))[0].text).toBe('Hola, ¿cómo estás?')
-      infer.mockResolvedValueOnce('Subtítulos realizados por la comunidad de Amara.org')
+      infer.mockResolvedValueOnce(says('Subtítulos realizados por la comunidad de Amara.org'))
       expect(await read(chunk)).toEqual([])
-      infer.mockResolvedValue('Gracias')
+      infer.mockResolvedValue(says('Gracias'))
       expect(await read({ ...chunk, clearMs: 80 })).toEqual([])
       expect((await read(chunk))[0].text).toBe('Gracias')
       expect(infer).toHaveBeenCalledWith(expect.objectContaining({ prompt, language: 'es' }), expect.any(AbortSignal))

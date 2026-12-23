@@ -3,9 +3,10 @@ import { createTranscriber } from '../../src/main/yogurt/transcribe'
 import { qwenServer } from '../../src/escriba/qwenServer'
 import { medicalAsr } from '../../src/escriba/medicalAsr'
 import * as core from '../../src/main/asr/recordingBackend'
-import type { Qwen3TranscribeOpts } from '../../src/escriba/bridge'
+import type { Qwen3TranscribeOpts, Qwen3TranscriptResult } from '../../src/escriba/bridge'
 import type { Span } from '../../src/escriba/spokenLanguages'
 
+const says = (text: string): Qwen3TranscriptResult => ({ text, elapsedMs: 0, audioMs: 0 })
 const samples = Float32Array.from({ length: 32000 }, (_, i) => .15 * Math.sin(i / 5))
 const chunk = { track: 'me' as const, startMs: 700, samples, clearMs: 1500 }
 const empty = new Float32Array(16_000)
@@ -18,7 +19,7 @@ afterEach(async () => {
 })
 
 it('passes audio, language and preview mode through the native Yogurt request, without leaking an endpoint to a web origin', async () => {
-  const infer = vi.fn(async (_: Qwen3TranscribeOpts) => 'Un turno de prueba.')
+  const infer = vi.fn(async (_: Qwen3TranscribeOpts) => says('Un turno de prueba.'))
   const local = qwenServer(infer, async () => [{ start: 0, end: 32000 }])
   dispose.push(local.kill)
   const [a, b] = await Promise.all([local.url(), local.url()])
@@ -39,7 +40,7 @@ it('passes audio, language and preview mode through the native Yogurt request, w
 })
 
 it('distinguishes silence, failed detection and native failure', async () => {
-  const infer = vi.fn(async () => 'Inventado')
+  const infer = vi.fn(async () => says('Inventado'))
   const detect = vi.fn(async (): Promise<Span[]> => [])
   const local = qwenServer(infer, detect)
   dispose.push(local.kill)
@@ -58,7 +59,7 @@ it('sends a recorded track through the registered backend, preserves its speaker
   const sent = vi.fn()
   const saved = vi.fn(() => [47])
   const bypass = vi.fn()
-  const infer = vi.fn(async (_: Qwen3TranscribeOpts) => 'Podemos vernos el jueves por la tarde.')
+  const infer = vi.fn(async (_: Qwen3TranscribeOpts) => says('Podemos vernos el jueves por la tarde.'))
   const warn = vi.fn()
   const backend = medicalAsr({ savedNames: () => () => 'Participante', server: () => qwenServer(infer, async () => [{ start: 0, end: 32000 }]) })
   core.registerAsrBackend(backend)
@@ -90,8 +91,8 @@ it('sends a recorded track through the registered backend, preserves its speaker
 
 it('does not retry the same chunk while the native worker is still processing it', async () => {
   const { recoverer } = await import('../../src/main/yogurt/server')
-  let finish!: (text: string) => void
-  const pending = new Promise<string>(resolve => { finish = resolve })
+  let finish!: (result: Qwen3TranscriptResult) => void
+  const pending = new Promise<Qwen3TranscriptResult>(resolve => { finish = resolve })
   const infer = vi.fn(() => pending)
   const server = qwenServer(infer, async () => [{ start: 0, end: samples.length }])
   dispose.push(server.kill)
@@ -101,11 +102,11 @@ it('does not retry the same chunk while the native worker is still processing it
     await expect(read(chunk)).rejects.toThrow()
     expect(infer).toHaveBeenCalledOnce()
     expect(server.launches).toBe(1)
-  } finally { finish('Done') }
+  } finally { finish(says('Done')) }
 })
 
 it('uses the speech interval in the original meeting clock and preserves enough audio for quiet edges', async () => {
-  const infer = vi.fn(async (_: Qwen3TranscribeOpts) => 'Un ensayo de prueba.')
+  const infer = vi.fn(async (_: Qwen3TranscribeOpts) => says('Un ensayo de prueba.'))
   const server = qwenServer(infer, async () => [{ start: 64000, end: 108000 }])
   dispose.push(server.kill)
   const read = createTranscriber({ url: server.url, language: () => 'es' })
@@ -124,7 +125,7 @@ it('keeps the resume boundary before an unsuccessful save for the rest of this p
   const write = vi.fn(() => [77]).mockImplementationOnce(() => { throw new Error('storage') })
   const sent = vi.fn()
   const warn = vi.fn()
-  const infer = vi.fn(async () => 'Primera parte de una prueba de guardado.')
+  const infer = vi.fn(async () => says('Primera parte de una prueba de guardado.'))
   core.registerAsrBackend(medicalAsr({ savedNames: () => undefined, server: () => qwenServer(infer, async () => [{ start: 0, end: 32000 }]) }))
   core.hookTranscription({ modelPath: () => 'local.gguf', send: sent, warn, spoken: () => 'es',
     store: { addSegments: write, updateMeeting: vi.fn() } })
@@ -141,7 +142,7 @@ it('keeps the resume boundary before an unsuccessful save for the rest of this p
 it('retries a transient vault error when removing rows after a failed recognition', async () => {
   const lines: import('../../src/main/store').Segment[] = []
   const remove = vi.fn(() => { lines.length = 0 }).mockImplementationOnce(() => { throw new Error('busy') })
-  const infer = vi.fn(async () => 'Segunda parte de una prueba de guardado.').mockRejectedValueOnce(new Error('inference'))
+  const infer = vi.fn(async () => says('Segunda parte de una prueba de guardado.')).mockRejectedValueOnce(new Error('inference'))
   core.registerAsrBackend(medicalAsr({ savedNames: () => undefined, server: () => qwenServer(infer, async () => [{ start: 0, end: 32000 }]) }))
   core.hookTranscription({ modelPath: () => 'local.gguf', send: vi.fn(), warn: vi.fn(), spoken: () => 'es',
     store: { addSegments: rows => rows.map(row => {lines.push({...row,id:77});return 77}), updateMeeting: vi.fn(),
@@ -183,7 +184,7 @@ it('persists failed cleanup IDs if both immediate attempts fail', async () => {
   const lines: import('../../src/main/store').Segment[] = []
   const remove = vi.fn(() => { throw new Error('busy') })
   const mark = vi.fn()
-  const infer = vi.fn(async () => 'Segunda parte de una prueba de guardado.').mockRejectedValueOnce(new Error('inference'))
+  const infer = vi.fn(async () => says('Segunda parte de una prueba de guardado.')).mockRejectedValueOnce(new Error('inference'))
   core.registerAsrBackend(medicalAsr({ savedNames: () => undefined, server: () => qwenServer(infer, async () => [{ start: 0, end: 32000 }]) }))
   const store = { addSegments: (rows: Omit<import('../../src/main/store').Segment,'id'>[]) => rows.map(row => {lines.push({...row,id:77});return 77}), updateMeeting: vi.fn(),
     segments: () => lines.slice(), deleteSegments: remove, deferAsrCleanup: mark }
@@ -195,8 +196,8 @@ it('persists failed cleanup IDs if both immediate attempts fail', async () => {
 })
 it('does not ask for another native inference after losing an active connection', async () => {
   const { recoverer } = await import('../../src/main/yogurt/server')
-  let finish!: (text: string) => void
-  const infer = vi.fn(() => new Promise<string>(resolve=>{finish=resolve}))
+  let finish!: (result: Qwen3TranscriptResult) => void
+  const infer = vi.fn(() => new Promise<Qwen3TranscriptResult>(resolve=>{finish=resolve}))
   const server = qwenServer(infer,async()=>[{start:0,end:32000}])
   dispose.push(server.kill)
   const used=await server.url()
@@ -205,7 +206,7 @@ it('does not ask for another native inference after losing an active connection'
   try {
     await vi.waitFor(()=>expect(infer).toHaveBeenCalledOnce())
     expect(await recoverer(server)('gone',used)).toBe(false)
-  } finally { finish?.('A test sentence.'); await first }
+  } finally { finish?.(says('A test sentence.')); await first }
 })
 
 it.each(['Control anual.', 'Se mantiene afebril.', 'Se observaron lesiones.', 'Lucas.', 'Ayer hablé con Lucía.'])(
@@ -221,7 +222,7 @@ it.each(['Control anual.', 'Se mantiene afebril.', 'Se observaron lesiones.', 'L
         title: 'Control anual', titleSource: 'user', startedAt: 1, endedAt: 4001, state: 'stopped',
         attendees: [{ name: 'Lucas', email: null }], app: null, eventId: null,
       })
-      const infer = vi.fn(async (_: Qwen3TranscribeOpts) => text)
+      const infer = vi.fn(async (_: Qwen3TranscribeOpts) => says(text))
       const send = vi.fn()
       core.registerAsrBackend(medicalAsr({ savedNames: () => undefined,
         server: () => qwenServer(infer, async () => [{ start: 0, end: 32000 }]) }))

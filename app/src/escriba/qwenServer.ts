@@ -11,16 +11,17 @@ import type { Qwen3TranscriptResult, Qwen3TranscribeOpts } from './bridge'
 import { workerBinaryPath } from './bridge'
 import { knownLanguages, readByLanguage, type Part, type Span, type Spoken } from './spokenLanguages'
 
-type Infer = (input: Qwen3TranscribeOpts, signal: AbortSignal) => Promise<Qwen3TranscriptResult | string>
+type Infer = (input: Qwen3TranscribeOpts, signal: AbortSignal) => Promise<Qwen3TranscriptResult>
 /** cada tramo con voz, en muestras; ninguno: silencio */
 type Detect = (wav: Buffer, signal: AbortSignal) => Promise<Span[]>
+type Written = Part<Qwen3TranscriptResult>
 const maxBody = 2 * 1024 * 1024
 /** Work per second of speech, lately, over which there is no time to look for a second language inside each phrase. */
 const HURRY = 0.5
 
 // Unmodified whisper.cpp CLI, same Silero model and defaults as whisper-server.
 // Only the detector gets silence at the edges. No decoded audio on disk.
-export const containsSpeech: Detect = (wav, signal) => new Promise((resolve, reject) => {
+const detectSpeech: Detect = (wav, signal) => new Promise((resolve, reject) => {
   const dir = dirname(workerBinaryPath())
   const binary = join(dir, 'whisper-vad-speech-segments' + (process.platform === 'win32' ? '.exe' : ''))
   const child = spawn(binary, ['-f', '-', '-vm', join(dir, 'ggml-silero-v6.2.0.bin'), '-np', '-t', '1'],
@@ -72,7 +73,41 @@ function parseSpoken(field: unknown): Spoken {
   return Object.fromEntries(Object.entries(JSON.parse(field) as Spoken).filter(([, seconds]) => Number.isFinite(seconds)))
 }
 
-export function qwenServer(infer: Infer, detect: Detect = containsSpeech, cpu = () => false): WhisperServer {
+/** how many samples the WAV holds. Yogurt always sends 16 kHz, mono, 16 bits */
+function samplesIn(wav: Buffer): number {
+  if (wav.length < 44 || wav.toString('latin1', 0, 4) !== 'RIFF' || wav.readUInt32LE(4) !== wav.length - 8 ||
+      wav.toString('latin1', 8, 16) !== 'WAVEfmt ' || wav.readUInt32LE(16) !== 16 ||
+      wav.readUInt16LE(20) !== 1 || wav.readUInt16LE(22) !== 1 ||
+      wav.readUInt32LE(24) !== 16000 || wav.readUInt32LE(28) !== 32000 ||
+      wav.readUInt16LE(32) !== 2 || wav.readUInt16LE(34) !== 16 || wav.toString('latin1', 36, 40) !== 'data' ||
+      wav.readUInt32LE(40) !== wav.length - 44 || wav.length % 2) throw new Error('Invalid audio')
+  return (wav.length - 44) / 2
+}
+
+/** Qwen gives no times. Each part has those of its first and last speech, in seconds. */
+function timesOf(part: Span, speech: Span[]): { start: number; end: number } {
+  const inside = speech.filter(s => s.end > part.start && s.start < part.end)
+  return { start: Math.max(part.start, inside[0].start) / 16000, end: Math.min(part.end, inside.at(-1)!.end) / 16000 }
+}
+
+/** the parts as whisper-server would answer them. Yogurt starts a word at a leading space */
+const segmentsOf = (parts: Written[], speech: Span[]) =>
+  parts.map(part => ({ ...timesOf(part, speech), text: ' ' + part.reading.text }))
+
+/** the parts as parakeet-server would answer them */
+function tokensOf(parts: Written[], speech: Span[]): ParakeetToken[] {
+  const tokens: ParakeetToken[] = []
+  for (const part of parts) {
+    const { start, end } = timesOf(part, speech), said = qwenTokens(part.reading, start, end)
+    // Cut short for repeating itself: the rest is missing, so Whisper reads it again.
+    if (part.reading.looped) for (const token of said) token.logprob = -1
+    if (tokens.length) said[0].text = ' ' + said[0].text.trimStart()
+    tokens.push(...said)
+  }
+  return tokens
+}
+
+export function qwenServer(infer: Infer, detect: Detect = detectSpeech, cpu = () => false): WhisperServer {
   // The bridge may have fallen back to the CPU even when GPU was requested.
   // Report real elapsed/audio ratios to Yogurt. It owns the handoff.
   let ratios: number[] = []
@@ -84,6 +119,34 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech, cpu = 
   let launches = 0
   const active = new Set<AbortController>()
   let server: ReturnType<typeof createServer> | undefined
+
+  async function transcribe(wav: Buffer, speech: Span[], form: FormData, signal: AbortSignal): Promise<{ parts: Written[]; spoken: Spoken }> {
+    const before = parseSpoken(form.get('spoken'))
+    if (!speech.length) return { parts: [], spoken: before }
+    signal.throwIfAborted()
+    const start = Math.max(0, speech[0].start - 8000), end = Math.min((wav.length - 44) / 2, speech.at(-1)!.end + 8000)
+    const pcm = Float32Array.from({ length: end - start }, (_, i) => wav.readInt16LE(44 + (start + i) * 2) / 32768)
+    const partial = form.get('beam_size') === '1' || form.has('partial')
+    const asked = String(form.get('language') ?? 'auto')
+    const main = asked === 'auto' ? undefined : asked
+    const prompt = String(form.get('prompt') ?? '') || undefined
+    const read = (from: number, to: number, language: string, maxTokens = partial ? 192 : 384) =>
+      infer({ pcm: pcm.subarray(from - start, to - start), language, prompt, partial, maxTokens }, signal)
+    let parts: Written[], spoken = before
+    if (partial || cpu()) {
+      // A quick look, or a slow computer: one reading, in the best heard of the languages of this meeting.
+      const language = knownLanguages(before, main).join(',') || 'auto'
+      parts = [{ start, end, language, reading: await read(start, end, language) }]
+    } else {
+      const began = performance.now();
+      ({ parts, spoken } = await readByLanguage({ start, end, pcm, speech, main, spoken, hurry: pace > HURRY, read,
+        listen: async (from, to) => (await read(from, to, 'auto', 0)).heard ?? [] }))
+      pace = (pace + (performance.now() - began) / ((end - start) / 16)) / 2
+    }
+    // Where the model itself hears no speech, what it writes is made up.
+    return { parts: parts.filter(({ reading }) => reading.text && reading.heard?.[0]?.language !== 'none'), spoken }
+  }
+
   function url(): Promise<string> {
     if (address) return Promise.resolve(address)
     if (opening) return opening
@@ -110,62 +173,13 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech, cpu = 
         const file = data.get('file')
         if (!file || typeof file === 'string') throw new Error('Missing audio')
         const wav = Buffer.from(await file.arrayBuffer())
-        if (wav.length < 44 || wav.toString('latin1', 0, 4) !== 'RIFF' || wav.readUInt32LE(4) !== wav.length - 8 ||
-            wav.toString('latin1', 8, 16) !== 'WAVEfmt ' || wav.readUInt32LE(16) !== 16 ||
-            wav.readUInt16LE(20) !== 1 || wav.readUInt16LE(22) !== 1 ||
-            wav.readUInt32LE(24) !== 16000 || wav.readUInt32LE(28) !== 32000 ||
-            wav.readUInt16LE(32) !== 2 || wav.readUInt16LE(34) !== 16 || wav.toString('latin1', 36, 40) !== 'data' ||
-            wav.readUInt32LE(40) !== wav.length - 44 || wav.length % 2) throw new Error('Invalid audio')
-        const samples = (wav.length - 44) / 2
-        const primary = !data.has('response_format')
-        const segments = []
-        const tokens: ParakeetToken[] = []
-        let parts: Part<Qwen3TranscriptResult>[] = []
-        let spoken = parseSpoken(data.get('spoken'))
-        const speech = samples ? await detect(wav, stop.signal) : []
-        if (speech.length) {
-          stop.signal.throwIfAborted()
-          const from = Math.max(0, speech[0].start - 8000)
-          const until = Math.min(samples, speech.at(-1)!.end + 8000)
-          const pcm = Float32Array.from({ length: until - from }, (_, i) => wav.readInt16LE(44 + (from + i) * 2) / 32768)
-          const partial = data.get('beam_size') === '1' || data.has('partial')
-          const asked = String(data.get('language') ?? 'auto')
-          const main = asked === 'auto' ? undefined : asked
-          const prompt = String(data.get('prompt') ?? '') || undefined
-          const read = async (start: number, end: number, language: string, maxTokens = partial ? 192 : 384) => {
-            const result = await infer({ pcm: pcm.subarray(start - from, end - from), language, prompt, partial, maxTokens }, stop.signal)
-            return typeof result === 'string' ? { text: result, elapsedMs: 0, audioMs: 0 } : result
-          }
-          if (partial || cpu()) {
-            // A quick look, or a slow computer: one reading, in the best heard of the languages of this meeting.
-            const language = knownLanguages(spoken, main).join(',') || 'auto'
-            parts = [{ start: from, end: until, language, reading: await read(from, until, language) }]
-          } else {
-            const began = performance.now();
-            ({ parts, spoken } = await readByLanguage({ start: from, end: until, pcm, speech, main, spoken, hurry: pace > HURRY, read,
-              listen: async (start, end) => (await read(start, end, 'auto', 0)).heard ?? [] }))
-            pace = (pace + (performance.now() - began) / ((until - from) / 16)) / 2
-          }
-          // Where the model itself hears no speech, what it writes is made up.
-          parts = parts.filter(part => part.reading.heard?.[0]?.language !== 'none')
-          for (const part of parts) {
-            if (!part.reading.text) continue
-            // Qwen gives no times. Each part has those of its first and last speech.
-            const inside = speech.filter(s => s.end > part.start && s.start < part.end)
-            const start = Math.max(part.start, inside[0].start) / 16000, end = Math.min(part.end, inside.at(-1)!.end) / 16000
-            // Yogurt starts a word at a leading space.
-            if (!primary) { segments.push({ start, end, text: ' ' + part.reading.text }); continue }
-            const said = qwenTokens(part.reading, start, end)
-            // Cut short for repeating itself: the rest is missing, so Whisper reads it again.
-            if (part.reading.looped) for (const token of said) token.logprob = -1
-            if (tokens.length) said[0].text = ' ' + said[0].text.trimStart()
-            tokens.push(...said)
-          }
-        }
-        const text = parts.map(part => part.reading.text).filter(Boolean).join(' ')
-        const heard = { spoken, languages: [...new Set(parts.filter(part => part.reading.text).map(part => part.reading.language ?? part.language))] }
+        const speech = samplesIn(wav) ? await detect(wav, stop.signal) : []
+        const { parts, spoken } = await transcribe(wav, speech, data, stop.signal)
+        const languages = [...new Set(parts.map(part => part.reading.language ?? part.language))]
+        const answer = data.has('response_format') ? { segments: segmentsOf(parts, speech) }
+          : { text: parts.map(part => part.reading.text).join(' '), tokens: tokensOf(parts, speech) }
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-        res.end(JSON.stringify(primary ? { text, tokens, ...heard } : { segments, ...heard }))
+        res.end(JSON.stringify({ ...answer, spoken, languages }))
       } catch (error) {
         if (!stop.signal.aborted) console.error('ESCRIBA ASR', 'Qwen did not read a chunk:', error instanceof Error ? error.message : error)
         if (!res.destroyed) res.writeHead(500).end()

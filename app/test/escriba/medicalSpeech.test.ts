@@ -179,7 +179,7 @@ it('uses Qwen alone offline, then activates verified backups, without switching 
 })
 
 it('hands slow CPU readings to Yogurt and forgets timings between meetings', () => {
-  const server = qwenServer(async () => '', undefined, () => true)
+  const server = qwenServer(async () => result, undefined, () => true)
   server.timed(16000, 2000)
   expect(server.tooSlow).toBe(false)
   server.timed(16000, 1500)
