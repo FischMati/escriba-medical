@@ -304,3 +304,8 @@ export function loadEscribaBridge(): EscribaNativeBridge {
   cached = require(path) as EscribaNativeBridge
   return cached
 }
+
+/** La sesión como está firmada en la bóveda, sin descifrar su resumen ni mirar su audio. */
+export function signedSession(bridge: Pick<EscribaNativeBridge, 'vaultExportLegacySessions'>, id: string): LegacyMeetingExport | undefined {
+  return bridge.vaultExportLegacySessions([id], true).find(m => m.id === id)
+}

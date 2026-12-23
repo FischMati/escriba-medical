@@ -10,7 +10,7 @@ import { editTools, listTurns, proposal, type Editor, type EditSnapshot } from '
 import { protectedDocument, protectedServer } from './protectedReading'
 import { incomingTranscriptOpen, transcriptionBusy } from '../shared/transcription'
 import type { McpProposal, McpReview } from './preload'
-import { loadEscribaBridge } from './bridge'
+import { loadEscribaBridge, signedSession } from './bridge'
 
 export function medicalMcp(store: Store, profile: string, active: () => boolean, editor: Editor,
   display: (value: McpProposal | null) => void, isMain: (sender: Electron.WebContents) => boolean) {
@@ -46,7 +46,7 @@ export function medicalMcp(store: Store, profile: string, active: () => boolean,
     if (!meeting || !review) return null
     // The voice editor works on the signed session. Do not share an older
     // snapshot if local transcription or sync advanced during confirmation.
-    const session = loadEscribaBridge().vaultExportLegacySessions([id], true).find(s => s.id === id)
+    const session = signedSession(loadEscribaBridge(), id)
     if (!session || session.recording || (session.speakerRevision ?? 0) !== review.revision) return null
     const signed = session.segments.filter(s => !s.hidden && s.text.trim())
     const local = store.segments(id).filter(s => s.text.trim())

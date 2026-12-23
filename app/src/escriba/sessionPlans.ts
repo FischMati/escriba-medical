@@ -1,5 +1,5 @@
 import type { Store } from '../main/store'
-import type { EscribaNativeBridge, LegacyMeetingExport } from './bridge'
+import { signedSession, type EscribaNativeBridge, type LegacyMeetingExport } from './bridge'
 
 const INACTIVE_MS = 5 * 60_000
 
@@ -115,7 +115,7 @@ export class SessionPlans {
   propose(id: string, title: string) {
     const info = this.bridge().divisionInfo(id, true)
     if (!info || info.mine) return
-    const previous = this.bridge().vaultExportLegacySessions([id], true).find(s => s.id === id)?.title
+    const previous = signedSession(this.bridge(), id)?.title
     const contact = info.participants[0]?.id
     if (previous === undefined || !contact || !this.active(contact) || info.participants.length !== 1) {
       throw new Error('El contacto ya no está vinculado.')

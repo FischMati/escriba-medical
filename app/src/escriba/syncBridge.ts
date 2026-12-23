@@ -7,7 +7,7 @@ import { ipcMain } from 'electron'
 import { speakerName } from '../main/speakerName'
 import type { LegacyMeetingExport, LegacySegmentExport } from './bridge'
 import type { Store } from '../main/store'
-import { loadEscribaBridge, type EscribaNativeBridge, type SyncStatusDto } from './bridge'
+import { loadEscribaBridge, signedSession, type EscribaNativeBridge, type SyncStatusDto } from './bridge'
 import { importLegacySessionsIntoStore, localSegment } from './legacyMigration'
 
 export type EscribaIpcDeps = {
@@ -565,7 +565,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     return bridge
   }
   ipcMain.handle('escriba:session:review', (_e, id: string) => {
-    const m = prepareEdits(id).vaultExportLegacySessions([id], true).find(x => x.id === id)
+    const m = signedSession(prepareEdits(id), id)
     if (!m) return null
     const estimates = plans.estimates(id)
     const rows = m.segments.filter(s => !s.hidden && !s.turns?.length).map(s => ({
@@ -580,7 +580,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     const keys = Object.keys(changes)
     if (!keys.length) return revision
     bridge.syncEditSpeakers(id, revision, JSON.stringify(changes))
-    const next = bridge.vaultExportLegacySessions([id], true).find(x => x.id === id)
+    const next = signedSession(bridge, id)
     if (!next) throw new Error('Volvé a abrir la sesión para revisar las voces.')
     deps.store.writeAtomically(() => {
       for (const seq of keys) plans.reviewed(id, Number(seq))
@@ -610,7 +610,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada.')
     const local = deps.store.meeting(id)
     const bridge = getBridge()
-    const m = bridge.vaultExportLegacySessions([id], true).find(x => x.id === id)
+    const m = signedSession(bridge, id)
     if (!m || m.recording || !local || local.trashedAt != null || local.state === 'recording' || m.speakerRevision !== revision) {
       throw new Error('Las voces cambiaron. Volvé a abrir la sesión.')
     }
@@ -629,7 +629,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     if (!local || local.trashedAt != null) return null
     const bridge = getBridge()
     const info = bridge.divisionInfo(id, true)
-    const m = info && !info.recording && local.state !== 'recording' ? bridge.vaultExportLegacySessions([id], true).find(x => x.id === id) : null
+    const m = info && !info.recording && local.state !== 'recording' ? signedSession(bridge, id) : null
     return {
       planned: plans.planned(id),
       live: local.source !== 'escriba-idle' && !!info?.recording && !!info.participants.length,
@@ -648,7 +648,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
   ipcMain.handle('escriba:session:voices', (_e, { id, revision, names }) => {
     editableSession(id)
     const bridge = getBridge()
-    const m = bridge.vaultExportLegacySessions([id], true).find(x => x.id === id)
+    const m = signedSession(bridge, id)
     if (!m || m.recording || (m.speakerRevision ?? 0) !== revision) {
       throw new Error('La sesión cambió. Volvé a abrirla para revisar las voces.')
     }
@@ -704,7 +704,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     if (!Number.isSafeInteger(seq) || seq < 0) throw new Error('Elegí dónde empieza la segunda sesión.')
     editableSession(id)
     const bridge = getBridge()
-    const current = bridge.vaultExportLegacySessions([id], true).find(m => m.id === id)
+    const current = signedSession(bridge, id)
     if (current?.isMine === false || current?.recording) throw new Error('Solo quien grabó puede dividir esta sesión.')
     // Rust commits the split first. On retry, never re-sign rows which already
     // belong to the child, even if the previous SQL projection was interrupted.
