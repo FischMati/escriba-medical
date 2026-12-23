@@ -68,13 +68,13 @@ describe('en qué idioma se lee', () => {
   })
 
   it('una frase suelta en otro idioma no alcanza, y se olvida si no se repite', async () => {
-    const english = model([{ to: 3, language: 'en' }]), spanish = model([{ to: 9, language: 'es' }])
-    const first = await meeting(english, speech([0, 3]))
+    const english = model([{ to: 2.5, language: 'en' }]), spanish = model([{ to: 9, language: 'es' }])
+    const first = await meeting(english, speech([0, 2.5]))
     expect(first.parts[0].language).toBe('es')
-    expect(first.spoken).toEqual({ en: 3 })
+    expect(first.spoken).toEqual({ en: 2.5 })
     const later = await meeting(spanish, speech([0, 9]), first.spoken)
-    expect(later.spoken).toEqual({ en: 1.5 })
-    const again = await meeting(english, speech([0, 3]), first.spoken)
+    expect(later.spoken).toEqual({ en: 1.25 })
+    const again = await meeting(english, speech([0, 2.5]), first.spoken)
     expect(again.parts[0].language).toBe('en')
   })
 

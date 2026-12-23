@@ -27,8 +27,8 @@ const RATE = 16_000
 const MIN_PIECE = 0.8 * RATE
 /** una pausa más corta está dentro de una frase */
 const MIN_PAUSE = 0.1 * RATE
-/** con esto se da por conocido un idioma que no es el elegido */
-const KNOWN_S = 5
+/** con esto se da por conocido un idioma que no es el elegido. En una hora y cuarto real ningún ruido llegó a 2 */
+const KNOWN_S = 3
 /** un tramo así de largo y así de seguro cuenta para conocer un idioma. En inglés real siempre pasó 0,998 */
 const CLEAR_S = 2, CLEAR_P = 0.98
 /** cambiar de idioma pide esta ventaja, en logaritmo de probabilidad */
