@@ -67,15 +67,17 @@ describe('en qué idioma se lee', () => {
     expect(spoken.en).toBeCloseTo(5.6)
   })
 
-  it('una frase suelta en otro idioma no alcanza, y se olvida si no se repite', async () => {
-    const english = model([{ to: 2.5, language: 'en' }]), spanish = model([{ to: 9, language: 'es' }])
-    const first = await meeting(english, speech([0, 2.5]))
-    expect(first.parts[0].language).toBe('es')
-    expect(first.spoken).toEqual({ en: 2.5 })
-    const later = await meeting(spanish, speech([0, 9]), first.spoken)
-    expect(later.spoken).toEqual({ en: 1.25 })
-    const again = await meeting(english, speech([0, 2.5]), first.spoken)
-    expect(again.parts[0].language).toBe('en')
+  it('una frase suelta queda en el idioma en que se dijo, y ese idioma se olvida si no se repite', async () => {
+    const m = model([{ to: 6, language: 'es' }, { to: 8.6, language: 'en' }, { to: 14, language: 'es' }])
+    const first = await meeting(m, speech([0, 5.8], [6.2, 8.4], [8.8, 14]))
+    expect(first.parts.map(p => p.reading.text)).toEqual(['es 0-6', 'en 6-8.6', 'es 8.6-14'])
+    expect(first.spoken.en).toBeCloseTo(2.2)
+    // un tramo sin otro idioma claro se lee como siempre
+    const later = await meeting(model([{ to: 9, language: 'es' }]), speech([0, 9]), first.spoken)
+    expect(later.parts.map(p => p.language)).toEqual(['es'])
+    expect(later.spoken.en).toBeCloseTo(1.1)
+    const again = await meeting(model([{ to: 2.5, language: 'en' }]), speech([0, 2.5]), first.spoken)
+    expect(again.spoken.en).toBeCloseTo(4.7)
   })
 
   it('un recorte sin pausas se lee una sola vez, en el idioma conocido que mejor se oye', async () => {

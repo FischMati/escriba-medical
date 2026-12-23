@@ -5,8 +5,9 @@ import { garbageSignal } from '../main/yogurt/parakeet'
  * inventado. Acá se decide dónde cambia el idioma y en cuál se lee cada parte.
  *
  * El modelo dice qué idioma oye en cada tramo entre pausas. En un tramo corto o con ruido se equivoca seguido, casi
- * siempre a favor del chino. Por eso solo cuentan los idiomas ya conocidos en la reunión: el elegido y los que se
- * hablaron un rato con claridad. Lo demás se lee como sus vecinos, y si todo quedó en un idioma el recorte no se corta.
+ * siempre a favor del chino. Por eso solo cuentan los idiomas ya conocidos en la reunión, que son el elegido y los que
+ * se hablaron un rato, y los que en ese recorte se oyen con claridad. Lo demás se lee como sus vecinos, y si todo quedó
+ * en un idioma el recorte no se corta.
  */
 
 /** muestras a 16 kHz */
@@ -121,7 +122,8 @@ export async function readByLanguage<R extends Reading>(o: Span & {
     if (!before.includes(language)) spoken[language] = clear[language] ? (spoken[language] ?? 0) + clear[language] : spoken[language] / 2
   }
 
-  const languages = knownLanguages(spoken, o.main)
+  // lo que se oyó claro acá vale para este recorte aunque sea una frase suelta: en el otro idioma saldría inventada
+  const languages = [...new Set([...knownLanguages(spoken, o.main), ...Object.keys(clear)])]
   if (!languages.length) {
     const reading = await read(o.start, o.end, 'auto')
     return { parts: [{ start: o.start, end: o.end, language: reading.language ?? 'auto', reading }], spoken }
