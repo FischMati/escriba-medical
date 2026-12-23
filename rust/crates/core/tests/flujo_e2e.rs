@@ -390,7 +390,7 @@ fn ataques_basicos_se_rechazan() {
 
 #[test]
 fn nombres_y_turnos_se_reabren_sin_cambiar_los_segmentos_firmados() {
-    use escriba_core::{prompts::format_reading, speakers::{SpeakerEdit, Turn}};
+    use escriba_core::speakers::{SpeakerEdit, Turn};
     use std::collections::BTreeMap;
     let path = tmp("anotaciones");
     let pass = "una contraseña larga";
@@ -439,7 +439,8 @@ fn nombres_y_turnos_se_reabren_sin_cambiar_los_segmentos_firmados() {
     let aliases = Default::default();
     let turns = notes.reading(&original[0], &aliases);
     assert_eq!(turns.iter().map(|t| t.text).collect::<String>(), original[0].text);
-    assert_eq!(format_reading(&original,&notes), "[00:01] Nombre sintético: Sí 🌱. \n[00:01] Voz 2: ¿Y vos?\n[00:05] Nombre sintético: El viernes.\n");
+    assert_eq!(turns.iter().map(|t| (t.label, t.text)).collect::<Vec<_>>(), [("Nombre sintético", "Sí 🌱. "), ("Voz 2", "¿Y vos?")]);
+    assert_eq!(notes.reading(&original[1], &aliases)[0].label, "Nombre sintético");
     assert_eq!(v.verify_transcript(&id).unwrap(),2);
     assert_eq!(v.segments(&id).unwrap(),original);
     assert_eq!(v.speaker_notes(&other).unwrap().revision,0);
@@ -584,8 +585,7 @@ fn las_atribuciones_de_la_llamada_siguen_a_su_fragmento_al_dividir_y_reabrir() {
     assert_eq!(right.call_names.keys().copied().collect::<Vec<_>>(), [1,2]);
     assert_eq!(right.call_names[&1], "Gabriel");
     let second_rows = owner.segments(&second).unwrap();
-    let summary_input = escriba_core::prompts::reading_turns(&second_rows, &right);
-    assert_eq!(summary_input[0].label.as_deref(), Some("Gabriel"));
+    assert_eq!(right.reading(&second_rows[0], &Default::default())[0].label, "Gabriel");
     assert_eq!(right.reading(&second_rows[1], &Default::default())[0].label, "Nombre corregido");
     let received = guest.speaker_notes(&second).unwrap();
     assert_eq!(received.call_names, right.call_names);

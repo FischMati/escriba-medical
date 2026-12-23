@@ -163,7 +163,7 @@ impl Summary {
         let sources = self.citations.as_ref()?;
         let mut kept = Vec::new();
         for source in sources {
-            let mark = format!("[{}]", crate::prompts::timestamp(source.start_ms));
+            let mark = format!("[{}]", timestamp(source.start_ms));
             let mut original = self.text.match_indices(&mark);
             if original.next().is_none() { continue; }
             let unique = original.next().is_none();
@@ -190,6 +190,16 @@ impl Summary {
             kept.push(NoteCitation { offset: text[..new_pos].encode_utf16().count(), ..source.clone() });
         }
         Some(kept)
+    }
+}
+
+/// La hora como la marcan las notas: `mm:ss`, o `h:mm:ss` pasada la hora.
+fn timestamp(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
     }
 }
 
@@ -238,5 +248,16 @@ pub mod b64 {
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
         let s = String::deserialize(d)?;
         BASE64.decode(s.as_bytes()).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timestamps() {
+        assert_eq!(timestamp(65_000), "01:05");
+        assert_eq!(timestamp(3_725_000), "1:02:05");
     }
 }

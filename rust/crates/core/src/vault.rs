@@ -95,10 +95,6 @@ pub struct CreatedInvite {
 pub struct Vault;
 
 impl Vault {
-    pub fn exists(path: &Path) -> bool {
-        path.exists()
-    }
-
     /// Crea la bóveda. Devuelve el código de recuperación (mostrar una sola vez).
     pub fn create(
         path: &Path,

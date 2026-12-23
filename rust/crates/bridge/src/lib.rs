@@ -29,13 +29,6 @@ fn err(msg: impl ToString) -> Error {
 }
 
 #[napi(object)]
-pub struct BridgeInfo {
-    pub version: String,
-    pub sandbox_expected: bool,
-    pub sandbox_unavailable: Option<String>,
-}
-
-#[napi(object)]
 pub struct Qwen3LoadOpts {
     pub worker_path: Option<String>,
     pub model_path: String,
@@ -93,20 +86,6 @@ pub struct AudioEncMeta {
     pub plain_size: f64,
     pub ext: String,
     pub chunk_size: u32,
-}
-
-#[napi]
-pub fn bridge_info() -> BridgeInfo {
-    BridgeInfo {
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        sandbox_expected: escriba_ipc::process::sandbox_expected(),
-        sandbox_unavailable: escriba_ipc::process::sandbox_unavailable(),
-    }
-}
-
-#[napi]
-pub fn qwen3_hint(vocabulary: String, names: Vec<String>) -> Option<String> {
-    escriba_core::prompts::qwen3_hint(&vocabulary, names.iter())
 }
 
 #[napi]

@@ -2,12 +2,6 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
-export type BridgeInfo = {
-  version: string
-  sandboxExpected: boolean
-  sandboxUnavailable?: string | null
-}
-
 export type Qwen3LoadOpts = {
   workerPath: string
   modelPath: string
@@ -194,8 +188,6 @@ export type SplitResultDto = {
 
 export type EscribaNativeBridge = {
   SqlCipherDb: new (path: string, keyHex?: string | null, readOnly?: boolean) => NativeSqlCipherDb
-  bridgeInfo(): BridgeInfo
-  qwen3Hint(vocabulary: string, names: string[]): string | null
   qwen3AsrLoad(opts: Qwen3LoadOpts): Promise<Qwen3ReadyInfo>
   qwen3AsrTranscribe(opts: Qwen3TranscribeOpts): Promise<Qwen3TranscriptResult>
   qwen3AsrUnload(): Promise<boolean>

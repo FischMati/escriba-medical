@@ -12,7 +12,6 @@ pub mod identity;
 pub mod invite;
 pub mod license;
 pub mod model;
-pub mod prompts;
 pub mod speakers;
 pub mod protocol;
 pub mod vault;
