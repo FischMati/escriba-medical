@@ -242,8 +242,8 @@ it.each(['Control anual.', 'Se mantiene afebril.', 'Se observaron lesiones.', 'L
 
 it('respells a name only when it sounds the same', async () => {
   const { respell } = await import('../../src/escriba/speechVocabulary')
-  const words = { title: '', names: ['María González', 'Marco Paz', 'Daniela Hernández'], companies: ['Clinica'] }
-  for (const text of ['Ayer hablé con Mario.', 'Marca el horario.', 'Yesterday I talked to Daniel.', 'Ontem falei com o Daniel.', 'Fue a la clínica.']) {
+  const words = { title: '', names: ['María González', 'Marco Paz', 'Daniela Hernández', 'Martina Luz'], companies: ['Clinica'] }
+  for (const text of ['Vi a Martín a la salida.', 'Ayer hablé con Mario.', 'Marca el horario.', 'Yesterday I talked to Daniel.', 'Ontem falei com o Daniel.', 'Fue a la clínica.']) {
     expect(respell(text, words)).toBe(text)
   }
   expect(respell('Vino Maria Gonzales con Hernandes.', words)).toBe('Vino María González con Hernández.')

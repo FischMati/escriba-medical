@@ -99,7 +99,6 @@ function tokensOf(parts: Written[], speech: Span[]): ParakeetToken[] {
     const { start, end } = timesOf(part, speech), said = qwenTokens(part.reading, start, end)
     // Cut short for repeating itself: the rest is missing, so Whisper reads it again.
     if (part.reading.looped) for (const token of said) token.logprob = -1
-    if (tokens.length) said[0].text = ' ' + said[0].text.trimStart()
     tokens.push(...said)
   }
   return tokens

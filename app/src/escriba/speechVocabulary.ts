@@ -13,7 +13,10 @@ const sound = (word: string): string => word.toLowerCase().normalize('NFC').repl
 export function respell(text: string, words: MeetingWords): string {
   let out = text
   for (const { at, end, to, from } of respellEdits(text, words).reverse()) {
-    if (from !== 'company' && sound(text.slice(at, end)) === sound(to)) out = out.slice(0, at) + to + out.slice(end)
+    const heard = text.slice(at, end)
+    // "Martín a la salida" is not "Martina la salida".
+    if (from === 'company' || / \p{Ll}$/u.test(heard)) continue
+    if (sound(heard) === sound(to)) out = out.slice(0, at) + to + out.slice(end)
   }
   return out
 }

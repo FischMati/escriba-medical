@@ -961,7 +961,7 @@ app.whenReady().then(async () => {
   }))
   hookTranscription({ store, ...speech.routes,
     beforeLoad: () => queue.beforeSpeech(),
-    weakWhisper: id => { if (!setup.backup()?.full) rereads?.note(id) },
+    weakWhisper: id => rereads?.note(id),
     send: (seg) => {
     continuity.transcript(seg)
     liveSync?.transcriptSaved(seg.meetingId)
@@ -1059,7 +1059,7 @@ app.whenReady().then(async () => {
       const activity = setup.modelActivity(), voice = voiceActivity?.()
       // the voice model counts as in use while Tell speakers apart is on, and as downloading while it is fetched
       const backup = setup.backup()
-      const activeSpeech = backup ? [backup.model, backup.lid] : []
+      const activeSpeech = backup ? [backup.model, ...backup.smaller] : []
       const paths = setup.qwen3Paths()
       return { ...activity, downloads: voice?.fraction === undefined ? activity.downloads : new Map([...activity.downloads, [voice.file, voice.fraction]]),
         inUse: [...modelsInUse(setup.installed(), model.loaded()), ...activeSpeech, ...(paths ? [paths.mmproj] : []), ...(voice?.inUse ? [voice.file] : [])], installed: setup.installed(), parakeetOff: !!parakeetOff() }
@@ -1253,7 +1253,7 @@ app.whenReady().then(async () => {
   // meetings the small whisper read while the bigger one downloaded (a language Parakeet doesn't cover on a new install)
   rereads = createRereads({
     load: () => loadSettings(settingsFile).asrReread ?? [], save: (ids) => { updateSettings(settingsFile, { asrReread: ids }) },
-    ready: () => !!setup.backup()?.full,
+    ready: () => !!setup.backup(),
     meeting: (id) => {
       const m = store.meeting(id)
       // a session whose words were corrected by hand is never read again on its own

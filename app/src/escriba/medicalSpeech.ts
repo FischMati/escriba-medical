@@ -25,19 +25,23 @@ export function medicalSpeech(
   const server = (model: string, pidFile?: string): WhisperServer => {
     if (model === setup.qwen3Paths()?.model) return qwen.server()
     const cpuOnly = process.platform !== 'darwin' && !!setup.backup()?.smaller.includes(model)
-    return createWhisperServer({
+    const whisper = createWhisperServer({
       ...whisperFiles(), model, pidFile, cpuOnly, onGpuOff, gpuFallback: process.platform !== 'darwin' && !cpuOnly,
       checkGpu: async url => { const clip = clipStart(); return !clip || hearsClip(url, clip) },
     })
+    // A Whisper that doesn't come back is no reason to pause the meeting: Qwen goes on reading it.
+    const relaunch = whisper.wedged
+    whisper.wedged = at => relaunch(at).catch(() => '')
+    return whisper
   }
   return {
     server,
     routes: {
       modelPath: () => setup.backup()?.model ?? setup.qwen3Paths()?.model,
       parakeet: () => {
-        const paths = setup.qwen3Paths(), backup = setup.backup()
-        // Qwen also hears which language is spoken. The small Whisper only does while it is the one backing Qwen up.
-        if (paths && backup && !off()) return { model: paths.model, lid: backup.full ? paths.model : backup.lid }
+        const model = setup.qwen3Paths()?.model
+        // Qwen also hears which language is spoken.
+        if (model && setup.backup() && !off()) return { model, lid: model }
       },
       smallerModels: () => setup.backup()?.smaller ?? [],
       parakeetOff: () => off() ?? (setup.backup() ? null : 'Qwen3-ASR sin respaldo de Whisper'),

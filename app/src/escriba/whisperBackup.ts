@@ -16,7 +16,7 @@ export function backupCatalog(catalog: Catalog) {
   return [base, turbo] as const
 }
 
-export type Backup = { model: string; lid: string; smaller: string[]; full: boolean }
+export type Backup = { model: string; smaller: string[] }
 
 // Never make recording depend on a network connection. Once Qwen is
 // ready, download the backup independently and reuse verified files.
@@ -30,11 +30,10 @@ export function whisperBackup(dir: string, catalog: Catalog, download: DownloadD
     const path = verified.get(item.id)
     return path && existsSync(path) ? path : undefined
   }
+  /** The small one reads worse than Qwen: until the big one is here, Qwen works alone. */
   function current(): Backup | undefined {
     const small = file(base), big = file(large)
-    const model = big ?? small
-    if (!model) return
-    return { model, lid: small ?? model, smaller: big && small ? [small] : [], full: !!big }
+    return big ? { model: big, smaller: small ? [small] : [] } : undefined
   }
   async function prepare() {
     for (const item of [base, large]) {

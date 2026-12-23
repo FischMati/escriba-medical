@@ -3,37 +3,24 @@
 // part, so both are asked for the one that was spoken. Keep it local to this transcriber.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { languageName } from '../main/yogurt/appleSpeech'
-import { parakeetSegments, type HeardSegment, type ParakeetToken } from '../main/yogurt/parakeet'
-import { createTranscriber as original, isGarbled, type Line, type Transcribe } from '../main/yogurt/transcribe'
+import { isSilenceGuess, isSubtitleCredit } from '../main/yogurt/hallucination'
+import { createTranscriber as original, isGarbled, type Transcribe } from '../main/yogurt/transcribe'
+import { GARBAGE_MIN_MS, parakeetSegments, type HeardSegment, type ParakeetToken } from './qwenLines'
 import { knownLanguages, type Spoken } from './spokenLanguages'
 export * from '../main/yogurt/transcribe'
 
 /** The chunk a request belongs to. Yogurt's requests don't say, and both tracks may be read at once. */
 type Current = {
-  startMs: number
   partial: boolean
+  /** Yogurt doubts what was read in it. In a shorter one, it doubts that anyone spoke. */
+  long: boolean
   /** what Qwen wrote of the finished chunk, as Whisper would answer it */
   own?: { segments: HeardSegment[]; languages: string[] }
   /** the language Whisper heard, by name, where Qwen could not read */
   detected?: string
-  /** when each part Qwen read starts, on meeting time */
-  parts: Set<number>
 }
 /** What the local Qwen endpoint adds to the answers Yogurt knows, and the language Whisper heard. */
 type Heard = { spoken?: Spoken; languages?: string[]; tokens?: ParakeetToken[]; detected_language?: string; language?: string }
-
-/** Qwen gives one interval to each part it read, not one to each word. A line over two parts is two lines. */
-function byPart(line: Line, parts: Set<number>): Line[] {
-  const { words, ...whole } = line
-  if (!words?.every(w => parts.has(w.startMs))) return [line]
-  const lines: Line[] = []
-  for (const { text, startMs, endMs } of words) {
-    const last = lines.at(-1)
-    if (last?.startMs === startMs) last.text += text
-    else lines.push({ ...whole, text: text.trimStart(), startMs, endMs })
-  }
-  return lines
-}
 
 export function createTranscriber(options: Parameters<typeof original>[0]): Transcribe {
   const send = options.fetchFn ?? fetch
@@ -47,9 +34,8 @@ export function createTranscriber(options: Parameters<typeof original>[0]): Tran
       chunk.detected = heard.detected_language ?? heard.language
       return
     }
-    const { tokens = [], languages = [] } = heard
-    for (const { start } of tokens) chunk.parts.add(Math.round(chunk.startMs + start * 1000))
     if (chunk.partial) return
+    const { tokens = [], languages = [] } = heard
     chunk.own = { segments: parakeetSegments(tokens), languages }
     // The other track may have learned a language meanwhile.
     for (const language of knownLanguages(spoken)) heard.spoken[language] = spoken[language]
@@ -57,7 +43,7 @@ export function createTranscriber(options: Parameters<typeof original>[0]): Tran
   }
 
   /** What Whisper makes of a chunk Qwen doubted. Nothing if it can't read it, or loses its way. */
-  async function secondReading(url: string, asked: Promise<Response>): Promise<Response | undefined> {
+  async function secondReading(chunk: Current, url: string, asked: Promise<Response>): Promise<Response | undefined> {
     const res = await asked.catch((error): undefined => {
       if (options.signal?.aborted) throw error
       // Hung: Yogurt starts it again meanwhile, for the next doubt.
@@ -65,9 +51,13 @@ export function createTranscriber(options: Parameters<typeof original>[0]): Tran
     })
     if (!res?.ok) return undefined
     const { segments = [] } = await res.clone().json() as { segments?: HeardSegment[] }
-    const text = segments.map(s => s.text).join('')
-    // That it wrote nothing is an answer: it heard no speech.
-    return text.trim() && isGarbled(text) ? undefined : res
+    const said = segments.map(s => s.text.trim()).filter(Boolean)
+    // That it wrote nothing is an answer: it heard no speech. Not in a short chunk, where its detector misses words
+    // right at the edges. Qwen's is the same one, with some silence around.
+    if (!said.length) return chunk.long ? res : undefined
+    // Over someone talking, a line from the subtitles it learned from is no reading.
+    const madeUp = chunk.long && said.every(text => isSubtitleCredit(text) || isSilenceGuess(text))
+    return madeUp || isGarbled(said.join(' ')) ? undefined : res
   }
 
   const read = original({
@@ -103,14 +93,12 @@ export function createTranscriber(options: Parameters<typeof original>[0]): Tran
       body.set('spoken', JSON.stringify(spoken))
       if (chunk.partial) body.set('partial', 'true')
       const asked = send(url, { ...init, redirect: 'error' })
-      if (own) return await secondReading(String(url), asked) ?? Response.json(own)
+      if (own) return await secondReading(chunk, String(url), asked) ?? Response.json(own)
       const res = await asked
       if (res.ok) learn(chunk, await res.clone().json())
       return res
     },
   })
-  return (chunk, opt) => {
-    const now: Current = { startMs: chunk.startMs, partial: !!opt?.partial, parts: new Set() }
-    return current.run(now, async () => (await read(chunk, opt)).flatMap(line => byPart(line, now.parts)))
-  }
+  return (chunk, opt) => current.run(
+    { partial: !!opt?.partial, long: chunk.samples.length / 16 >= GARBAGE_MIN_MS }, () => read(chunk, opt))
 }

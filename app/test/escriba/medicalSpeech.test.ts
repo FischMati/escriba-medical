@@ -10,13 +10,13 @@ import { medicalSpeech } from '../../src/escriba/medicalSpeech'
 import { createTranscriber } from '../../src/escriba/medicalReader'
 import { qwenServer, qwenTokens } from '../../src/escriba/qwenServer'
 import { whisperBackup, type Backup } from '../../src/escriba/whisperBackup'
-import { createWhisperServer } from '../../src/main/yogurt/server'
+import { createWhisperServer, recoverer } from '../../src/main/yogurt/server'
 import type { Qwen3TranscribeOpts, Qwen3TranscriptResult } from '../../src/escriba/bridge'
 
 const dispose: Array<() => void> = []
 afterEach(() => { for (const fn of dispose.splice(0)) fn() })
 const paths = () => ({ model: '/models/primary', mmproj: '/models/proj' })
-const ready = { model: '/models/large', lid: '/models/base', smaller: ['/models/base'], full: true }
+const ready = { model: '/models/large', smaller: ['/models/base'] }
 const slice = (track: 'me' | 'them', seconds = 1) => ({
   track, startMs: 500, samples: new Float32Array(seconds * 16000).fill(.1), clearMs: seconds * 900,
 })
@@ -42,7 +42,14 @@ function connected(o: { speech?: Array<{ start: number; end: number }>; url?: ()
       return fetch(url, init)
     },
   })
-  return { read, infer, reply, recover, onLanguage, set: (lang?: string) => { language = lang } }
+  const says = (text: string, logprob: number) => {
+    const pieces = text.split(/(?=[ .,?])/)
+    infer.mockResolvedValue({ ...result, text, pieces, logprobs: pieces.map(() => logprob) })
+  }
+  const whisperWrites = (...lines: string[]) => reply.mockImplementation(async () => Response.json({
+    segments: lines.map((text, i) => ({ start: i, end: i + 1, text: ' ' + text, avg_logprob: -.1, no_speech_prob: .01 })),
+  }))
+  return { read, infer, says, reply, whisperWrites, recover, onLanguage, set: (lang?: string) => { language = lang } }
 }
 
 it('retains real UTF-8 pieces and scores, rejecting missing or invalid metadata', () => {
@@ -105,6 +112,43 @@ it('keeps what Qwen wrote, without pausing the meeting, when Whisper does not st
   expect(recover).not.toHaveBeenCalled()
 })
 
+it.each([
+  'Subtítulos realizados por la comunidad de Amara.org', '¡Gracias por ver el video!',
+])('a line Whisper learned from subtitles never replaces what someone said, nor keeps a short noise: %s', async line => {
+  const { read, says, whisperWrites } = connected()
+  says('Le subimos la dosis a veinte.', -.6)
+  whisperWrites(line)
+  expect((await read(slice('me', 6))).map(l => l.text)).toEqual(['Le subimos la dosis a veinte.'])
+  says('Ajá.', -.6)
+  whisperWrites('Gracias.')
+  expect((await read({ ...slice('them'), clearMs: 200 })).map(l => l.text)).toEqual([])
+})
+
+it('where Whisper hears nothing, a doubtful short reply stays and a doubtful long reading goes', async () => {
+  const { read, says, whisperWrites } = connected()
+  says('Ajá.', -.6)
+  whisperWrites()
+  expect((await read(slice('them'))).map(l => l.text)).toEqual(['Ajá.'])
+  expect(await read(slice('them', 6))).toEqual([])
+})
+
+it('a Whisper that can not start again does not pause the meeting Qwen is reading', async () => {
+  vi.stubEnv('ESCRIBA_WORKERS_DIR', '/missing')
+  dispose.push(() => vi.unstubAllEnvs())
+  const whisper = medicalSpeech({ qwen3Paths: paths, backup: () => ready, wantWhisper() {} }, { server: vi.fn() }).server(ready.model)
+  await expect(whisper.url()).rejects.toThrow()
+  const gaveUp = vi.fn()
+  expect(await recoverer(whisper, { gaveUp })('timeout', 'http://127.0.0.1:1')).toBe(true)
+  expect(gaveUp).not.toHaveBeenCalled()
+})
+
+it.each(['me', 'them'] as const)('what Qwen read at once on %s is one line, with its stock phrases and however faint', async track => {
+  const { read, says } = connected()
+  const said = 'Gracias. Nos vemos el jueves a la misma hora. ¿Te sirve?'
+  says(said, -.02)
+  expect(await read({ ...slice(track, 6), clearMs: 100 })).toEqual([{ track, startMs: 500, endMs: 6500, text: said }])
+})
+
 it('does not ask Whisper about a chunk without speech', async () => {
   const { read, infer, reply } = connected({ speech: [] })
   expect(await read(slice('them', 6))).toEqual([])
@@ -161,8 +205,8 @@ it('uses Qwen alone offline, then activates verified backups, without switching 
   const deps = fakeDownloadDeps({ stepMs: 1 })
   const download = vi.spyOn(deps, 'download').mockRejectedValueOnce(Error('offline')).mockRejectedValueOnce(Error('offline'))
   const backup = whisperBackup(dir, loadCatalog({ bundled, licenses }), deps, 'FAKE')
-  const seen: Backup[] = []
-  backup.onReady(() => seen.push(backup.current()!))
+  const seen: Array<Backup | undefined> = []
+  backup.onReady(() => seen.push(backup.current()))
   const { routes } = medicalSpeech({ qwen3Paths: paths, backup: backup.current, wantWhisper: backup.start }, { server: vi.fn() })
   backup.start()
   await backup.idle()
@@ -172,10 +216,11 @@ it('uses Qwen alone offline, then activates verified backups, without switching 
   routes.wantWhisper()
   await backup.idle()
   expect(download).toHaveBeenCalledTimes(4)
-  expect(seen.map(m => m.full)).toEqual([false, true])
-  expect(routes.modelPath()).toBe(seen[1].model)
+  // The small Whisper reads worse than Qwen: alone, it backs nothing.
+  expect(seen).toEqual([undefined, { model: expect.stringContaining('turbo'), smaller: [expect.stringContaining('base')] }])
+  expect(routes.modelPath()).toBe(seen[1]!.model)
   expect(routes.parakeet()).toEqual({ model: paths().model, lid: paths().model })
-  expect(routes.smallerModels()).toEqual([seen[0].model])
+  expect(routes.smallerModels()).toEqual(seen[1]!.smaller)
 })
 
 it('hands slow CPU readings to Yogurt and forgets timings between meetings', () => {
