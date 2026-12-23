@@ -92,7 +92,7 @@ describe('createQwen3Asr adapter', () => {
   it('deja a Yogurt filtrar eco del contexto, etiquetas y créditos', async () => {
     const prompt = 'With Farid and Matías. We talk about Clonazepam, Recoleta.'
     const infer = vi.fn(async () => prompt)
-    const server = qwenServer(infer, async () => ({ start: 0, end: 32000 }))
+    const server = qwenServer(infer, async () => [{ start: 0, end: 32000 }])
     const read = createTranscriber({ url: server.url, prompt: () => prompt, language: () => 'es' })
     const chunk = { track: 'me' as const, startMs: 0, samples: new Float32Array(32_000), clearMs: 800 }
     try {
@@ -113,7 +113,7 @@ describe('createQwen3Asr adapter', () => {
     let unblock!: () => void
     const loading = new Promise<void>(resolve => { unblock = resolve })
     const beforeLoad = vi.fn(async () => {})
-    const detect = vi.fn(async () => ({ start: 0, end: 32000 }))
+    const detect = vi.fn(async () => [{ start: 0, end: 32000 }])
     const qwen3AsrLoad = vi.fn(async () => {
       await loading
       loaded = true
@@ -300,7 +300,7 @@ it('cancels during load without passing audio to Qwen, then releases the idle wo
   const asr = createQwen3Asr({ paths: () => ({ model: 'local', mmproj: 'local' }), bridge,
     workerPath: () => 'test-worker', detect: async (_, signal) => {
       endpointSignal = signal
-      return { start: 0, end: 16000 }
+      return [{ start: 0, end: 16000 }]
     } })
   const server = asr.server()
   const signal = new AbortController()
@@ -328,7 +328,7 @@ it('does not resurrect the worker when the vault closes before the model starts 
   }
   let model = 'first'
   const asr = createQwen3Asr({ paths: () => ({ model, mmproj: 'local' }), beforeLoad, bridge,
-    workerPath: () => 'test-worker', detect: async () => ({ start: 0, end: 16000 }) })
+    workerPath: () => 'test-worker', detect: async () => [{ start: 0, end: 16000 }] })
   const server = asr.server()
   const read = createTranscriber({ url: server.url, language: () => 'es' })
   const chunk = { track: 'me' as const, startMs: 0, samples: new Float32Array(16000) }

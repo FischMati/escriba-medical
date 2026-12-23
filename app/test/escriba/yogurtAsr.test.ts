@@ -4,6 +4,7 @@ import { qwenServer } from '../../src/escriba/qwenServer'
 import { medicalAsr } from '../../src/escriba/medicalAsr'
 import * as core from '../../src/main/asr/recordingBackend'
 import type { Qwen3TranscribeOpts } from '../../src/escriba/bridge'
+import type { Span } from '../../src/escriba/spokenLanguages'
 
 const samples = Float32Array.from({ length: 32000 }, (_, i) => .15 * Math.sin(i / 5))
 const chunk = { track: 'me' as const, startMs: 700, samples, clearMs: 1500 }
@@ -18,7 +19,7 @@ afterEach(async () => {
 
 it('passes audio, language and preview mode through the native Yogurt request, without leaking an endpoint to a web origin', async () => {
   const infer = vi.fn(async (_: Qwen3TranscribeOpts) => 'Un turno de prueba.')
-  const local = qwenServer(infer, async () => ({ start: 0, end: 32000 }))
+  const local = qwenServer(infer, async () => [{ start: 0, end: 32000 }])
   dispose.push(local.kill)
   const [a, b] = await Promise.all([local.url(), local.url()])
   expect(a).toBe(b)
@@ -39,7 +40,7 @@ it('passes audio, language and preview mode through the native Yogurt request, w
 
 it('distinguishes silence, failed detection and native failure', async () => {
   const infer = vi.fn(async () => 'Inventado')
-  const detect = vi.fn(async (): Promise<false | { start: number; end: number }> => false)
+  const detect = vi.fn(async (): Promise<Span[]> => [])
   const local = qwenServer(infer, detect)
   dispose.push(local.kill)
   const read = createTranscriber({ url: local.url })
@@ -48,7 +49,7 @@ it('distinguishes silence, failed detection and native failure', async () => {
   detect.mockRejectedValueOnce(new Error('VAD'))
   await expect(read(chunk)).rejects.toThrow('500')
   expect(infer).not.toHaveBeenCalled()
-  detect.mockResolvedValueOnce({ start: 0, end: 32000 })
+  detect.mockResolvedValueOnce([{ start: 0, end: 32000 }])
   infer.mockRejectedValueOnce(new Error('worker'))
   await expect(read(chunk)).rejects.toThrow('500')
 })
@@ -59,7 +60,7 @@ it('sends a recorded track through the registered backend, preserves its speaker
   const bypass = vi.fn()
   const infer = vi.fn(async (_: Qwen3TranscribeOpts) => 'Podemos vernos el jueves por la tarde.')
   const warn = vi.fn()
-  const backend = medicalAsr({ savedNames: () => () => 'Participante', server: () => qwenServer(infer, async () => ({ start: 0, end: 32000 })) })
+  const backend = medicalAsr({ savedNames: () => () => 'Participante', server: () => qwenServer(infer, async () => [{ start: 0, end: 32000 }]) })
   core.registerAsrBackend(backend)
   core.hookTranscription({
     modelPath: () => 'local.gguf', send: sent, warn, spoken: () => 'es',
@@ -92,7 +93,7 @@ it('does not retry the same chunk while the native worker is still processing it
   let finish!: (text: string) => void
   const pending = new Promise<string>(resolve => { finish = resolve })
   const infer = vi.fn(() => pending)
-  const server = qwenServer(infer, async () => ({ start: 0, end: samples.length }))
+  const server = qwenServer(infer, async () => [{ start: 0, end: samples.length }])
   dispose.push(server.kill)
   await server.url()
   const read = createTranscriber({ url: server.url, timeoutMs: 250, recover: recoverer(server) })
@@ -105,7 +106,7 @@ it('does not retry the same chunk while the native worker is still processing it
 
 it('uses the speech interval in the original meeting clock and preserves enough audio for quiet edges', async () => {
   const infer = vi.fn(async (_: Qwen3TranscribeOpts) => 'Un ensayo de prueba.')
-  const server = qwenServer(infer, async () => ({ start: 64000, end: 108000 }))
+  const server = qwenServer(infer, async () => [{ start: 64000, end: 108000 }])
   dispose.push(server.kill)
   const read = createTranscriber({ url: server.url, language: () => 'es' })
   const pcm = new Float32Array(14 * 16000)
@@ -124,7 +125,7 @@ it('keeps the resume boundary before an unsuccessful save for the rest of this p
   const sent = vi.fn()
   const warn = vi.fn()
   const infer = vi.fn(async () => 'Primera parte de una prueba de guardado.')
-  core.registerAsrBackend(medicalAsr({ savedNames: () => undefined, server: () => qwenServer(infer, async () => ({ start: 0, end: 32000 })) }))
+  core.registerAsrBackend(medicalAsr({ savedNames: () => undefined, server: () => qwenServer(infer, async () => [{ start: 0, end: 32000 }]) }))
   core.hookTranscription({ modelPath: () => 'local.gguf', send: sent, warn, spoken: () => 'es',
     store: { addSegments: write, updateMeeting: vi.fn() } })
   async function* two() { yield empty; yield samples; yield empty; yield empty; yield samples; yield empty }
@@ -141,7 +142,7 @@ it('retries a transient vault error when removing rows after a failed recognitio
   const lines: import('../../src/main/store').Segment[] = []
   const remove = vi.fn(() => { lines.length = 0 }).mockImplementationOnce(() => { throw new Error('busy') })
   const infer = vi.fn(async () => 'Segunda parte de una prueba de guardado.').mockRejectedValueOnce(new Error('inference'))
-  core.registerAsrBackend(medicalAsr({ savedNames: () => undefined, server: () => qwenServer(infer, async () => ({ start: 0, end: 32000 })) }))
+  core.registerAsrBackend(medicalAsr({ savedNames: () => undefined, server: () => qwenServer(infer, async () => [{ start: 0, end: 32000 }]) }))
   core.hookTranscription({ modelPath: () => 'local.gguf', send: vi.fn(), warn: vi.fn(), spoken: () => 'es',
     store: { addSegments: rows => rows.map(row => {lines.push({...row,id:77});return 77}), updateMeeting: vi.fn(),
       segments: () => lines.slice(), deleteSegments: remove } })
@@ -160,7 +161,7 @@ it('keeps Medical contact filters independent of the vocabulary company list', a
 })
 
 it('rejects a malformed byte rate or block alignment before calling Silero', async () => {
-  const detect = vi.fn(async () => ({ start: 0, end: 1 }))
+  const detect = vi.fn(async () => [{ start: 0, end: 1 }])
   const server = qwenServer(vi.fn(), detect)
   dispose.push(server.kill)
   const url = await server.url()
@@ -183,7 +184,7 @@ it('persists failed cleanup IDs if both immediate attempts fail', async () => {
   const remove = vi.fn(() => { throw new Error('busy') })
   const mark = vi.fn()
   const infer = vi.fn(async () => 'Segunda parte de una prueba de guardado.').mockRejectedValueOnce(new Error('inference'))
-  core.registerAsrBackend(medicalAsr({ savedNames: () => undefined, server: () => qwenServer(infer, async () => ({ start: 0, end: 32000 })) }))
+  core.registerAsrBackend(medicalAsr({ savedNames: () => undefined, server: () => qwenServer(infer, async () => [{ start: 0, end: 32000 }]) }))
   const store = { addSegments: (rows: Omit<import('../../src/main/store').Segment,'id'>[]) => rows.map(row => {lines.push({...row,id:77});return 77}), updateMeeting: vi.fn(),
     segments: () => lines.slice(), deleteSegments: remove, deferAsrCleanup: mark }
   core.hookTranscription({ modelPath: () => 'local.gguf', send: vi.fn(), warn: vi.fn(), spoken: () => 'es', store })
@@ -196,7 +197,7 @@ it('does not ask for another native inference after losing an active connection'
   const { recoverer } = await import('../../src/main/yogurt/server')
   let finish!: (text: string) => void
   const infer = vi.fn(() => new Promise<string>(resolve=>{finish=resolve}))
-  const server = qwenServer(infer,async()=>({start:0,end:32000}))
+  const server = qwenServer(infer,async()=>[{start:0,end:32000}])
   dispose.push(server.kill)
   const used=await server.url()
   const read=createTranscriber({url:server.url,language:()=> 'es'})
@@ -223,7 +224,7 @@ it.each(['Control anual.', 'Se mantiene afebril.', 'Se observaron lesiones.'])(
       const infer = vi.fn(async (_: Qwen3TranscribeOpts) => text)
       const send = vi.fn()
       core.registerAsrBackend(medicalAsr({ savedNames: () => undefined,
-        server: () => qwenServer(infer, async () => ({ start: 0, end: 32000 })) }))
+        server: () => qwenServer(infer, async () => [{ start: 0, end: 32000 }]) }))
       core.hookTranscription({ modelPath: () => 'local.gguf', send, warn: vi.fn(), spoken: () => 'es', store })
       async function* track() { yield empty; yield samples; yield empty }
       expect(await core.transcribeRecorded(meeting.id, { them: track() })).toBe(true)

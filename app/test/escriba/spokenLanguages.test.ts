@@ -1,0 +1,175 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createTranscriber } from '../../src/escriba/medicalReader'
+import { qwenServer } from '../../src/escriba/qwenServer'
+import { follow, pauses, readByLanguage, type Span, type Spoken } from '../../src/escriba/spokenLanguages'
+import type { Qwen3TranscribeOpts, Qwen3TranscriptResult } from '../../src/escriba/bridge'
+
+const S = 16_000
+const dispose: Array<() => void> = []
+afterEach(() => { for (const fn of dispose.splice(0)) fn() })
+
+/** Un audio inventado: cada tramo dice en qué idioma está y con cuánta certeza lo oye el modelo. */
+type Piece = { to: number; language: string; sure?: number }
+/** El modelo lee bien en el idioma del tramo, y duda en cualquier otro. */
+function model(pieces: Piece[]) {
+  const at = (second: number) => pieces.find(p => second < p.to) ?? pieces.at(-1)!
+  const calls: string[] = []
+  const heard = (from: number, to: number) => {
+    const { language, sure = 1 } = at((from + to) / 2 / S)
+    return [{ language, probability: sure }]
+  }
+  return {
+    calls, heard,
+    listen: async (from: number, to: number) => heard(from, to),
+    read: async (from: number, to: number, asked: string) => {
+      calls.push(`${from / S}-${to / S} ${asked}`)
+      const said = at((from + to) / 2 / S), options = asked.split(',')
+      const language = options.includes(said.language) || asked === 'auto' ? said.language : options[0]
+      const logprob = language !== said.language ? -.6 : (said.sure ?? 1) >= .98 ? -.03 : -.4
+      return { text: `${language} ${from / S}-${to / S}`, language, heard: heard(from, to), logprobs: Array(Math.ceil((to - from) / S * 3)).fill(logprob) }
+    },
+  }
+}
+const speech = (...spans: Array<[number, number]>): Span[] => spans.map(([start, end]) => ({ start: start * S, end: end * S }))
+
+describe('dónde se corta un recorte', () => {
+  it('solo en las pausas que separan dos tramos con algo dicho', () => {
+    expect(pauses(speech([0, 3], [3.5, 6]))).toEqual([3.25 * S])
+    // una palabra suelta al principio o al final, y una pausa dentro de la frase
+    expect(pauses(speech([0, .4], [1, 4], [4.05, 6], [7, 7.3]))).toEqual([])
+    expect(pauses([])).toEqual([])
+  })
+
+  it('cambia de idioma cuando se oye otro, no por una palabra dudosa', () => {
+    const piece = (language: string, probability: number, seconds = 2) => ({ heard: [{ language, probability }], seconds })
+    expect(follow([piece('es', 1), piece('en', 1), piece('es', 1)], ['es', 'en'])).toEqual(['es', 'en', 'es'])
+    expect(follow([piece('es', 1), piece('en', .9, .4), piece('es', 1)], ['es', 'en'])).toEqual(['es', 'es', 'es'])
+    expect(follow([piece('zh', 1), piece('none', 1)], ['es', 'en'])).toEqual(['es', 'es'])
+  })
+})
+
+describe('en qué idioma se lee', () => {
+  const meeting = (m: ReturnType<typeof model>, spans: Span[], spoken: Spoken = {}, main: string | undefined = 'es') =>
+    readByLanguage({ start: 0, end: spans.at(-1)!.end, speech: spans, main, spoken, listen: m.listen, read: m.read })
+
+  it('un ruido que suena a otro idioma no corta ni cambia una reunión en español', async () => {
+    const m = model([{ to: 5, language: 'es' }, { to: 8, language: 'zh', sure: .95 }, { to: 14, language: 'es' }])
+    const { parts, spoken } = await meeting(m, speech([0, 4.8], [5.2, 7.8], [8.2, 14]))
+    expect(parts.map(p => p.reading.text)).toEqual(['es 0-14'])
+    expect(m.calls).toEqual(['0-14 es'])
+    expect(spoken).toEqual({})
+  })
+
+  it('aprende el segundo idioma en el mismo recorte y lee cada parte en el suyo', async () => {
+    const m = model([{ to: 4, language: 'es' }, { to: 10, language: 'en' }, { to: 14, language: 'es' }])
+    const { parts, spoken } = await meeting(m, speech([0, 3.8], [4.2, 9.8], [10.2, 14]))
+    expect(parts.map(p => p.reading.text)).toEqual(['es 0-4', 'en 4-10', 'es 10-14'])
+    expect(spoken.en).toBeCloseTo(5.6)
+  })
+
+  it('una frase suelta en otro idioma no alcanza, y se olvida si no se repite', async () => {
+    const english = model([{ to: 3, language: 'en' }]), spanish = model([{ to: 9, language: 'es' }])
+    const first = await meeting(english, speech([0, 3]))
+    expect(first.parts[0].language).toBe('es')
+    expect(first.spoken).toEqual({ en: 3 })
+    const later = await meeting(spanish, speech([0, 9]), first.spoken)
+    expect(later.spoken).toEqual({ en: 1.5 })
+    const again = await meeting(english, speech([0, 3]), first.spoken)
+    expect(again.parts[0].language).toBe('en')
+  })
+
+  it('un recorte sin pausas se lee una sola vez, en el idioma conocido que mejor se oye', async () => {
+    const m = model([{ to: 9, language: 'en' }])
+    const { parts } = await meeting(m, speech([0, 9]), { en: 30 })
+    expect(parts.map(p => p.language)).toEqual(['en'])
+    expect(m.calls).toEqual(['0-9 es,en'])
+  })
+
+  it('una respuesta corta se lee en cada idioma conocido y queda la más segura', async () => {
+    const m = model([{ to: 1, language: 'es' }])
+    m.read = vi.fn(async (_from, _to, language) => ({ text: language, language: language === 'es' ? 'es' : 'en', heard: [{ language: 'en', probability: .9 }], logprobs: [language === 'es' ? -.05 : -.5] }))
+    const { parts } = await meeting(m, speech([0, 1]), { en: 30 })
+    expect(parts.map(p => p.reading.text)).toEqual(['es'])
+  })
+
+  it('si el modelo se queda repitiendo, lee tramo por tramo', async () => {
+    const m = model([{ to: 9, language: 'es' }])
+    const read = m.read
+    m.read = async (from, to, language) => ({ ...await read(from, to, language), looped: to - from > 6 * S })
+    const { parts } = await meeting(m, speech([0, 4], [5, 9]))
+    expect(parts.map(p => p.reading.text)).toEqual(['es 0-4.5', 'es 4.5-9'])
+  })
+
+  it('sin idioma elegido sigue al que se oye', async () => {
+    const m = model([{ to: 7, language: 'pt' }])
+    const { parts, spoken } = await readByLanguage({ start: 0, end: 7 * S, speech: speech([0, 7]), spoken: {}, listen: m.listen, read: m.read })
+    expect(parts.map(p => p.language)).toEqual(['pt'])
+    expect(spoken).toEqual({ pt: 7 })
+  })
+})
+
+describe('durante una reunión', () => {
+  /** Qwen por la conexión local de siempre, con el lector que usa Medical y un Whisper de respaldo inventado. */
+  function connect(pieces: Piece[], spans: Span[]) {
+    const m = model(pieces)
+    let offset = 0
+    const infer = vi.fn(async ({ pcm, language, maxTokens }: Qwen3TranscribeOpts): Promise<Qwen3TranscriptResult> => {
+      // el valor de cada muestra es el segundo al que pertenece
+      const from = Math.round(pcm[0] * 100) * S, to = from + pcm.length
+      if (!maxTokens) return { text: '', language: '', heard: m.heard(from, to), elapsedMs: 1, audioMs: 1 }
+      const r = await m.read(from, to, language!)
+      return { ...r, text: r.language, pieces: [r.language, ...r.logprobs.slice(1).map(() => '')], looped: false, elapsedMs: 1, audioMs: 1 }
+    })
+    const server = qwenServer(infer, async () => spans)
+    dispose.push(server.kill)
+    const whisper = vi.fn(async (_: FormData) => Response.json({ segments: [{ start: 0, end: 1, text: ' Otra lectura.', avg_logprob: -.1 }] }))
+    const onLanguage = vi.fn()
+    const meeting = () => createTranscriber({
+      url: async () => 'http://127.0.0.1:1', parakeet: { url: server.url }, language: () => 'es', onLanguage,
+      fetchFn: async (url, init) => String(url).startsWith('http://127.0.0.1:1/') ? whisper(init!.body as FormData) : fetch(url, init),
+    })
+    const chunk = (track: 'me' | 'them') => {
+      const seconds = pieces.at(-1)!.to
+      return { track, startMs: offset += 20_000, clearMs: seconds * 900, samples: Float32Array.from({ length: seconds * S }, (_, i) => Math.floor(i / S) / 100) }
+    }
+    return { meeting, chunk, infer, whisper, onLanguage }
+  }
+
+  it('cada parte lleva sus tiempos, lo aprendido vale para los dos lados y otra reunión empieza de cero', async () => {
+    const { meeting, chunk, infer, onLanguage } = connect([{ to: 6, language: 'en' }, { to: 12, language: 'es' }], speech([0, 5], [7, 12]))
+    const read = meeting()
+    const lines = await read(chunk('them'))
+    expect(lines).toEqual([
+      { track: 'them', startMs: 20_000, endMs: 25_000, text: 'en' },
+      { track: 'them', startMs: 27_000, endMs: 32_000, text: 'es' },
+    ])
+    expect(onLanguage).toHaveBeenCalledWith('them', 'english', 0, true)
+    infer.mockClear()
+    await read(chunk('me'), { partial: true })
+    expect(infer.mock.calls.map(([c]) => [c.language, c.maxTokens])).toEqual([['es,en', 192]])
+    infer.mockClear()
+    await meeting()(chunk('me'), { partial: true })
+    expect(infer.mock.calls.map(([c]) => c.language)).toEqual(['es'])
+  })
+
+  it('conserva los tiempos por palabra que da Whisper', async () => {
+    const { meeting, chunk, infer, whisper } = connect([{ to: 9, language: 'es' }], speech([0, 9]))
+    const words = [{ word: ' Otra', start: 0, end: .5 }, { word: ' lectura.', start: .5, end: 1 }]
+    whisper.mockResolvedValue(Response.json({ segments: [{ start: 0, end: 1, text: ' Otra lectura.', words }] }))
+    infer.mockRejectedValue(Error('sin motor'))
+    const [line, ...rest] = await meeting()(chunk('them'))
+    expect(rest).toEqual([])
+    expect(line).toMatchObject({ text: 'Otra lectura.', words: [{ text: ' Otra' }, { text: ' lectura.' }] })
+  })
+
+  it('Whisper relee lo dudoso en el idioma en que se dijo', async () => {
+    const { meeting, chunk, infer, whisper } = connect([{ to: 9, language: 'en' }], speech([0, 9]))
+    const read = meeting()
+    await read(chunk('them'))
+    expect(whisper).not.toHaveBeenCalled()
+    const sure = infer.getMockImplementation()!
+    infer.mockImplementation(async input => { const r = await sure(input); return { ...r, logprobs: r.logprobs?.map(() => -.5) } })
+    await read(chunk('them'))
+    expect(whisper.mock.calls.map(([body]) => body.get('language'))).toEqual(['en'])
+  })
+})

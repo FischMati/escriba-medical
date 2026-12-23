@@ -23,7 +23,7 @@ const result = { text: 'No puedo.', pieces: ['No', ' puedo', '.'], logprobs: [-.
 
 function connected() {
   const infer = vi.fn(async (_: Qwen3TranscribeOpts) => result)
-  const server = qwenServer(infer, async wav => ({ start: 0, end: (wav.length - 44) / 2 }))
+  const server = qwenServer(infer, async wav => [{ start: 0, end: (wav.length - 44) / 2 }])
   dispose.push(server.kill)
   const speech = medicalSpeech({ qwen3Paths: paths, backup: () => ready, wantWhisper() {} }, { server: () => server })
   const primary = speech.server(speech.routes.parakeet()!.model)
