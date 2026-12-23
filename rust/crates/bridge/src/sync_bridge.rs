@@ -64,13 +64,13 @@ fn relay_client() -> &'static RelayClient {
     CLIENT.get_or_init(RelayClient::new)
 }
 
-fn contact_json(v: &UnlockedVault, c: Contact) -> Value {
+pub fn contact_json(v: &UnlockedVault, c: &Contact) -> Value {
     json!({
         "id": c.id,
         "displayName": c.display_name,
         "status": c.status,
         "verified": c.verified,
-        "safetyNumber": v.safety_number(&c),
+        "safetyNumber": v.safety_number(c),
     })
 }
 
@@ -128,16 +128,6 @@ pub fn save_settings(sync_enabled: Option<bool>, relay_url: Option<String>) -> R
     })
 }
 
-pub fn contacts_list() -> Result<Vec<Value>, String> {
-    with_vault(|s| Ok(s.vault.contacts()?.into_iter().map(|c| contact_json(&s.vault, c)).collect()))
-}
-
-pub fn invites_list() -> Result<Vec<Value>, String> {
-    with_vault(|s| {
-        Ok(s.vault.invites()?.into_iter().map(|i| json!({ "inviteId": i.invite_id, "label": i.label })).collect())
-    })
-}
-
 pub async fn invite_create(label: Option<String>) -> Result<(String, String), String> {
     let settings = get_settings()?;
     let created = with_vault(|s| Ok(s.vault.create_invite(&settings.relay_url, label)?))?;
@@ -149,10 +139,6 @@ pub async fn invite_create(label: Option<String>) -> Result<(String, String), St
         return Err(e.to_string());
     }
     Ok((created.invite_id, created.display_code))
-}
-
-pub fn invite_code(invite_id: &str) -> Result<String, String> {
-    with_vault(|s| Ok(s.vault.invite_code(invite_id)?.ok_or("La invitación ya no está disponible")?))
 }
 
 pub async fn invite_cancel(invite_id: String) -> Result<bool, String> {
@@ -175,23 +161,7 @@ pub async fn invite_join(code: String) -> Result<Value, String> {
     let offer = secrets.open_offer(&sealed)?;
     with_vault(|s| {
         let c = s.vault.accept_offer(&secrets, &offer, &settings.relay_url)?;
-        Ok(contact_json(&s.vault, c))
-    })
-}
-
-pub fn contact_verify(id: &str, verified: bool) -> Result<Value, String> {
-    let uid = Uuid::parse_str(id).map_err(|_| "ID de contacto inválido")?;
-    with_vault(|s| {
-        let c = s.vault.set_contact_verified(&uid, verified)?;
-        Ok(contact_json(&s.vault, c))
-    })
-}
-
-pub fn contact_delete(id: &str) -> Result<bool, String> {
-    let uid = Uuid::parse_str(id).map_err(|_| "ID de contacto inválido")?;
-    with_vault(|s| {
-        s.vault.delete_contact(&uid)?;
-        Ok(true)
+        Ok(contact_json(&s.vault, &c))
     })
 }
 
@@ -335,14 +305,6 @@ pub fn live_transcript(
     })
 }
 
-pub fn open_live_ids() -> Result<Vec<String>, String> {
-    with_vault(|s| {
-        Ok(s.vault.meetings()?.into_iter()
-            .filter(|m| s.vault.is_mine(m) && m.status == MeetingStatus::Recording)
-            .map(|m| m.id.to_string()).collect())
-    })
-}
-
 /// Espeja una sesión de `yogurt.db` en `vault.db` (mismo UUID, firma Ed25519 en segmentos)
 /// y opcionalmente la comparte con los contactos activos indicados (incluyendo resumen si existe).
 pub fn mirror_and_share_meeting(
@@ -416,12 +378,6 @@ pub fn sync_update_shared_meeting(
     })
 }
 
-pub fn request_title(id: &str, contact: &str, previous: &str, title: &str) -> Result<(), String> {
-    let id = Uuid::parse_str(id).map_err(|_| "Sesión inválida")?;
-    let contact = Uuid::parse_str(contact).map_err(|_| "Contacto inválido")?;
-    with_vault(|s| Ok(s.vault.request_meeting_title(&id, contact, previous, title)?))
-}
-
 /// Corrige turnos sin tocar el texto firmado, las voces no seleccionadas ni el audio.
 pub fn edit_speakers(
     meeting_id: &str,
@@ -492,27 +448,6 @@ pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<Val
             "pendingSplitRequest": pending,
             "segments": segments,
         })))
-    })
-}
-
-pub fn division_split(meeting_id: &str, seq: u32) -> Result<String, String> {
-    let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido")?;
-    with_vault(|s| Ok(s.vault.split_meeting(&uid, seq)?.to_string()))
-}
-
-pub fn division_request_split(meeting_id: &str, seq: u32) -> Result<bool, String> {
-    let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido")?;
-    with_vault(|s| {
-        s.vault.request_meeting_split(&uid, seq)?;
-        Ok(true)
-    })
-}
-
-pub fn division_dismiss_split(meeting_id: &str, seq: u32) -> Result<bool, String> {
-    let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido")?;
-    with_vault(|s| {
-        s.vault.dismiss_split(&uid, seq)?;
-        Ok(true)
     })
 }
 
