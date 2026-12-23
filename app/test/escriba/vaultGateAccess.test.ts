@@ -309,24 +309,38 @@ it('al bloquear el equipo cierra y espera al sistema para reabrir sin pedir la c
   expectNoStorage()
 })
 
-it.each<[string, boolean, (window: { sender: unknown; closed: boolean }) => unknown]>([
-  ['toca «Empezar» o se recarga', true, window => handlers.get('escriba:vault:status')!(window)],
-  ['toca «Empezar» o se recarga', false, window => handlers.get('escriba:vault:status')!(window)],
-  ['se cierra', true, window => { window.closed = true }],
-  ['se cierra', false, window => { window.closed = true }],
-])('no cierra la bóveda mientras se ve el código de recuperación, hasta que la ventana %s (recordar: %s)', async (_, remember, leave) => {
+it.each([
+  // Quince segundos después: sin recordar, «Empezar» vuelve a contar los quince minutos.
+  ['toca «Empezar» o se recarga', true, false],
+  ['toca «Empezar» o se recarga', false, true],
+  ['deja de funcionar', true, false],
+  ['deja de funcionar', false, false],
+] as const)('no cierra la bóveda mientras se ve el código de recuperación, hasta que la ventana %s (recordar: %s)', async (how, remember, stillOpen) => {
   const gate = makeGate(false)
-  const window = { closed: false, sender: { isDestroyed: (): boolean => window.closed } }
-  await handlers.get('escriba:vault:create')!(window, { displayName: 'Demo', passphrase: 'fictional', remember })
-  vi.mocked(powerMonitor.getSystemIdleState).mockReturnValue('locked')
+  const sender = { isDestroyed: () => false, isCrashed: () => false }
+  await handlers.get('escriba:vault:create')!({ sender }, { displayName: 'Demo', passphrase: 'fictional', remember })
   powerMonitor.emit('lock-screen')
   gate.markReady()
   powerMonitor.emit('lock-screen')
   await vi.advanceTimersByTimeAsync(60 * 60_000)
   expect(gate.isVaultActive()).toBe(true)
 
-  await leave(window)
-  await vi.advanceTimersByTimeAsync(15 * 60_000 + 15_000)
+  if (how === 'deja de funcionar') sender.isCrashed = () => true
+  else await handlers.get('escriba:vault:status')!({ sender })
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(gate.isVaultActive()).toBe(stillOpen)
+  await vi.advanceTimersByTimeAsync(15 * 60_000)
+  expect(gate.isVaultActive()).toBe(false)
+})
+
+it('si la ventana se recarga mientras se crea la bóveda, no espera un código que no se va a ver', async () => {
+  const gate = makeGate(false)
+  const event = { sender: { isDestroyed: () => false, isCrashed: () => false } }
+  const creating = handlers.get('escriba:vault:create')!(event, { displayName: 'Demo', passphrase: 'fictional' })
+  await handlers.get('escriba:vault:status')!(event)
+  await creating
+  expect(gate.isVaultActive()).toBe(true)
+  await vi.advanceTimersByTimeAsync(15 * 60_000)
   expect(gate.isVaultActive()).toBe(false)
 })
 

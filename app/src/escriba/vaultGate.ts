@@ -46,7 +46,7 @@ export function createVaultGate(
   let screenLocked = false
   /** La ventana que muestra el código de recuperación. Se ve una sola vez: mientras siga ahí, la bóveda no se cierra sola. */
   let codeWindow: WebContents | undefined
-  const showingCode = () => !!codeWindow && !codeWindow.isDestroyed()
+  const showingCode = () => !!codeWindow && !codeWindow.isDestroyed() && !codeWindow.isCrashed()
   const deviceState = () => {
     if (screenLocked) return 'locked'
     try { return powerMonitor.getSystemIdleState(Math.max(1, Math.ceil(autoLockMs() / 1000))) }
@@ -202,9 +202,9 @@ export function createVaultGate(
       open(async () => {
         if (getStatus().exists) throw new Error('La bóveda ya existe.')
         saved.forget()
-        const created = await bridgeLoader().vaultCreate(userDataDir(), args.displayName, args.passphrase)
+        // Antes de crearla: si la ventana se recarga mientras tanto, el código no se llega a ver.
         codeWindow = event.sender
-        return created
+        return bridgeLoader().vaultCreate(userDataDir(), args.displayName, args.passphrase)
       }, args.remember === true ? args.passphrase : undefined))
     ipcMain.handle('escriba:vault:unlock', (_e, args: { passphrase: string; remember?: boolean }) =>
       open(() => unlock(args.passphrase), args.remember === true ? args.passphrase : undefined))
