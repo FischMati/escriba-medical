@@ -603,8 +603,6 @@ export class Store {
         if(s.hidden)this.db.prepare("INSERT INTO segments_fts(segments_fts,rowid,text) VALUES ('delete',?,?)").run(result.lastInsertRowid,s.text)
       }
       this.clearTranscriptionDraft(id)
-      // A replacement can keep the same line count, text length and timestamps.
-      this.db.prepare("UPDATE library_sources SET signature='' WHERE meeting_id=?").run(id)
       this.updateMeeting(id,{transcriptionAgain:false,transcriptionPending:false,transcriptionDeferred:false,transcriptionState:'done'})
       this.db.exec('COMMIT')
     } catch(error) { this.db.exec('ROLLBACK'); throw error }

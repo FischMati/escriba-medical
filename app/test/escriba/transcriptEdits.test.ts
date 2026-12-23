@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { loadEscribaBridge } from '../../src/escriba/bridge'
 import { registerEscribaIpc } from '../../src/escriba/syncBridge'
+import { createIndexer } from '../../src/main/library/indexer'
+import { Library } from '../../src/main/library/store'
 import { openStore } from '../../src/main/store'
 
 const { handlers } = vi.hoisted(() => ({ handlers: new Map<string, (event: unknown, arg: unknown) => any>() }))
@@ -34,7 +36,7 @@ async function session() {
     const { revision } = await call('review')
     const signed = bridge.vaultExportLegacySessions([id], true)[0].segments.find(s => !s.hidden && s.text.includes(before))!
     const local = store.segments(id).find(s => s.text === signed.text)!
-    ipc.correctText(id, revision, { ...signed, localId: local.id }, signed.text.replace(before, after), [])
+    ipc.correctText(id, revision, { ...signed, localId: local.id }, signed.text.replace(before, after), [0])
   }
   const readAgain = (...lines: ReturnType<typeof line>[]) => {
     store.beginTranscriptionReplacement(id)
@@ -54,6 +56,37 @@ it('avisa que hay palabras corregidas hasta que se vuelve a transcribir', async 
   expect(await corrected()).toBe(true)
   s.readAgain(s.line(1000, 'Toma 25 mg por la noche.'))
   expect(await corrected()).toBe(false)
+})
+
+it('«Preguntar» lee la corrección aunque tenga la misma cantidad de letras', async () => {
+  const s = await session()
+  const library = new Library(s.store.db)
+  const indexer = createIndexer({
+    store: s.store, library, embedder: { ready: () => false } as never,
+    queue: { enqueue: (job: (signal: AbortSignal) => unknown) => Promise.resolve(job(new AbortController().signal)) } as never,
+  })
+  const asked = async () => {
+    await indexer.schedule()
+    expect(library.stale()).toEqual([])
+    return library.chunksOf(s.id).map(c => `${c.speakers.join()}: ${c.text}`).join()
+  }
+  const name = async (voice: string) => {
+    const { revision, rows } = await s.call('review')
+    await s.call('turns', { id: s.id, revision, edits: Object.fromEntries(rows.map((row: { seq: number }) => [row.seq, voice])) })
+  }
+  await name('Paula')
+  expect(await asked()).toContain('50 mg')
+
+  await s.correct('50 mg', '25 mg')
+  expect(await asked()).toContain('25 mg')
+
+  await name('Marta')
+  expect(await asked()).toMatch(/^Marta: /)
+
+  // a received session, whose lines are replaced by the ones its owner corrected
+  s.store.deleteSegments(s.store.segments(s.id).map(row => row.id))
+  s.store.addSegments([s.line(1000, 'Toma 75 mg por noche.'), s.line(6000, 'Seguimos igual.')].map(row => ({ ...row, speaker: 'Marta' })))
+  expect(await asked()).toContain('75 mg')
 })
 
 it('la relectura automática no toca una sesión con palabras corregidas', () => {
