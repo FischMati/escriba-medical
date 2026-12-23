@@ -198,13 +198,10 @@ fn timestamp(ms: u64) -> String {
 }
 
 /// Pregunta al modelo guardada por la app anterior: solo se lee para borrarla con su sesión.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct ChatTurn {
     pub id: Uuid,
     pub meeting_id: Uuid,
-    pub question: String,
-    pub answer: String,
-    pub at: i64,
 }
 
 /// Invitación pendiente creada por este dispositivo.

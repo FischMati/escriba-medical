@@ -1793,8 +1793,9 @@ mod tests {
         v.end_meeting(&id).unwrap();
         let voices = [1, 2].map(|number| VoiceProfile { number, center: vec![1.0], anchor: vec![], hits: 4, weight: 4 });
         v.put("voice-profiles", &id.to_string(), &voices).unwrap();
-        let turn = ChatTurn { id: Uuid::new_v4(), meeting_id: id, question: "¿Quién?".into(), answer: "Clara".into(), at: 1 };
-        v.put("chat", &turn.id.to_string(), &turn).unwrap();
+        let turn = Uuid::new_v4();
+        let chat = serde_json::json!({ "id": turn, "meeting_id": id, "question": "¿Quién?", "answer": "Clara", "at": 1 });
+        v.put("chat", &turn.to_string(), &chat).unwrap();
 
         let child = v.split_meeting(&id, 1).unwrap();
         let kept = |id: Uuid| v.get::<Vec<VoiceProfile>>("voice-profiles", &id.to_string()).unwrap().unwrap();
