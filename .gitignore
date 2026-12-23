@@ -135,6 +135,7 @@ CLAUDE.md
 /app/src/main/crashPolicy.ts
 /app/src/main/detect.ts
 /app/src/main/detectSignals.ts
+/app/src/main/disabledSurfaces.ts
 /app/src/main/displayNotch.ts
 /app/src/main/fakeCapture.ts
 /app/src/main/float.ts
@@ -208,6 +209,7 @@ CLAUDE.md
 /app/test/crashPolicy.test.ts
 /app/test/detect.test.ts
 /app/test/detectSignals.test.ts
+/app/test/disabledSurfaces.test.ts
 /app/test/displayNotch.test.ts
 /app/test/echo.test.ts
 /app/test/echoDetect.test.ts
