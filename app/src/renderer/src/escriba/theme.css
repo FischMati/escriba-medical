@@ -50,76 +50,6 @@
   --widget-line: #39434a;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]),
-  :root:not(.widget):not([data-theme="light"]) {
-    --escriba-papel: #15191d;
-    --escriba-hoja: #1d2227;
-    --escriba-tinta: #eaf1f4;
-    --escriba-grafito: #acbac4;
-    --escriba-linea: #39434a;
-    --escriba-linea-fuerte: #4b5863;
-    --escriba-sello: #b1cfe3;
-    --escriba-sello-hover: #c5ddf0;
-    --escriba-sello-tenue: #2a3b46;
-    --escriba-lacre: #f2a79c;
-    --escriba-lacre-tenue: #442f2d;
-    --escriba-ambar: #e0c184;
-    --escriba-ambar-tenue: #413826;
-
-    --bg: #15191d;
-    --chrome: #191e23;
-    --card: #1d2227;
-    --float: #1d2227;
-    --ink: #eaf1f4;
-    --heading: #eaf1f4;
-    --muted: #acbac4;
-    --written: #d0dce4;
-    --line: #39434a;
-    --control: #252c32;
-    --control-hover: #29323a;
-    --control-pressed: #313c46;
-    --selected: #2a3b46;
-    --row-hover: rgba(234, 241, 244, 0.05);
-    --primary: #b1cfe3;
-    --primary-hover: #c5ddf0;
-    --primary-ink: #15191d;
-    --accent: #b1cfe3;
-    --accent-soft: #2a3b46;
-    --focus: #b1cfe3;
-    --playback-bg: #2a3b46;
-    --status-live: #94d3b8;
-    --danger: #f2a79c;
-    --danger-ink: #1d2227;
-    --danger-soft: #442f2d;
-    --danger-control-ink: #ffbcaf;
-    --scrim: rgba(2, 6, 4, 0.66);
-    --shadow: 0 18px 48px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.28);
-    --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.22);
-    --pill: #1d2227;
-    --pill-ink: #eaf1f4;
-    --pill-accent: #b1cfe3;
-    --widget-line: #39434a;
-  }
-
-  .workspace {
-    --chrome-glass: var(--chrome);
-    --sidebar-field: #252c32;
-    --sidebar-field-edge: #39434a;
-    --sidebar-selected: #2a3b46;
-  }
-
-  .mac-launch[data-active] {
-    background: var(--bg);
-  }
-
-  .ob {
-    --ob-stage-bg: radial-gradient(90% 70% at 50% 40%, #1d2227 0%, #181d22 52%, #15191d 100%);
-    --ob-stage-line: #39434a;
-  }
-}
-
-.dark,
 :root[data-theme="dark"],
 :root[data-theme="dark"]:not(.widget) {
   color-scheme: dark;
@@ -216,7 +146,6 @@ html.widget,
   border-radius: 12px;
   background: var(--escriba-hoja);
   border: 1px solid var(--escriba-linea);
-
 }
 
 .escriba-gate-brand {
@@ -267,9 +196,7 @@ html.widget,
 }
 
 .medical-inputs input,
-.escriba-field input,
-.escriba-field select,
-.escriba-field textarea {
+.escriba-field input {
   width: 100%;
   padding: 9px 11px;
   border-radius: 7px;
@@ -281,8 +208,7 @@ html.widget,
 }
 
 .medical-inputs input:focus,
-.escriba-field input:focus,
-.escriba-field select:focus {
+.escriba-field input:focus {
   border-color: var(--escriba-sello);
   box-shadow: 0 0 0 2px var(--escriba-sello-tenue);
 }
@@ -428,7 +354,7 @@ html.widget,
   gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -480,8 +406,6 @@ html.widget,
 .medical-panel h2 { font-size: 20px; font-weight: 600; letter-spacing: -.025em; }
 .medical-panel h3 { font-weight: 550; }
 .medical-panel .escriba-row { flex-wrap: wrap; }
-.medical-panel .escriba-row > p { flex: 1 1 220px; }
-.medical-panel .escriba-chip { font-size: 12px; }
 .medical-section { padding-top: 16px; border-top: 1px solid var(--line); }
 .medical-section summary { cursor: pointer; font-size: 13px; font-weight: 500; }
 .medical-section summary span { float: right; color: var(--muted); font-weight: 400; }
@@ -491,8 +415,6 @@ html.widget,
 .medical-passwords button { grid-column: 1/-1; justify-self: end; }
 .escriba-list-item { padding: 12px; border-radius: 8px; background: var(--bg); }
 .escriba-modal .escriba-btn-sm { padding: 7px 11px; font-size: 13px; }
-.escriba-modal .escriba-btn-danger { border-color: transparent; }
-.escriba-modal .escriba-btn-danger:hover { background: var(--danger-soft); }
 .escriba-modal :is(button, summary):focus-visible,
 .escriba-gate :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .escriba-check input { accent-color: var(--accent); }
