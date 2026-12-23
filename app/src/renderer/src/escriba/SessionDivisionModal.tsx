@@ -3,16 +3,10 @@ import { MedicalDialog } from './MedicalDialog'
 import { cleanError, Messages, useAction } from './MedicalTools'
 import { useCallback, useEffect, useState } from 'react'
 import type { EscribaDivisionInfo } from '../../../escriba/preload'
+import { clock } from '../../../shared/transcript'
 
-function fmtTs(ms: number): string {
-  const s = Math.floor(ms / 1000)
-  const h = Math.floor(s / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  const sec = s % 60
-  return h > 0
-    ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
-    : `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
-}
+/** Los minutos van siempre con dos cifras. */
+const fmtTs = (ms: number) => clock(ms).padStart(5, '0')
 
 function pendingCut(status: string) {
   if (status === 'unavailable') return 'No se pudo aplicar el corte. Elegí otro punto.'
