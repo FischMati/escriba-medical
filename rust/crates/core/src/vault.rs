@@ -414,7 +414,7 @@ impl UnlockedVault {
 
     pub fn contacts(&self) -> Result<Vec<Contact>> {
         let mut v: Vec<Contact> = self.list("contact")?;
-        v.sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
+        v.sort_by_key(|c| c.display_name.to_lowercase());
         Ok(v)
     }
 
