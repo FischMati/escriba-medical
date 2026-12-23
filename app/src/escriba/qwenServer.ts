@@ -10,13 +10,11 @@ import { requestTimeoutMs, wavBytes } from '../main/yogurt/transcribe'
 import { LIVE_CPU_RTF, type WhisperServer } from '../main/yogurt/server'
 import type { ParakeetToken } from '../main/yogurt/parakeet'
 import { workerBinaryPath, type Qwen3TranscriptResult, type Qwen3TranscribeOpts } from './bridge'
-import { knownLanguages, readByLanguage, type Clip, type Part, type Span, type Spoken } from './spokenLanguages'
+import { knownLanguages, readByLanguage, type Clip, type Part, type Readings, type Span, type Spoken } from './spokenLanguages'
 
 type Infer = (input: Qwen3TranscribeOpts, signal: AbortSignal) => Promise<Qwen3TranscriptResult>
 /** where there is voice, in samples. Nowhere: silence */
 type Detect = (wav: Buffer, signal: AbortSignal) => Promise<Span[]>
-type Written = Part<Qwen3TranscriptResult>
-type Readings = { parts: Written[]; spoken: Spoken }
 const maxBody = 2 * 1024 * 1024
 /** Work per second of speech, lately, over which there is no time to look for a second language inside each phrase. */
 const HURRY = 0.5
@@ -80,28 +78,27 @@ export function qwenTokens(result: Qwen3TranscriptResult, start: number, end: nu
   })
 }
 
-const speechIn = (part: Span, speech: Span[]) => speech.filter(s => s.end > part.start && s.start < part.end)
-
-/** Qwen gives no times. Each part has those of its first and last speech, in seconds. */
-function timesOf(part: Span, speech: Span[]): { start: number; end: number } {
-  const inside = speechIn(part, speech)
-  return { start: Math.max(part.start, inside[0].start) / 16000, end: Math.min(part.end, inside.at(-1)!.end) / 16000 }
+/** Qwen gives no times. Each part has those of its first and last speech. */
+function saidIn(parts: Part[], speech: Span[]): Part[] {
+  return parts.flatMap(({ start, end, reading }) => {
+    const inside = speech.filter(s => s.end > start && s.start < end)
+    // Where the detector or the model itself hears no speech, what it writes is made up.
+    if (!reading.text || reading.heard[0]?.language === 'none' || !inside.length) return []
+    return [{ start: Math.max(start, inside[0].start), end: Math.min(end, inside.at(-1)!.end), reading }]
+  })
 }
 
 /** the parts as whisper-server would answer them. Yogurt starts a word at a leading space */
-const segmentsOf = (parts: Written[], speech: Span[]) =>
-  parts.map(part => ({ ...timesOf(part, speech), text: ' ' + part.reading.text }))
+const segmentsOf = (parts: Part[]) =>
+  parts.map(({ start, end, reading }) => ({ start: start / 16000, end: end / 16000, text: ' ' + reading.text }))
 
 /** the parts as parakeet-server would answer them */
-function tokensOf(parts: Written[], speech: Span[]): ParakeetToken[] {
-  const tokens: ParakeetToken[] = []
-  for (const part of parts) {
-    const { start, end } = timesOf(part, speech), said = qwenTokens(part.reading, start, end)
+function tokensOf(parts: Part[]): ParakeetToken[] {
+  return parts.flatMap(({ start, end, reading }) => {
+    const tokens = qwenTokens(reading, start / 16000, end / 16000)
     // Cut short for repeating itself: the rest is missing, so Whisper reads it again.
-    if (part.reading.looped) for (const token of said) token.logprob = -1
-    tokens.push(...said)
-  }
-  return tokens
+    return reading.looped ? tokens.map(token => ({ ...token, logprob: -1 })) : tokens
+  })
 }
 
 /** Only this process knows the path, and all it sends there is chunks of audio. */
@@ -125,12 +122,12 @@ export function qwenServer(infer: Infer, detect: Detect = detectSpeech, cpu = ()
   const average = () => ratios.reduce((n, value) => n + value, 0) / ratios.length
 
   /** A quick look, or a slow computer: one reading, in the best heard of the languages of this meeting. */
-  async function readAtOnce({ start, end, main, spoken, read }: Clip<Qwen3TranscriptResult>): Promise<Readings> {
-    const language = knownLanguages(spoken, main).join(',') || 'auto'
-    return { parts: [{ start, end, language, reading: await read(start, end, language) }], spoken }
+  async function readAtOnce({ start, end, main, spoken, read }: Clip): Promise<Readings> {
+    const reading = await read(start, end, knownLanguages(spoken, main).join(',') || 'auto')
+    return { parts: [{ start, end, reading }], spoken }
   }
 
-  async function readEachLanguage(clip: Clip<Qwen3TranscriptResult>): Promise<Readings> {
+  async function readEachLanguage(clip: Clip): Promise<Readings> {
     const began = performance.now()
     const readings = await readByLanguage({ ...clip, hurry: pace > HURRY })
     pace = (pace + (performance.now() - began) / ((clip.end - clip.start) / 16)) / 2
@@ -151,9 +148,7 @@ export function qwenServer(infer: Infer, detect: Detect = detectSpeech, cpu = ()
     const listen = async (from: number, to: number) => (await read(from, to, 'auto', 0)).heard
     const clip = { start, end, pcm: samples.subarray(start, end), speech, main, spoken: before, read, listen }
     const { parts, spoken } = await (partial || cpu() ? readAtOnce(clip) : readEachLanguage(clip))
-    // Where the detector or the model itself hears no speech, what it writes is made up.
-    const said = parts.filter(part => part.reading.text && part.reading.heard[0]?.language !== 'none' && speechIn(part, speech).length)
-    return { parts: said, spoken }
+    return { parts: saidIn(parts, speech), spoken }
   }
 
   /** a chunk as whisper-server or parakeet-server would answer it, and what medicalReader.ts wants to know besides */
@@ -161,8 +156,8 @@ export function qwenServer(infer: Infer, detect: Detect = detectSpeech, cpu = ()
     const wav = Buffer.from(await (form.get('file') as File).arrayBuffer()), samples = samplesOf(wav)
     const speech = samples.length ? await detect(wav, signal) : []
     const { parts, spoken } = await transcribe(samples, speech, form, signal)
-    const said = form.has('response_format') ? { segments: segmentsOf(parts, speech) }
-      : { text: parts.map(part => part.reading.text).join(' '), tokens: tokensOf(parts, speech) }
+    const said = form.has('response_format') ? { segments: segmentsOf(parts) }
+      : { text: parts.map(part => part.reading.text).join(' '), tokens: tokensOf(parts) }
     return { ...said, spoken, languages: [...new Set(parts.map(part => part.reading.language))] }
   }
 

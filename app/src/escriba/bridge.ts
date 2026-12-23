@@ -2,13 +2,6 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
-export type Qwen3LoadOpts = {
-  workerPath: string
-  modelPath: string
-  mmprojPath: string
-  gpu: boolean
-}
-
 export type Qwen3ReadyInfo = {
   gpu: boolean
   model: string
@@ -42,21 +35,9 @@ export type Qwen3TranscriptResult = {
   audioMs: number
 }
 
-export type Qwen3Status = {
-  loaded: boolean
-  sandboxed?: boolean | null
-  pid?: number | null
-  model?: string | null
-}
-
-export type SqlRunResult = {
-  changes: number
-  lastInsertRowid: number
-}
-
 export type NativeSqlCipherDb = {
   exec(sql: string): void
-  runQuery(sql: string, params: unknown[]): SqlRunResult
+  runQuery(sql: string, params: unknown[]): { changes: number; lastInsertRowid: number }
   getQuery(sql: string, params: unknown[]): Record<string, unknown> | null | undefined
   allQuery(sql: string, params: unknown[]): Record<string, unknown>[]
   snapshotTo(destPath: string): void
@@ -147,11 +128,6 @@ export type SyncStatusDto = {
 /** previous: el título anterior, en `titleUpdated`. */
 export type SyncEvent = { kind: string; meetingId?: string; previous?: string }
 
-export type SyncTickResult = {
-  status: SyncStatusDto
-  events: SyncEvent[]
-}
-
 export type DivisionSegmentDto = {
   seq: number
   startMs: number
@@ -174,10 +150,10 @@ export type DivisionInfoDto = {
 
 export type EscribaNativeBridge = {
   SqlCipherDb: new (path: string, keyHex: string, readOnly?: boolean) => NativeSqlCipherDb
-  qwen3AsrLoad(opts: Qwen3LoadOpts): Promise<Qwen3ReadyInfo>
+  qwen3AsrLoad(opts: { workerPath: string; modelPath: string; mmprojPath: string; gpu: boolean }): Promise<Qwen3ReadyInfo>
   qwen3AsrTranscribe(opts: Qwen3TranscribeOpts): Promise<Qwen3TranscriptResult>
   qwen3AsrUnload(): Promise<boolean>
-  qwen3AsrStatus(): Qwen3Status
+  qwen3AsrStatus(): { loaded: boolean; sandboxed?: boolean | null; pid?: number | null; model?: string | null }
   vaultStatus(dataDir: string, legacyDir?: string | null): VaultStatusInfo
   vaultCreate(dataDir: string, displayName: string, passphrase: string): Promise<{ recoveryCode: string; profile: VaultProfile }>
   vaultUnlock(dataDir: string, passphrase: string, legacyDir?: string | null): Promise<{ profile: VaultProfile }>
@@ -243,7 +219,7 @@ export type EscribaNativeBridge = {
   divisionResumed(meetingId: string, closed: number | null, startMs: number): void
   divisionRequestSplit(meetingId: string, seq: number): boolean
   divisionDismissSplit(meetingId: string, seq: number): boolean
-  syncTick(): Promise<SyncTickResult>
+  syncTick(): Promise<{ status: SyncStatusDto; events: SyncEvent[] }>
 }
 
 const require = createRequire(import.meta.url)

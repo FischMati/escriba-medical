@@ -66,6 +66,19 @@ function newest(dir) {
   return t
 }
 
+/** Compila un programa de Rust, salvo que el que ya está en resources/bin sea más nuevo que sus fuentes. */
+function cargo(name, sources, args, { cwd = rustDir, artifact = name, force = false, ...opts } = {}) {
+  const out = join(binDir, name)
+  if (!force && existsSync(out) && statSync(out).mtimeMs > Math.max(...sources.map(newest))) {
+    console.log(`${name} is up to date`)
+    return
+  }
+  run('cargo', ['build', '--release', ...args], { cwd, ...opts })
+  copyFileSync(join(cwd, 'target', 'release', artifact), out)
+  if (!win) chmodSync(out, 0o755)
+  console.log(`built ${out}`)
+}
+
 mkdirSync(binDir, { recursive: true })
 
 const medical = join(appDir, 'native', 'yogurt-mcp-relay', 'src', 'main.rs')
@@ -100,17 +113,7 @@ if (mac) {
   rmSync(join(binDir, 'main.obj'), { force: true })
   for (const [crate, name] of [['yogurt-audio-win', 'yogurt-audio'], ['yogurt-system', 'yogurt-system']]) {
     const dir = join(appDir, 'native', crate)
-    const out = join(binDir, exe(name))
-    if (existsSync(out) && statSync(out).mtimeMs > newest(dir)) {
-      console.log(`${exe(name)} is up to date`)
-      continue
-    }
-    run('cargo', ['build', '--release', '--locked'], {
-      cwd: dir,
-      env: { ...env, CMAKE_POLICY_VERSION_MINIMUM: '3.5' },
-    })
-    copyFileSync(join(dir, 'target', 'release', exe(name)), out)
-    console.log(`built ${out}`)
+    cargo(exe(name), [dir], ['--locked'], { cwd: dir, env: { ...env, CMAKE_POLICY_VERSION_MINIMUM: '3.5' } })
   }
   const WORDS_URL = 'https://raw.githubusercontent.com/freebsd/freebsd-src/72f0bc868bf00586cba1e50057d8f1998b4abe80/share/dict/web2'
   const WORDS_SHA256 = 'bf16d6eb0f1bc85915004bcb727aeb2f651b9dfa910ec7aa3dbf43fe9aefb87d'
@@ -131,41 +134,17 @@ if (mac) {
 }
 
 // 2. Addon napi-rs de Escriba (`escriba-bridge.node`).
-const bridgeOut = join(binDir, 'escriba-bridge.node')
-const bridgeArtifact = join(
-  rustDir, 'target', 'release',
-  mac ? 'libescriba_bridge.dylib' : win ? 'escriba_bridge.dll' : 'libescriba_bridge.so',
-)
-const forceBridge = !!process.env.ESCRIBA_LICENSE_PUBKEY || !!process.env.ESCRIBA_DEFAULT_RELAY
-if (!forceBridge && existsSync(bridgeOut) && statSync(bridgeOut).mtimeMs > newest(join(rustDir, 'crates'))) {
-  console.log('escriba-bridge.node is up to date')
-} else {
-  run('cargo', ['build', '--release', '-p', 'escriba-bridge'], { cwd: rustDir })
-  copyFileSync(bridgeArtifact, bridgeOut)
-  if (!win) chmodSync(bridgeOut, 0o755)
-  console.log(`built ${bridgeOut}`)
-}
+cargo('escriba-bridge.node', [join(rustDir, 'crates')], ['-p', 'escriba-bridge'], {
+  artifact: mac ? 'libescriba_bridge.dylib' : win ? 'escriba_bridge.dll' : 'libescriba_bridge.so',
+  force: !!process.env.ESCRIBA_LICENSE_PUBKEY || !!process.env.ESCRIBA_DEFAULT_RELAY,
+})
 
 // 3. Sidecar aislado Qwen3-ASR (`escriba-llm-worker`).
 if (process.env.ESCRIBA_NO_WORKER === '1') {
   console.log('escriba-llm-worker left out (ESCRIBA_NO_WORKER=1)')
 } else {
-  const workerOut = join(binDir, exe('escriba-llm-worker'))
-  const workerArtifact = join(rustDir, 'target', 'release', exe('escriba-llm-worker'))
-  const workerCrateDirs = ['llm-worker', 'ipc', 'core'].map((d) => join(rustDir, 'crates', d))
-  const workerNewest = Math.max(...workerCrateDirs.map(newest))
-  if (existsSync(workerOut) && statSync(workerOut).mtimeMs > workerNewest) {
-    console.log(`${exe('escriba-llm-worker')} is up to date`)
-  } else {
-    const cargoArgs = ['build', '--release', '-p', 'escriba-llm-worker']
-    if (win && process.env.VULKAN_SDK) cargoArgs.push('--features', 'vulkan')
-    run('cargo', cargoArgs, { cwd: rustDir })
-    copyFileSync(workerArtifact, workerOut)
-    if (!win) chmodSync(workerOut, 0o755)
-    console.log(`built ${workerOut}`)
-  }
-}
-
-if (process.env.ESCRIBA_NO_WORKER !== '1') {
+  const sources = ['llm-worker', 'ipc', 'core'].map((d) => join(rustDir, 'crates', d))
+  const gpu = win && process.env.VULKAN_SDK ? ['--features', 'vulkan'] : []
+  cargo(exe('escriba-llm-worker'), sources, ['-p', 'escriba-llm-worker', ...gpu])
   run(process.execPath, [join(here, 'qwen-vad.mjs'), ...(mac || win ? ['--with-server'] : [])])
 }

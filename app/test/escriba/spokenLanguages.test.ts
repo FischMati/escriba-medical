@@ -26,7 +26,7 @@ function model(pieces: Piece[]) {
       const said = at((from + to) / 2 / S), options = asked.split(',')
       const language = options.includes(said.language) || asked === 'auto' ? said.language : options[0]
       const logprob = language !== said.language ? -.6 : (said.sure ?? 1) >= .98 ? -.03 : -.4
-      return { text: `${language} ${from / S}-${to / S}`, language, heard: heard(from, to), logprobs: Array(Math.ceil((to - from) / S * 3)).fill(logprob), looped: false }
+      return { text: `${language} ${from / S}-${to / S}`, language, heard: heard(from, to), logprobs: Array(Math.ceil((to - from) / S * 3)).fill(logprob), looped: false, pieces: [] as string[], elapsedMs: 1, audioMs: 1 }
     },
   }
 }
@@ -74,7 +74,7 @@ describe('en qué idioma se lee', () => {
     expect(first.spoken.en).toBeCloseTo(2.2)
     // un tramo sin otro idioma claro se lee como siempre
     const later = await meeting(model([{ to: 9, language: 'es' }]), speech([0, 9]), first.spoken)
-    expect(later.parts.map(p => p.language)).toEqual(['es'])
+    expect(later.parts.map(p => p.reading.language)).toEqual(['es'])
     expect(later.spoken.en).toBeCloseTo(1.1)
     const again = await meeting(model([{ to: 2.5, language: 'en' }]), speech([0, 2.5]), first.spoken)
     expect(again.spoken.en).toBeCloseTo(4.7)
@@ -83,13 +83,13 @@ describe('en qué idioma se lee', () => {
   it('un recorte sin pausas se lee una sola vez, en el idioma conocido que mejor se oye', async () => {
     const m = model([{ to: 9, language: 'en' }])
     const { parts } = await meeting(m, speech([0, 9]), { en: 30 })
-    expect(parts.map(p => p.language)).toEqual(['en'])
+    expect(parts.map(p => p.reading.language)).toEqual(['en'])
     expect(m.calls).toEqual(['0-9 es,en'])
   })
 
   it('una respuesta corta se lee en cada idioma conocido y queda la más segura', async () => {
     const m = model([{ to: 1, language: 'es' }])
-    m.read = vi.fn(async (_from, _to, language) => ({ text: language, language: language === 'es' ? 'es' : 'en', heard: [{ language: 'en', probability: .9 }], logprobs: [language === 'es' ? -.05 : -.5], looped: false }))
+    m.read = vi.fn(async (_from, _to, language) => ({ text: language, language: language === 'es' ? 'es' : 'en', heard: [{ language: 'en', probability: .9 }], logprobs: [language === 'es' ? -.05 : -.5], looped: false, pieces: [], elapsedMs: 1, audioMs: 1 }))
     const { parts } = await meeting(m, speech([0, 1]), { en: 30 })
     expect(parts.map(p => p.reading.text)).toEqual(['es'])
   })
@@ -99,7 +99,7 @@ describe('en qué idioma se lee', () => {
     // el momento más callado de alrededor es el que separa las dos partes
     const pcm = new Float32Array(7 * S).fill(.1).fill(0, 2.57 * S, 2.63 * S)
     const { parts } = await meeting(m, speech([0, 7]), { en: 30 }, 'es', { pcm })
-    expect(parts.map(p => [p.language, +(p.start / S).toFixed(1), +(p.end / S).toFixed(1)])).toEqual([['es', 0, 2.6], ['en', 2.6, 7]])
+    expect(parts.map(p => [p.reading.language, +(p.start / S).toFixed(1), +(p.end / S).toFixed(1)])).toEqual([['es', 0, 2.6], ['en', 2.6, 7]])
     // sin tiempo de sobra, o si en la reunión se habla un solo idioma, la frase queda entera
     for (const [spoken, hurry] of [[{ en: 30 }, true], [{}, false]] as const) {
       expect((await meeting(model([{ to: 2.6, language: 'es' }, { to: 7, language: 'en', sure: .9 }]), speech([0, 7]), spoken, 'es', { pcm, hurry })).parts).toHaveLength(1)
@@ -125,7 +125,7 @@ describe('en qué idioma se lee', () => {
   it('sin idioma elegido sigue al que se oye', async () => {
     const m = model([{ to: 7, language: 'pt' }])
     const { parts, spoken } = await meeting(m, speech([0, 7]), {}, '')
-    expect(parts.map(p => p.language)).toEqual(['pt'])
+    expect(parts.map(p => p.reading.language)).toEqual(['pt'])
     expect(spoken).toEqual({ pt: 7 })
   })
 })
@@ -140,7 +140,7 @@ describe('durante una reunión', () => {
       const from = Math.round(pcm[0] * 100) * S, to = from + pcm.length
       if (!maxTokens) return { text: '', pieces: [], logprobs: [], language: '', heard: m.heard(from, to), looped: false, elapsedMs: 1, audioMs: 1 }
       const r = await m.read(from, to, language)
-      return { ...r, text: r.language, pieces: [r.language, ...r.logprobs.slice(1).map(() => '')], elapsedMs: 1, audioMs: 1 }
+      return { ...r, text: r.language, pieces: [r.language, ...r.logprobs.slice(1).map(() => '')] }
     })
     const server = qwenServer(infer, async () => spans)
     dispose.push(server.kill)
