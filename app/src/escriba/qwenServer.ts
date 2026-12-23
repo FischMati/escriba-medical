@@ -10,13 +10,11 @@ import { requestTimeoutMs, wavBytes } from '../main/yogurt/transcribe'
 import { LIVE_CPU_RTF, type WhisperServer } from '../main/yogurt/server'
 import type { ParakeetToken } from '../main/yogurt/parakeet'
 import { workerBinaryPath, type Qwen3TranscriptResult, type Qwen3TranscribeOpts } from './bridge'
-import { knownLanguages, readByLanguage, type Clip, type Part, type Span, type Spoken } from './spokenLanguages'
+import { knownLanguages, readByLanguage, type Clip, type Part, type Readings, type Span, type Spoken } from './spokenLanguages'
 
 type Infer = (input: Qwen3TranscribeOpts, signal: AbortSignal) => Promise<Qwen3TranscriptResult>
 /** where there is voice, in samples. Nowhere: silence */
 type Detect = (wav: Buffer, signal: AbortSignal) => Promise<Span[]>
-type Written = Part<Qwen3TranscriptResult>
-type Readings = { parts: Written[]; spoken: Spoken }
 const maxBody = 2 * 1024 * 1024
 /** Work per second of speech, lately, over which there is no time to look for a second language inside each phrase. */
 const HURRY = 0.5
@@ -89,11 +87,11 @@ function timesOf(part: Span, speech: Span[]): { start: number; end: number } {
 }
 
 /** the parts as whisper-server would answer them. Yogurt starts a word at a leading space */
-const segmentsOf = (parts: Written[], speech: Span[]) =>
+const segmentsOf = (parts: Part[], speech: Span[]) =>
   parts.map(part => ({ ...timesOf(part, speech), text: ' ' + part.reading.text }))
 
 /** the parts as parakeet-server would answer them */
-function tokensOf(parts: Written[], speech: Span[]): ParakeetToken[] {
+function tokensOf(parts: Part[], speech: Span[]): ParakeetToken[] {
   const tokens: ParakeetToken[] = []
   for (const part of parts) {
     const { start, end } = timesOf(part, speech), said = qwenTokens(part.reading, start, end)
@@ -125,12 +123,12 @@ export function qwenServer(infer: Infer, detect: Detect = detectSpeech, cpu = ()
   const average = () => ratios.reduce((n, value) => n + value, 0) / ratios.length
 
   /** A quick look, or a slow computer: one reading, in the best heard of the languages of this meeting. */
-  async function readAtOnce({ start, end, main, spoken, read }: Clip<Qwen3TranscriptResult>): Promise<Readings> {
+  async function readAtOnce({ start, end, main, spoken, read }: Clip): Promise<Readings> {
     const reading = await read(start, end, knownLanguages(spoken, main).join(',') || 'auto')
     return { parts: [{ start, end, reading }], spoken }
   }
 
-  async function readEachLanguage(clip: Clip<Qwen3TranscriptResult>): Promise<Readings> {
+  async function readEachLanguage(clip: Clip): Promise<Readings> {
     const began = performance.now()
     const readings = await readByLanguage({ ...clip, hurry: pace > HURRY })
     pace = (pace + (performance.now() - began) / ((clip.end - clip.start) / 16)) / 2
