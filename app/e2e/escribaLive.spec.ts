@@ -461,17 +461,21 @@ test('una pausa real sin silencio en el audio ofrece un corte que se puede desca
     await expect(a.getByTestId('note-state')).toHaveAttribute('data-state', 'done', { timeout: 15_000 })
     // Simulate the time between visits in this disposable Electron process only.
     // There is deliberately no corresponding silence in the audio.
-    const prior = (await transcript(a, sessionId)).length
-    await desktop.evaluate(() => {
-      const original = Date.now
-      Object.assign(Date, { fixtureNow: original, now: () => original() + 35 * 60_000 })
-    })
+    let prior = 0
     try {
-      await a.getByRole('button', { name: 'Reanudar grabación', exact: true }).click()
-      await expect(a.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
-      await expect.poll(async () => (await transcript(a, sessionId)).length, { timeout: 16_000 }).toBeGreaterThan(prior)
-      await a.getByTestId('note-stop').click()
-      await expect(a.getByTestId('note-state')).toHaveAttribute('data-state', 'done', { timeout: 15_000 })
+      for (const minutes of [35, 80]) {
+        prior = (await transcript(a, sessionId)).length
+        await desktop.evaluate((_, minutes) => {
+          const clock = Date as DateConstructor & { fixtureNow?: () => number }
+          const original = clock.fixtureNow ??= clock.now
+          clock.now = () => original() + minutes * 60_000
+        }, minutes)
+        await a.getByRole('button', { name: 'Reanudar grabación', exact: true }).click()
+        await expect(a.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+        await expect.poll(async () => (await transcript(a, sessionId)).length, { timeout: 16_000 }).toBeGreaterThan(prior)
+        await a.getByTestId('note-stop').click()
+        await expect(a.getByTestId('note-state')).toHaveAttribute('data-state', 'done', { timeout: 15_000 })
+      }
     } finally {
       await desktop.evaluate(() => {
         const clock = Date as DateConstructor & { fixtureNow?: () => number }
@@ -480,11 +484,20 @@ test('una pausa real sin silencio en el audio ofrece un corte que se puede desca
     }
     await a.getByTestId('note-transcript-toggle').click()
     const suggestion = a.getByTestId('medical-pause')
-    await expect(suggestion).toContainText('35 min')
+    await expect(suggestion).toHaveCount(2)
+    await expect(suggestion.first()).toContainText('35 min')
     await snapshot(a, '07-pausa')
-    await suggestion.getByRole('button', { name: 'Dividir acá' }).click()
-    await expect(a.getByTestId('escriba-division-modal').getByRole('button', { name: 'Corte elegido' })).toBeVisible()
+    await suggestion.first().getByRole('button', { name: 'Dividir acá' }).click()
+    const division = a.getByTestId('escriba-division-modal')
+    await expect(division.getByRole('button', { name: 'Corte elegido' })).toBeVisible()
+    // Ignorar otra pausa no cambia el corte que se eligió después de abrir.
+    await division.getByRole('button', { name: 'Cortar acá' }).first().click()
+    const cut = await division.getByText('La segunda sesión empieza en').textContent()
+    await division.getByRole('button', { name: 'Ignorar' }).last().click()
+    await expect(division.getByRole('button', { name: 'Ignorar' })).toHaveCount(1)
+    await expect(division.getByText('La segunda sesión empieza en')).toHaveText(cut!)
     await a.keyboard.press('Escape')
+    await expect(suggestion).toHaveCount(1)
     await suggestion.getByRole('button', { name: 'Cerrar sugerencia' }).click()
     await expect(suggestion).toHaveCount(0)
     expect(await a.evaluate(id => window.escriba.division.pauses(id), sessionId)).toEqual([])

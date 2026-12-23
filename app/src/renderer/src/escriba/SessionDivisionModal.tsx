@@ -31,13 +31,14 @@ export function SessionDivisionModal({
   async function load() {
     const data = await window.escriba.division.info(meetingId)
     setInfo(data)
-    if (initialSeq != null && data?.segments.some(row => row.boundary === initialSeq && row.pauseMs)) {
-      setSelectedSeq(initialSeq)
-    }
+    return data
   }
 
+  // Solo al abrir queda elegida la pausa desde la que se abrió. Después manda lo que elija la persona.
   useEffect(() => {
-    void load().catch(err => setError(cleanError(err)))
+    void load().then(data => {
+      if (initialSeq != null && data?.segments.some(row => row.boundary === initialSeq && row.pauseMs)) setSelectedSeq(initialSeq)
+    }).catch(err => setError(cleanError(err)))
   }, [meetingId, initialSeq])
 
   const confirmLabel = info?.mine ? 'Confirmar división' : 'Solicitar división'
@@ -62,6 +63,7 @@ export function SessionDivisionModal({
   })
 
   async function dismiss(seq: number) {
+    setError('')
     try {
       await dismissPause(meetingId, seq)
       if (seq === selectedSeq) setSelectedSeq(null)
