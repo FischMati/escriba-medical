@@ -110,7 +110,8 @@ it.each([false,true])('restores Add focus after collapse and retains the mounted
 })
 it.each(['win32', 'linux'])('keeps focus on Meetings when an empty calendar form appears in Settings on %s', async platform => {
  const view = { status: 'notDetermined', calendars: [], hideEventsWithoutCallLink: false }
- vi.stubGlobal('window', { yogurt: { capabilities: capabilities(platform), calendar: { list: async () => view } }, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+ // Escriba turns the calendar off on every system
+ vi.stubGlobal('window', { yogurt: { capabilities: { ...capabilities(platform), calendarLink: true }, calendar: { list: async () => view } }, addEventListener: vi.fn(), removeEventListener: vi.fn() })
  let connect = false
  const settings = harness(() => CalendarSettings({ connect }))
  await Promise.resolve()
