@@ -20,6 +20,8 @@ use std::{
 use escriba_core::crypto::{self, SecretKey};
 use zeroize::Zeroizing;
 
+use crate::keep_private;
+
 pub const MAGIC: &[u8; 8] = b"ESCAUD01";
 pub const HEADER_LEN: u64 = 48;
 pub const DEFAULT_CHUNK_SIZE: u32 = 65_536;
@@ -134,11 +136,7 @@ pub fn encrypt(
     let tmp = enc_path.with_extension("enc.tmp");
     let written = (|| -> Result<(), String> {
         let mut out = File::create(&tmp).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-        }
+        keep_private(&tmp, 0o600);
         out.write_all(&encode_header(&header)?)
             .map_err(|e| e.to_string())?;
         let mut buf = Zeroizing::new(vec![0u8; DEFAULT_CHUNK_SIZE as usize]);
@@ -214,11 +212,7 @@ pub fn decrypt_to_file(
     let (mut src, header) = open_encrypted(enc_path)?;
     let fkey = header.file_key(master_audio_key);
     let mut out = File::create(dest_path).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(dest_path, fs::Permissions::from_mode(0o600));
-    }
+    keep_private(dest_path, 0o600);
     for idx in 0..header.total_chunks() {
         let mut sealed = vec![0u8; header.chunk_len(idx) + AEAD_OVERHEAD];
         src.read_exact(&mut sealed).map_err(|e| e.to_string())?;

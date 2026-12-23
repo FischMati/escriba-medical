@@ -25,7 +25,7 @@ use serde::Serialize;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{audio_crypto, keystore, sqlcipher::SqlCipherDb};
+use crate::{audio_crypto, keep_private, keystore, sqlcipher::SqlCipherDb};
 
 const SQLCIPHER_INFO: &[u8] = b"escriba/v2/yogurt-sqlcipher";
 const AUDIO_CHUNKS_INFO: &[u8] = b"escriba/v2/audio-chunks";
@@ -93,21 +93,13 @@ fn adopt_legacy_vault_if_needed(data_dir: &Path, legacy_dir: Option<&Path>) -> R
     };
 
     fs::create_dir_all(data_dir).map_err(|e| format!("No se pudo crear carpeta de Escriba: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700));
-    }
+    keep_private(data_dir, 0o700);
 
     // Copia atómica de `vault.db` (nunca borra ni modifica `com.fischmati.escriba/vault.db`).
     let tmp = target.with_extension("db.migrate.tmp");
     fs::copy(&legacy_vault, &tmp)
         .map_err(|e| format!("No se pudo copiar la bóveda anterior: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
+    keep_private(&tmp, 0o600);
     fs::rename(&tmp, &target)
         .map_err(|e| format!("No se pudo instalar la bóveda anterior: {e}"))?;
     let _ = fs::write(&origin_marker, legacy_vault.to_string_lossy().as_bytes());

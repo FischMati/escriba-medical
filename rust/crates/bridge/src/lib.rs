@@ -29,6 +29,17 @@ fn err(msg: impl ToString) -> Error {
     Error::new(Status::GenericFailure, msg.to_string())
 }
 
+/// Deja el archivo o la carpeta solo para la cuenta de quien usa el equipo. En Windows no hace nada.
+fn keep_private(path: &Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
+}
+
 /// Lo que tarda no puede ocupar el hilo de la ventana.
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> std::result::Result<T, String> + Send + 'static,

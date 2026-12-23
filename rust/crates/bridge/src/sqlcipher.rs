@@ -22,7 +22,7 @@ use rusqlite::{
 };
 use zeroize::Zeroizing;
 
-use crate::err;
+use crate::{err, keep_private};
 
 const SQLITE_PLAIN_HEADER: &[u8; 16] = b"SQLite format 3\0";
 const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
@@ -92,11 +92,7 @@ fn migrate_plaintext_to_sqlcipher(path: &Path, key_hex: &str) -> std::result::Re
             .map_err(|e| format!("Error verificando base migrada: {e}"))?;
         apply_key(&verify, key_hex)?;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
+    keep_private(&tmp, 0o600);
     let _ = fs::remove_file(format!("{}-wal", path.display()));
     let _ = fs::remove_file(format!("{}-shm", path.display()));
     fs::rename(&tmp, path).map_err(|e| format!("Error reemplazando base migrada: {e}"))?;
@@ -140,11 +136,7 @@ fn open_connection(
     };
     let conn = Connection::open_with_flags(p, flags).map_err(|e| e.to_string())?;
     if !read_only {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o600));
-        }
+        keep_private(p, 0o600);
     }
     if let Some(hex) = key_hex {
         apply_key(&conn, hex)?;
