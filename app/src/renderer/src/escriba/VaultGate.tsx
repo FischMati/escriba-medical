@@ -104,14 +104,14 @@ export function VaultGate({
     setError('')
     setPass('')
   }
-  const needsConsent = !!access?.saved && !access.followsDevice
+  const entersWithSaved = access?.saved && access.available && mode === 'saved'
   const option = access && (access.supported || access.saved) && <div>
     <label className="escriba-check">
       <input type="checkbox" data-testid="remember-access" checked={remember} disabled={busy}
         onChange={event => toggleRemember(event.target.checked)} />
       <span>Recordar contraseña</span>
     </label>
-    {remember && (!access.saved || mode === 'password' || !access.available) && <small>
+    {remember && !entersWithSaved && <small>
       La bóveda quedará abierta mientras el equipo esté desbloqueado. Quien lo use podrá entrar.
     </small>}
   </div>
@@ -221,7 +221,8 @@ export function VaultGate({
       </form>
     )
     if (access === undefined) return <p className="escriba-muted" role="status">Comprobando el acceso…</p>
-    if (access?.saved && access.available && mode === 'saved') {
+    if (entersWithSaved) {
+      const needsConsent = !access.followsDevice
       const openLabel = needsConsent ? 'Abrir y recordar en este equipo' : 'Desbloquear'
       return (
         <div className="escriba-stack">
