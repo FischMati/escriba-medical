@@ -3,6 +3,7 @@ import { isPhoneDraft, phoneDraftReplaced, phoneLanguage } from './companion/pho
 import type { Track } from './capture'
 import type { RecordedOptions } from './asr'
 import type { TranscriptionState } from '../shared/transcription'
+import { previousSpeaker } from '../shared/transcriptReplacement'
 
 /** One queue for uploaded audio and saved recordings. Stopping never deletes either. */
 export function createSavedTranscriptions(d: {
@@ -52,11 +53,13 @@ export function createSavedTranscriptions(d: {
           for(const segment of segments)fromMs[segment.track]=Math.max(fromMs[segment.track]??0,segment.endMs)
           // a phone recording is heard in the language the phone said; everything else follows the spoken setting
           const language=phoneLanguage(current)
+          // Names given by hand stay with their voice. A migrated recording keeps every voice in the microphone's file.
+          const before=meeting.transcriptionAgain?d.store.segments(id).map(line=>tracks.them?line:{...line,track:'me' as const}):[]
           // The engine can catch a write error and still deliver later chunks.
           // Keep the last durable cursor before that gap, including on shutdown.
           const save: RecordedOptions['save'] = meeting.transcriptionAgain ? segs => {
             if(draftFailed || job.recognitionFailed)throw new Error('Incomplete draft write')
-            try { d.store.addTranscriptionDraft(id,segs) }
+            try { d.store.addTranscriptionDraft(id,segs.map(line=>({...line,speaker:previousSpeaker(before,line.track,line.startMs,line.endMs)??line.speaker}))) }
             catch(error){ draftFailed=true; throw error }
             d.draft?.(id)
           } : undefined
