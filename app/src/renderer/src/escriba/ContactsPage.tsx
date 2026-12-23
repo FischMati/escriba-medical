@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
 import { ChevronRight, Mic, Plus, Users } from '../components/Icons'
-import { cleanError, MedicalContext, Messages, SmallButton, useAction } from './MedicalTools'
+import { cleanError, Field, MedicalContext, Messages, SmallButton, useAction } from './MedicalTools'
 import { ContactSummary, useSessionStart } from './SessionStart'
 import type { EscribaContact, EscribaInvite, EscribaSyncStatus } from '../../../escriba/preload'
 
@@ -78,14 +78,7 @@ export function ContactsPage() {
             <>
               <h3>Vincular un contacto</h3>
               <p className="escriba-muted">Creá una invitación o usá el código que te pasaron.</p>
-              <label className="escriba-field">
-                <span>Etiqueta opcional</span>
-                <input
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                  placeholder="Por ejemplo, Consultorio"
-                />
-              </label>
+              <Field label="Etiqueta opcional" value={label} onValue={setLabel} placeholder="Por ejemplo, Consultorio" />
               <div className="escriba-row between">
                 <SmallButton kind="ghost" disabled={busy} onClick={() => setFlow({ step: 'join' })}>Tengo un código</SmallButton>
                 <div className="escriba-row">
@@ -130,16 +123,8 @@ export function ContactsPage() {
               }}
             >
               <h3>Usar un código de invitación</h3>
-              <label className="escriba-field">
-                <span>Código (20 símbolos)</span>
-                <input
-                  className="escriba-mono"
-                  autoFocus
-                  value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value)}
-                  placeholder="XXXXX-XXXXX-XXXXX-XXXXX"
-                />
-              </label>
+              <Field label="Código (20 símbolos)" className="escriba-mono" autoFocus value={joinCode} onValue={setJoinCode}
+                placeholder="XXXXX-XXXXX-XXXXX-XXXXX" />
               <div className="escriba-row between">
                 <SmallButton kind="ghost" onClick={() => setFlow({ step: 'choice' })}>Volver</SmallButton>
                 <SmallButton kind="primary" type="submit" disabled={busy || joinCode.replace(/[^0-9a-z]/gi, '').length !== 20}>

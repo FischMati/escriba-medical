@@ -56,6 +56,17 @@ export function SmallButton({ kind, ...props }: { kind: 'primary' | 'ghost' | 'd
   return <button type="button" className={`escriba-btn escriba-btn-${kind} escriba-btn-sm`} {...props} />
 }
 
+/** Un campo con su nombre arriba. Los hijos van debajo: los requisitos o el error. */
+export function Field({ label, onValue, children, ...input }: { label: string; onValue: (value: string) => void } & ComponentProps<'input'>) {
+  return (
+    <label className="escriba-field">
+      <span>{label}</span>
+      <input onChange={(e) => onValue(e.target.value)} {...input} />
+      {children}
+    </label>
+  )
+}
+
 function pendingLabel(sync: EscribaSyncStatus | null) {
   if (!sync || sync.disabled) return ''
   if (sync.error) return 'Sin conexión'

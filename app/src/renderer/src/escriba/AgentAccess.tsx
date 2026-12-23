@@ -3,7 +3,7 @@ import type { McpAction, McpProposal, McpReview, McpStatus, EscribaApi } from '.
 import { needsVoiceName } from '../../../escriba/voiceLabels'
 import { VoiceFields } from './SessionDialog'
 import { MedicalDialog } from './MedicalDialog'
-import { sessionChanged } from './MedicalTools'
+import { Field, sessionChanged } from './MedicalTools'
 
 function useAccess(id?: string) {
   const [status, setStatus] = useState<McpStatus>()
@@ -102,10 +102,8 @@ function ConfirmVoices({ id, suggestions, preview, otherNames, setOtherNames }: 
     <VoiceFields voices={review.voices} rows={review.rows} draft={draft} update={setDraft} suggestions={suggestions} disabled={saving} />
     {!!otherNames.length && <p className="escriba-muted">Estos nombres adicionales solo se reemplazan en la vista para Antigravity.</p>}
     {otherNames.map((name, i) => <div key={i} className="escriba-row">
-      <label className="escriba-field">Otro nombre o apodo del participante
-        <input value={name} disabled={saving} maxLength={60} autoComplete="off" spellCheck={false}
-          onChange={e => setOtherNames(otherNames.map((n, j) => i === j ? e.target.value : n))} />
-      </label>
+      <Field label="Otro nombre o apodo del participante" value={name} disabled={saving} maxLength={60} autoComplete="off" spellCheck={false}
+        onValue={value => setOtherNames(otherNames.map((n, j) => i === j ? value : n))} />
       <button disabled={saving} className="medical-link" onClick={() => setOtherNames(otherNames.filter((_, j) => i !== j))}>Quitar</button>
     </div>)}
     <div><button disabled={saving || otherNames.length >= 100} className="medical-link"

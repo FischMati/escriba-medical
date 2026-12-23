@@ -1,5 +1,5 @@
 import { MedicalDialog } from './MedicalDialog'
-import { Messages, SmallButton, useAction } from './MedicalTools'
+import { Field, Messages, SmallButton, useAction } from './MedicalTools'
 import { useEffect, useState } from 'react'
 import type { EscribaLicenseStatus } from '../../../escriba/preload'
 
@@ -136,25 +136,9 @@ export function LicenseAndVaultModal({
         </label>}
         {!savedAccess && <p className="escriba-muted">Para recordar tu contraseña, marcá «Recordar contraseña» al desbloquear la bóveda.</p>}
         <div className="medical-passwords">
-          <label className="escriba-field">
-            Contraseña actual
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={curPass}
-              onChange={(e) => setCurPass(e.target.value)}
-            />
-          </label>
-          <label className="escriba-field">
-            Nueva contraseña
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={newPass}
-              onChange={(e) => setNewPass(e.target.value)}
-              placeholder="Al menos 10 caracteres"
-            />
-          </label>
+          <Field label="Contraseña actual" type="password" autoComplete="current-password" value={curPass} onValue={setCurPass} />
+          <Field label="Nueva contraseña" type="password" autoComplete="new-password" value={newPass} onValue={setNewPass}
+            placeholder="Al menos 10 caracteres" />
           <SmallButton kind="ghost" type="submit" disabled={busy || !curPass || newPass.length < 10}>Cambiar contraseña</SmallButton>
         </div>
       </form>
