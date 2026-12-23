@@ -110,7 +110,8 @@ export type Choice = { initial?: string; resume?: string[]; resolve: (answer: Sh
 export function ShareTiming({ live, onChange, deferred, disabled, name, started = false }: {
   live: boolean; onChange: (live: boolean) => void; deferred: boolean; disabled: boolean; name: string; started?: boolean
 }) {
-  const now = started ? 'lo que ya se transcribió y seguir la charla en vivo.' : 'la transcripción mientras hablás.'
+  let what = ' recibirá la sesión cuando esté lista la transcripción.'
+  if (live) what = started ? ' podrá leer lo que ya se transcribió y seguir la charla en vivo.' : ' podrá leer la transcripción mientras hablás.'
   return <div className="medical-timing">
     <fieldset aria-label="Cuándo compartir la transcripción">
       <label><input type="radio" name="share-time" data-testid="share-live" disabled={deferred || disabled}
@@ -119,7 +120,7 @@ export function ShareTiming({ live, onChange, deferred, disabled, name, started 
         checked={!live} onChange={() => onChange(false)} />Al terminar</label>
     </fieldset>
     <div className="medical-scope" aria-live="polite">
-      <p>{live ? name + ' podrá leer ' + now : name + ' recibirá la sesión cuando esté lista la transcripción.'}</p>
+      <p>{name + what}</p>
       {deferred && <p>Para compartir en vivo, elegí transcribir durante la grabación en Ajustes antes de empezar.</p>}
       {disabled && <p>El envío quedará pendiente hasta que actives la sincronización en Contactos.</p>}
       <p>{scope}</p>

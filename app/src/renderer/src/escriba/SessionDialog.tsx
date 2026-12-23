@@ -154,10 +154,11 @@ export function SessionLink({ id, state }: { id: string; state: string }) {
   const live = !!session?.live && !sync?.error && !syncOff(sync) && !waitsForContact(session, sync)
   const label = error ? 'Revisar conexión' : linkLabel(session, names, state === 'recording', sync)
   const pending = session?.titlePending || sync?.disabled || sync?.error || sync?.pending
-  const Audience = ids.length ? Users : Lock
+  let Icon = ids.length ? Users : Lock
+  if (live) Icon = AudioLines
   return <><button className="note-chip medical-session-link" data-testid="session-sync" data-live={live} title={label} aria-haspopup="dialog"
     onClick={() => medical?.open({ kind: 'session', id })}>
-    {live ? <AudioLines size={14} /> : <Audience size={14} />}
+    <Icon size={14} />
     <span>{label}</span>
     {ids.length > 0 && !!pending && <span className="medical-status" aria-label="Revisar sincronización" />}
   </button>
