@@ -29,19 +29,15 @@ export function SessionDivisionModal({
   const [requested, setRequested] = useState(false)
 
   async function load() {
-    try {
-      const data = await window.escriba.division.info(meetingId)
-      setInfo(data)
-      if (initialSeq != null && data?.segments.some(row => row.boundary === initialSeq && row.pauseMs)) {
-        setSelectedSeq(initialSeq)
-      }
-    } catch (err) {
-      setError(cleanError(err))
+    const data = await window.escriba.division.info(meetingId)
+    setInfo(data)
+    if (initialSeq != null && data?.segments.some(row => row.boundary === initialSeq && row.pauseMs)) {
+      setSelectedSeq(initialSeq)
     }
   }
 
   useEffect(() => {
-    void load()
+    void load().catch(err => setError(cleanError(err)))
   }, [meetingId, initialSeq])
 
   const confirmLabel = info?.mine ? 'Confirmar división' : 'Solicitar división'

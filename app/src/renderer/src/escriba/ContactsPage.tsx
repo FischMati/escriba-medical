@@ -32,20 +32,17 @@ export function ContactsPage() {
   const [copied, setCopied] = useState(false)
 
   async function load() {
-    try {
-      // Primero los ajustes: si un contacto no se puede leer, igual se ve lo que quedó guardado.
-      setSettings(await window.escriba.sync.settings())
-      const [c, i] = await Promise.all([window.escriba.contacts.list(), window.escriba.contacts.invitesList()])
-      setContacts(c)
-      setInvites(i)
-    } catch (err) {
-      setError(cleanError(err))
-    }
+    // Primero los ajustes: si un contacto no se puede leer, igual se ve lo que quedó guardado.
+    setSettings(await window.escriba.sync.settings())
+    const [c, i] = await Promise.all([window.escriba.contacts.list(), window.escriba.contacts.invitesList()])
+    setContacts(c)
+    setInvites(i)
   }
 
   useEffect(() => {
-    void load()
-    return window.escriba.sync.onChanged(() => void load())
+    const refresh = () => void load().catch(err => setError(cleanError(err)))
+    refresh()
+    return window.escriba.sync.onChanged(refresh)
   }, [])
 
   const run = (action: () => Promise<unknown>) => act(async () => {
