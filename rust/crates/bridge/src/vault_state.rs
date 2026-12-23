@@ -419,7 +419,7 @@ pub fn export_legacy_audio_encrypted(meeting_id: &str, dest_enc_path: &Path) -> 
     let Some(wav) = wav_opt else {
         return Ok(false);
     };
-    audio_crypto::encrypt_bytes_to_file(&audio_key, &wav, "wav", dest_enc_path)?;
+    audio_crypto::encrypt(&audio_key, wav.as_slice(), wav.len() as u64, "wav", dest_enc_path)?;
     Ok(true)
 }
 
