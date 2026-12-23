@@ -1,10 +1,5 @@
 //! Adaptador SQLCipher (`rusqlite` + `bundled-sqlcipher-vendored-openssl`) compatible con
 //! la interfaz de `node:sqlite::DatabaseSync` usada por Yogurt (`store.ts`, `library/store.ts`, `backup.ts`).
-//!
-//! - Soporta cifrado SQLCipher 4 con clave raw hex de 256 bits (`PRAGMA key = "x'...'"`).
-//! - Migra automáticamente (y atómicamente) cualquier `yogurt.db` en texto plano previo a SQLCipher sin perder sesiones.
-//! - Soporta `snapshot_to` en línea vía `rusqlite::backup::Backup` manteniendo siempre el cifrado en destino.
-//! - Soporta `open_sibling` con fallback transparente a lectura de backups legacy en texto plano.
 
 use std::{
     fs::{self, File},
@@ -15,23 +10,22 @@ use std::{
 };
 
 use napi::{
-    Env, Error, JsValue, Result, Status, ValueType,
+    Env, JsValue, Result, ValueType,
     bindgen_prelude::{BigInt, JsObjectValue, Object, Uint8Array, Unknown},
 };
 use napi_derive::napi;
 use rusqlite::{
     Connection, OpenFlags,
     backup::Backup,
+    params_from_iter,
     types::{Value, ValueRef},
 };
 use zeroize::Zeroizing;
 
+use crate::err;
+
 const SQLITE_PLAIN_HEADER: &[u8; 16] = b"SQLite format 3\0";
 const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
-
-fn err(msg: impl ToString) -> Error {
-    Error::new(Status::GenericFailure, msg.to_string())
-}
 
 fn validate_key_hex(hex: &str) -> std::result::Result<(), String> {
     if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -40,7 +34,7 @@ fn validate_key_hex(hex: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
-pub fn is_plaintext_sqlite(path: &Path) -> bool {
+fn is_plaintext_sqlite(path: &Path) -> bool {
     let Ok(mut f) = File::open(path) else {
         return false;
     };
@@ -109,7 +103,7 @@ fn migrate_plaintext_to_sqlcipher(path: &Path, key_hex: &str) -> std::result::Re
     Ok(())
 }
 
-pub fn open_connection(
+fn open_connection(
     path: &str,
     key_hex: Option<&str>,
     read_only: bool,
@@ -199,6 +193,10 @@ fn js_to_sqlite_value(val: Unknown<'_>) -> Result<Value> {
     }
 }
 
+fn sqlite_values(params: Vec<Unknown<'_>>) -> Result<Vec<Value>> {
+    params.into_iter().map(js_to_sqlite_value).collect()
+}
+
 fn row_to_js_object<'env>(
     env: &'env Env,
     col_names: &[String],
@@ -246,14 +244,39 @@ pub struct SqlCipherDb {
 
 impl SqlCipherDb {
     pub fn open_internal(
-        path: String,
+        path: &str,
         key_hex: Option<Zeroizing<String>>,
         read_only: bool,
     ) -> std::result::Result<Self, String> {
-        let conn = open_connection(&path, key_hex.as_deref().map(String::as_str), read_only)?;
+        let conn = open_connection(path, key_hex.as_deref().map(String::as_str), read_only)?;
         Ok(Self {
             conn: Mutex::new(Some(conn)),
             key_hex: Zeroizing::new(key_hex.map(|z| z.to_string())),
+        })
+    }
+
+    fn with_conn<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let guard = self.conn.lock().map_err(|_| err("DB lock poisoned"))?;
+        work(guard.as_ref().ok_or_else(|| err("database is not open"))?)
+    }
+
+    fn rows<'env>(
+        &self,
+        env: &'env Env,
+        sql: &str,
+        params: Vec<Unknown<'_>>,
+        limit: usize,
+    ) -> Result<Vec<Object<'env>>> {
+        let values = sqlite_values(params)?;
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare_cached(sql).map_err(err)?;
+            let col_names: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
+            let mut rows = stmt.query(params_from_iter(values)).map_err(err)?;
+            let mut out = Vec::new();
+            while out.len() < limit && let Some(row) = rows.next().map_err(err)? {
+                out.push(row_to_js_object(env, &col_names, row)?);
+            }
+            Ok(out)
         })
     }
 }
@@ -261,42 +284,27 @@ impl SqlCipherDb {
 #[napi]
 impl SqlCipherDb {
     #[napi(constructor)]
-    pub fn new(path: String, key_hex: Option<String>, read_only: Option<bool>) -> Result<Self> {
-        let key = key_hex.filter(|k| !k.is_empty()).map(Zeroizing::new);
-        Self::open_internal(path, key, read_only.unwrap_or(false)).map_err(err)
+    pub fn new(path: String, key_hex: String, read_only: Option<bool>) -> Result<Self> {
+        Self::open_internal(&path, Some(Zeroizing::new(key_hex)), read_only.unwrap_or(false)).map_err(err)
     }
 
     #[napi]
     pub fn exec(&self, sql: String) -> Result<()> {
-        let guard = self.conn.lock().map_err(|_| err("DB lock poisoned"))?;
-        let conn = guard.as_ref().ok_or_else(|| err("database is not open"))?;
-        conn.execute_batch(&sql).map_err(err)
+        self.with_conn(|conn| conn.execute_batch(&sql).map_err(err))
     }
 
     #[napi]
     pub fn run_query(&self, sql: String, params: Vec<Unknown<'_>>) -> Result<SqlRunResult> {
-        let values: Vec<Value> = params
-            .into_iter()
-            .map(js_to_sqlite_value)
-            .collect::<Result<_>>()?;
-        let guard = self.conn.lock().map_err(|_| err("DB lock poisoned"))?;
-        let conn = guard.as_ref().ok_or_else(|| err("database is not open"))?;
-        let mut stmt = conn.prepare_cached(&sql).map_err(err)?;
-        if stmt.column_count() > 0 {
-            let mut rows = stmt.query(rusqlite::params_from_iter(values.iter())).map_err(err)?;
-            while rows.next().map_err(err)?.is_some() {}
-            return Ok(SqlRunResult {
-                changes: 0.0,
-                last_insert_rowid: 0.0,
-            });
-        }
-        let changes = stmt
-            .execute(rusqlite::params_from_iter(values.iter()))
-            .map_err(err)?;
-        let last_id = conn.last_insert_rowid();
-        Ok(SqlRunResult {
-            changes: changes as f64,
-            last_insert_rowid: last_id as f64,
+        let values = params_from_iter(sqlite_values(params)?);
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare_cached(&sql).map_err(err)?;
+            if stmt.column_count() > 0 {
+                let mut rows = stmt.query(values).map_err(err)?;
+                while rows.next().map_err(err)?.is_some() {}
+                return Ok(SqlRunResult { changes: 0.0, last_insert_rowid: 0.0 });
+            }
+            let changes = stmt.execute(values).map_err(err)?;
+            Ok(SqlRunResult { changes: changes as f64, last_insert_rowid: conn.last_insert_rowid() as f64 })
         })
     }
 
@@ -307,20 +315,7 @@ impl SqlCipherDb {
         sql: String,
         params: Vec<Unknown<'_>>,
     ) -> Result<Option<Object<'env>>> {
-        let values: Vec<Value> = params
-            .into_iter()
-            .map(js_to_sqlite_value)
-            .collect::<Result<_>>()?;
-        let guard = self.conn.lock().map_err(|_| err("DB lock poisoned"))?;
-        let conn = guard.as_ref().ok_or_else(|| err("database is not open"))?;
-        let mut stmt = conn.prepare_cached(&sql).map_err(err)?;
-        let col_names: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
-        let mut rows = stmt.query(rusqlite::params_from_iter(values.iter())).map_err(err)?;
-        if let Some(row) = rows.next().map_err(err)? {
-            Ok(Some(row_to_js_object(env, &col_names, row)?))
-        } else {
-            Ok(None)
-        }
+        Ok(self.rows(env, &sql, params, 1)?.pop())
     }
 
     #[napi]
@@ -330,42 +325,18 @@ impl SqlCipherDb {
         sql: String,
         params: Vec<Unknown<'_>>,
     ) -> Result<Vec<Object<'env>>> {
-        let values: Vec<Value> = params
-            .into_iter()
-            .map(js_to_sqlite_value)
-            .collect::<Result<_>>()?;
-        let guard = self.conn.lock().map_err(|_| err("DB lock poisoned"))?;
-        let conn = guard.as_ref().ok_or_else(|| err("database is not open"))?;
-        let mut stmt = conn.prepare_cached(&sql).map_err(err)?;
-        let col_names: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
-        let mut rows = stmt.query(rusqlite::params_from_iter(values.iter())).map_err(err)?;
-        let mut out = Vec::new();
-        while let Some(row) = rows.next().map_err(err)? {
-            out.push(row_to_js_object(env, &col_names, row)?);
-        }
-        Ok(out)
+        self.rows(env, &sql, params, usize::MAX)
     }
 
     /// Copia en línea la DB actual a `dest_path` preservando el cifrado SQLCipher (nunca escribe en claro).
     #[napi]
     pub fn snapshot_to(&self, dest_path: String) -> Result<()> {
-        let guard = self.conn.lock().map_err(|_| err("DB lock poisoned"))?;
-        let src = guard.as_ref().ok_or_else(|| err("database is not open"))?;
-        let dst_path = Path::new(&dest_path);
-        let _ = fs::remove_file(dst_path);
-        let mut dst = open_connection(
-            &dest_path,
-            self.key_hex.as_deref(),
-            false,
-        )
-        .map_err(err)?;
-        {
+        self.with_conn(|src| {
+            let _ = fs::remove_file(&dest_path);
+            let mut dst = open_connection(&dest_path, self.key_hex.as_deref(), false).map_err(err)?;
             let backup = Backup::new(src, &mut dst).map_err(err)?;
-            backup
-                .run_to_completion(256, Duration::from_millis(5), None)
-                .map_err(err)?;
-        }
-        Ok(())
+            backup.run_to_completion(256, Duration::from_millis(5), None).map_err(err)
+        })
     }
 
     /// Abre otra DB con la misma clave SQLCipher (p. ej. snapshot de backup).
@@ -373,16 +344,11 @@ impl SqlCipherDb {
     /// Si el archivo fue cifrado con la clave de otra bóveda distinta, devuelve un error claro en español.
     #[napi]
     pub fn open_sibling(&self, sibling_path: String, read_only: Option<bool>) -> Result<SqlCipherDb> {
-        let ro = read_only.unwrap_or(false);
-        let p = Path::new(&sibling_path);
-        let plain = is_plaintext_sqlite(p);
-        let use_key = if ro && plain {
-            None
-        } else {
-            self.key_hex.as_ref().map(|k| Zeroizing::new(k.clone()))
-        };
-        SqlCipherDb::open_internal(sibling_path, use_key, ro).map_err(|e| {
-            if ro && !plain && self.key_hex.is_some() {
+        let read_only = read_only.unwrap_or(false);
+        let plain_backup = read_only && is_plaintext_sqlite(Path::new(&sibling_path));
+        let key = if plain_backup { None } else { self.key_hex.as_ref().map(|k| Zeroizing::new(k.clone())) };
+        SqlCipherDb::open_internal(&sibling_path, key, read_only).map_err(|e| {
+            if read_only && !plain_backup {
                 err(
                     "Este respaldo pertenece a otra bóveda cifrada de Escriba (clave distinta). Para migrar sesiones entre bóvedas usá la sincronización E2EE o restaurá tu código de recuperación.",
                 )
@@ -390,11 +356,6 @@ impl SqlCipherDb {
                 err(e)
             }
         })
-    }
-
-    #[napi]
-    pub fn is_encrypted(&self) -> bool {
-        self.key_hex.is_some()
     }
 
     #[napi]

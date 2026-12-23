@@ -272,7 +272,7 @@ pub fn audio_master_key() -> Result<SecretKey, String> {
     with_vault(|s| Ok(s.vault.derive_subkey(AUDIO_CHUNKS_INFO)))
 }
 
-pub fn open_vault_store_db(db_path: String) -> Result<SqlCipherDb, String> {
+pub fn open_vault_store_db(db_path: &str) -> Result<SqlCipherDb, String> {
     SqlCipherDb::open_internal(db_path, Some(sqlcipher_key_hex()?), false)
 }
 
