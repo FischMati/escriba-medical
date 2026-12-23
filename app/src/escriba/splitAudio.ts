@@ -1,4 +1,5 @@
 import type { Track } from '../main/capture'
+import type { Store } from '../main/store'
 import { loadEscribaBridge, type EscribaNativeBridge, type LegacyMeetingExport } from './bridge'
 
 type Tracks = Partial<Record<Track, AsyncIterable<Float32Array>>>
@@ -9,10 +10,12 @@ type Cut = NonNullable<LegacyMeetingExport['cuts']>[number]
  * patient's. They are read as silence, so whatever this session recorded after the split keeps its time and its words.
  */
 export function ownAudio(
-  id: string, endedAt: number | null | undefined, tracks: Tracks,
+  id: string, store: Pick<Store, 'meeting' | 'segments'>, tracks: Tracks,
   bridge: Pick<EscribaNativeBridge, 'vaultExportLegacySessions'> = loadEscribaBridge(),
 ): Tracks {
   const session = (key: string) => bridge.vaultExportLegacySessions([key], true).find(m => m.id === key)
+  const cuts = session(id)?.cuts ?? []
+  if (!cuts.length) return tracks
   /** Where the lines that left end, those divided again since too. */
   const endOf = (cut: Cut): number => {
     const moved = session(cut.child)
@@ -22,10 +25,18 @@ export function ownAudio(
       ...moved.segments.filter(s => s.seq <= cut.last).map(s => s.endMs),
       ...(moved.cuts ?? []).filter(c => c.first <= cut.last).map(endOf))
   }
-  const others = (session(id)?.cuts ?? []).map(cut => ({
-    from: cut.offset, to: (endedAt ?? 0) > cut.at ? endOf(cut) : Infinity,
-  }))
-  if (!others.length) return tracks
+  const meeting = store.meeting(id), lines = store.segments(id)
+  const continued = (meeting?.endedAt ?? 0) > Math.max(...cuts.map(cut => cut.at))
+  const others = cuts.map(cut => {
+    const before = lines.filter(line => line.startMs < cut.offset).map(line => line.endMs)
+    // Read again, it goes on from the first line it has after the split, if any. Read for the first time, lines may be missing.
+    const after = meeting?.transcriptionAgain ? lines.filter(line => line.startMs >= cut.offset).map(line => line.startMs) : []
+    return {
+      // Words nobody caught in the pause could be from either: each half stays with the line next to it.
+      from: (Math.max(0, ...before) + cut.offset) / 2,
+      to: continued && !after.length ? endOf(cut) : Math.min(...after),
+    }
+  })
 
   async function* silenced(audio: AsyncIterable<Float32Array>) {
     let start = 0

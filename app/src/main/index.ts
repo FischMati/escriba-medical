@@ -1191,7 +1191,7 @@ app.whenReady().then(async () => {
         if(file?.endsWith('.wav')||file?.endsWith('.wav.enc'))tracks[track]=decryptedTrackIterable(file,uploadedAudio)
         else if(file)tracks[track]=decryptedTrackIterable(file,p=>helperDecode(audioHelperPath(),p))
       }
-      return vaultGate.isVaultActive() ? ownAudio(id, store.meeting(id)?.endedAt, tracks) : tracks
+      return vaultGate.isVaultActive() ? ownAudio(id, store, tracks) : tracks
     },
     transcribe: async (id, tracks, options) => {
       await callNames.finished(id)

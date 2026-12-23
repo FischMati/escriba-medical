@@ -20,8 +20,10 @@ beforeEach(() => {
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); vi.unstubAllEnvs() })
 
 /** An invented recording: how loud each stretch is says whose it is. */
-const VOICES = ['', 'Primer paciente', 'Segundo paciente', 'Tercer paciente', 'Vuelve el primero']
-const STRETCHES: Array<[voice: number, seconds: number]> = [[0, 1], [1, 4], [0, 60], [2, 4], [0, 60], [3, 4], [0, 60], [4, 4], [0, 1]]
+const VOICES = ['', 'Primer paciente', 'Segundo paciente', 'Tercer paciente', 'Vuelve el primero', 'Se despide el primero', 'Saluda el segundo']
+const STRETCHES: Array<[voice: number, seconds: number]> = [
+  [0, 1], [1, 4], [0, 4], [5, 2], [0, 48], [6, 2], [0, 4], [2, 4], [0, 60], [3, 4], [0, 60], [4, 4], [0, 1],
+]
 async function* recording() {
   const all = Float32Array.from(STRETCHES.flatMap(([voice, seconds]) => Array<number>(seconds * 16_000).fill(voice / 10)))
   for (let i = 0; i < all.length; i += 11_111) yield all.slice(i, i + 11_111)
@@ -51,7 +53,7 @@ async function session() {
   })
   const saved = createSavedTranscriptions({
     store, ready: () => true, recording: () => false, changed() {}, summarize() {},
-    tracks: async id => ownAudio(id, store.meeting(id)?.endedAt, { me: recording() }),
+    tracks: async id => ownAudio(id, store, { me: recording() }),
     transcribe: async (id, tracks, { save }) => {
       save!((await hear(tracks.me!)).map(line => ({ ...line, meetingId: id, track: 'me', speaker: 'me' })))
       return true
@@ -79,7 +81,7 @@ it('volver a transcribir la primera sesión no trae nada de la que se separó', 
   const s = await session()
   const second = await s.split(s.id)
   expect(await s.readAgain()).toBe('done')
-  expect(s.texts(s.id)).toEqual(['Primer paciente'])
+  expect(s.texts(s.id)).toEqual(['Primer paciente', 'Se despide el primero'])
   expect(s.texts(second)).toEqual(['Lo del segundo'])
 })
 
@@ -89,21 +91,26 @@ it('lee lo que se siguió grabando después de dividir, con su hora, y saltea lo
   await s.split(await s.split(s.id))
   s.store.updateMeeting(s.id, { endedAt: Date.now() + 60_000 })
   expect(await s.readAgain()).toBe('done')
-  expect(s.store.segments(s.id).map(({ startMs, text }) => [startMs, text])).toEqual([[1000, 'Primer paciente'], [193_000, 'Vuelve el primero']])
+  expect(s.store.segments(s.id).map(({ startMs, text }) => [startMs, text])).toEqual([
+    [1000, 'Primer paciente'], [9000, 'Se despide el primero'], [193_000, 'Vuelve el primero'],
+  ])
 })
 
-it('conserva el texto si la sesión separada se borró y ya no se sabe dónde terminaba', async () => {
+it('si la sesión separada se borró, sigue desde lo que la primera ya tenía después, y si no hay nada conserva el texto', async () => {
   const s = await session()
   const second = await s.split(s.id)
-  s.add(193_000, 'Lo que siguió')
   s.store.updateMeeting(s.id, { endedAt: Date.now() + 60_000 })
   s.bridge.vaultDeleteLocalData(second, false)
   const log = vi.spyOn(console, 'error').mockImplementation(() => {})
   expect(await s.readAgain()).toBe('error')
   expect(log).toHaveBeenCalledOnce()
-  expect(s.texts(s.id)).toEqual(['Lo del primero', 'Lo que siguió'])
+  expect(s.texts(s.id)).toEqual(['Lo del primero'])
+
+  s.add(193_000, 'Lo que siguió')
+  expect(await s.readAgain()).toBe('done')
+  expect(s.texts(s.id)).toEqual(['Primer paciente', 'Se despide el primero', 'Vuelve el primero'])
 })
 
 it('la app lee así todas las grabaciones guardadas', () => {
-  expect(readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')).toContain('? ownAudio(id, store.meeting(id)?.endedAt, tracks) : tracks')
+  expect(readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')).toContain('? ownAudio(id, store, tracks) : tracks')
 })
