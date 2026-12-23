@@ -1115,6 +1115,17 @@ app.whenReady().then(async () => {
     removed: id => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('audio:deleted', id) },
     ...(automatic ? { keep: endedAt => keepsRecording(loadSettings(settingsFile), endedAt) } : {}),
   })
+  // Quitting and locking the vault wait for the deletions already under way.
+  const pendingRemovals = new Set<ReturnType<typeof removeRecording>>()
+  const removeAfter = (id: string) => {
+    const removal = removeRecording(id, true)
+    pendingRemovals.add(removal)
+    void removal.finally(() => pendingRemovals.delete(removal))
+  }
+  // Summaries by hand: the audio goes once it is transcribed, unless the bigger Whisper is still to read it again.
+  const removeUnsummarized = (id: string) => {
+    if (store.meeting(id)?.summaryManual && !loadSettings(settingsFile).asrReread?.includes(id)) removeAfter(id)
+  }
   // Escriba no usa diarización acústica presencial (`voices`): se apoya en pistas separadas me/them + callNames.
   const speakersApart = () => false
   const voicesModel = voiceModel({
@@ -1156,7 +1167,7 @@ app.whenReady().then(async () => {
         () => liveSync?.transcriptSettled(m.id, true),
       ).catch(e => console.error('escriba live close failed', e))
     }
-    if (!m.transcriptionDeferred) void transcript.catch(() => undefined)
+    if (!m.transcriptionDeferred) void transcript.then(() => removeUnsummarized(m.id), () => undefined)
       .then(() => qwen3Asr.unloadIfIdle(transcribing)).catch(e => console.warn('ASR unload failed', e))
   })
   const notes = hookNotes({
@@ -1166,7 +1177,7 @@ app.whenReady().then(async () => {
       : undefined,
     voiced: (id) => voices.forSummary(id),
     titled: id => syncSharedMeetingUpdate(id),
-    summarized: id => { folderSuggestions.schedule(id); void removeRecording(id, true); syncSharedMeetingUpdate(id) },
+    summarized: id => { folderSuggestions.schedule(id); removeAfter(id); syncSharedMeetingUpdate(id) },
     // Windows and Linux: a note waiting while the model loads says so (a Mac shows what it always did)
     showLoading: platform !== 'darwin',
     summaryLanguage: () => summaryLanguageSetting(loadSettings(settingsFile)),
@@ -1212,6 +1223,8 @@ app.whenReady().then(async () => {
     transcribed: (id) => {
       // Deferred recordings finish here rather than in onMeetingStopSaved.
       liveSync?.transcriptSettled(id)
+      // The queue still owns the session during this call, and deleting would be refused.
+      queueMicrotask(() => removeUnsummarized(id))
     },
     titleOnly: notes.titleAfterTranscription,
     summarize: id => { void voices.forSummary(id).then(() => notes.writeAgain(id)); conversations.refresh() },
@@ -1588,6 +1601,7 @@ app.whenReady().then(async () => {
       const companionStopped = Promise.race([companion?.stop(), new Promise((r) => setTimeout(r, 500))])
       await Promise.all([savedDrained, media.resume(), settleRecording().then(() => settleTranscription()), companionStopped])
       await Promise.allSettled([drainAudio(), liveSync?.drainBeforeClose()])
+      await Promise.allSettled(pendingRemovals)
       allowQuit = true
       finishQuit()
     })().catch((err) => console.error('quit was cancelled because saving or shutdown failed', err)).finally(() => {
@@ -1881,6 +1895,7 @@ app.whenReady().then(async () => {
     if (rec) stopMeeting(rec.id, 'quit')
     await Promise.all([savedDrained, settleRecording().then(() => settleTranscription())])
     await Promise.allSettled([drainAudio(), escribaIpc.drainBeforeClose()])
+    await Promise.allSettled(pendingRemovals)
     escribaIpc.stop()
     await Promise.all([qwen3Asr.unload(), model.unload().catch(() => {}), embedder.unload().catch(() => {})])
     try { store.close() } catch { /* already closed */ }
