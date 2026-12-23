@@ -849,20 +849,18 @@ impl UnlockedVault {
         let sid = id.to_string();
         let tx = self.conn.unchecked_transaction()?;
         self.forget_split_requests(|_, source| source == *id)?;
-        self.delete("summary-selection", &sid)?;
-        self.delete("voice-profiles", &sid)?;
         for s in self.summaries(id)? {
             self.delete("summary", &s.id.to_string())?;
         }
         for t in self.list::<ChatTurn>("chat")?.into_iter().filter(|t| t.meeting_id == *id) {
             self.delete("chat", &t.id.to_string())?;
         }
-        tx.execute("DELETE FROM audio_clips WHERE meeting_id = ?1", params![sid])?;
-        tx.execute("DELETE FROM meeting_keys WHERE meeting_id = ?1", params![sid])?;
-        tx.execute("DELETE FROM call_names WHERE meeting_id = ?1", params![sid])?;
-        tx.execute("DELETE FROM speaker_notes WHERE meeting_id = ?1", params![sid])?;
-        tx.execute("DELETE FROM segments WHERE meeting_id = ?1", params![sid])?;
-        tx.execute("DELETE FROM records WHERE kind = 'meeting' AND id = ?1", params![sid])?;
+        for table in ["audio_clips", "meeting_keys", "call_names", "speaker_notes", "segments"] {
+            tx.execute(&format!("DELETE FROM {table} WHERE meeting_id = ?1"), [&sid])?;
+        }
+        for kind in ["summary-selection", "voice-profiles", "meeting"] {
+            self.delete(kind, &sid)?;
+        }
         // Lo que llegue después para esta sesión se descarta en vez de quedar esperando.
         self.put("tombstone", &sid, &1)?;
         tx.commit()?;
