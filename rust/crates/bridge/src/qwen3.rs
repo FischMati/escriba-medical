@@ -15,7 +15,7 @@ use std::{
 };
 
 use escriba_ipc::{
-    llm,
+    Request, Response,
     process::{Worker, find_worker},
 };
 use zeroize::Zeroize;
@@ -149,7 +149,7 @@ fn check_file(path: &str, label: &str) -> Result<PathBuf, String> {
 }
 
 fn shutdown_worker(mut loaded: LoadedQwen3) {
-    let _ = loaded.worker.send(&llm::Request::Shutdown);
+    let _ = loaded.worker.send(&Request::Shutdown);
     // Drop mata y espera al proceso hijo si no salió por sí solo.
     drop(loaded);
 }
@@ -177,18 +177,18 @@ fn spawn_and_load(
     let (model, n_ctx, info) = {
         let _dog = Watchdog::arm(pid, Duration::from_secs(180));
         worker
-            .send(&llm::Request::LoadQwen3Asr {
+            .send(&Request::LoadQwen3Asr {
                 model_path: model_path.to_string(),
                 mmproj_path: mmproj_path.to_string(),
                 gpu,
             })
             .map_err(|e| format!("Error enviando LoadQwen3Asr al worker: {e}"))?;
         match worker
-            .recv::<llm::Response>()
+            .recv::<Response>()
             .map_err(|e| format!("El worker Qwen3-ASR no respondió al cargar: {e}"))?
         {
-            llm::Response::Ready { model, n_ctx, info } => (model, n_ctx, info),
-            llm::Response::Error { message, .. } => return Err(message),
+            Response::Ready { model, n_ctx, info } => (model, n_ctx, info),
+            Response::Error { message, .. } => return Err(message),
             _ => return Err("Respuesta inesperada del worker Qwen3-ASR al cargar".into()),
         }
     };
@@ -290,7 +290,7 @@ pub fn transcribe_blocking(
 
     let result = {
         let _dog = Watchdog::arm(loaded.worker.pid(), timeout);
-        let send_res = loaded.worker.send(&llm::Request::TranscribeAudio {
+        let send_res = loaded.worker.send(&Request::TranscribeAudio {
             id: req_id,
             pcm: std::mem::take(&mut pcm),
             language,
@@ -299,8 +299,8 @@ pub fn transcribe_blocking(
         });
         match send_res {
             Err(e) => Err(format!("Error enviando audio al worker Qwen3-ASR: {e}")),
-            Ok(()) => match loaded.worker.recv::<llm::Response>() {
-                Ok(llm::Response::Transcript { text, pieces, logprobs, language, heard, looped, elapsed_ms, .. }) => Ok(Qwen3Transcript {
+            Ok(()) => match loaded.worker.recv::<Response>() {
+                Ok(Response::Transcript { text, pieces, logprobs, language, heard, looped, elapsed_ms, .. }) => Ok(Qwen3Transcript {
                     text: text.trim().to_string(),
                     pieces,
                     logprobs,
@@ -310,7 +310,7 @@ pub fn transcribe_blocking(
                     elapsed_ms,
                     audio_ms,
                 }),
-                Ok(llm::Response::Error { message, .. }) => Err(message),
+                Ok(Response::Error { message, .. }) => Err(message),
                 Ok(_) => Err("Respuesta inesperada del worker Qwen3-ASR".into()),
                 Err(e) => Err(format!("El worker Qwen3-ASR terminó durante la transcripción: {e}")),
             },
