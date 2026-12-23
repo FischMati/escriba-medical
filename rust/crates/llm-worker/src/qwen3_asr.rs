@@ -1,7 +1,7 @@
 //! Transcripción multimodal con Qwen3-ASR GGUF vía `llama.cpp` (`mtmd`),
 //! con aceleración GPU Metal (macOS/iOS) y Vulkan (Windows/Linux) + prompt de vocabulario.
 
-use std::{ffi::CString, num::NonZeroU32};
+use std::num::NonZeroU32;
 
 use llama_cpp_2::{
     context::{LlamaContext, params::LlamaContextParams},
@@ -43,16 +43,16 @@ fn selected_logprob(logits: &[f32], index: usize) -> Result<f64, String> {
 // Token boundaries can split a UTF-8 character. Decode it once, retaining
 // one confidence observation per token. The language header isn't speech.
 fn reading(bytes: &[u8], scores: Vec<(usize, f64)>) -> Reading {
-    let raw = String::from_utf8_lossy(bytes);
-    let mut result = Reading { text: parse_qwen3_asr_output(&raw), ..Reading::default() };
-    if result.text.is_empty() {
-        return result;
-    }
     let marker = b"<asr_text>";
     let mut start = bytes.windows(marker.len()).position(|s| s == marker)
         .map_or(0, |p| p + marker.len());
+    let text = String::from_utf8_lossy(&bytes[start..]).split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut result = Reading { text, ..Reading::default() };
+    if result.text.is_empty() {
+        return result;
+    }
     for (end, score) in scores {
-        if end <= start || end > bytes.len() {
+        if end <= start {
             continue;
         }
         let slice = &bytes[start..end];
@@ -95,9 +95,7 @@ impl Qwen3AsrEngine {
             use_gpu: gpu,
             print_timings: false,
             n_threads: threads(),
-            media_marker: CString::new(mtmd_default_marker()).expect("marcador válido"),
-            image_min_tokens: -1,
-            image_max_tokens: -1,
+            ..MtmdContextParams::default()
         };
         let mtmd = MtmdContext::init_from_file(mmproj_path, &model, &mtmd_params)
             .map_err(|e| format!("no se pudo cargar mmproj de Qwen3-ASR: {e}"))?;
@@ -148,28 +146,17 @@ impl<'a> Reader<'a> {
         prompt: Option<&str>,
         max_tokens: u32,
     ) -> Result<Reading, String> {
-        if pcm_16k.is_empty() {
-            return Ok(Reading::default());
-        }
-
-        let mut prompt_text = build_qwen3_asr_prompt(prompt);
         let bitmap = MtmdBitmap::from_audio_data(pcm_16k)
             .map_err(|e| format!("error al preparar audio para Qwen3-ASR: {e}"))?;
         let chunks = self
             .mtmd
             .tokenize(
-                MtmdInputText {
-                    text: prompt_text.clone(),
-                    add_special: true,
-                    parse_special: true,
-                },
+                MtmdInputText { text: build_qwen3_asr_prompt(prompt), add_special: true, parse_special: true },
                 &[&bitmap],
             )
             .map_err(|e| format!("error al tokenizar audio Qwen3-ASR: {e}"))?;
-        prompt_text.zeroize();
 
-        let max_gen = if max_tokens == 0 { 0 } else { max_tokens.clamp(64, 1024) };
-        let mut ctx = self.context(chunks.total_tokens() as u32 + HEADER_TOKENS + max_gen)?;
+        let mut ctx = self.context(chunks.total_tokens() as u32 + HEADER_TOKENS + max_tokens)?;
         let pos = chunks
             .eval_chunks(self.mtmd, &mut ctx, 0, 0, N_BATCH as i32, true)
             .map_err(|e| format!("error al evaluar audio Qwen3-ASR: {e}"))?;
@@ -177,19 +164,19 @@ impl<'a> Reader<'a> {
         let heard = heard_languages(ctx.get_logits_ith(-1), |name| {
             vocab.tokenize(format!(" {name}").as_bytes(), false, false).first().map(|t| t.0 as usize)
         });
-        let output = if max_gen == 0 {
+        let output = if max_tokens == 0 {
             Reading { heard, ..Reading::default() }
         } else {
-            let language = chosen_language(language, &heard);
-            Reading { language: language.into(), heard, ..self.write(&mut ctx, pos, language, max_gen)? }
+            let (code, name) = chosen_language(language, &heard);
+            Reading { language: code.into(), heard, ..self.write(&mut ctx, pos, name, max_tokens)? }
         };
         self.ctx = Some(ctx);
         Ok(output)
     }
 
-    fn write(&self, ctx: &mut LlamaContext<'_>, mut pos: i32, language: &str, max_gen: u32) -> Result<Reading, String> {
+    fn write(&self, ctx: &mut LlamaContext<'_>, mut pos: i32, language_name: &str, max_tokens: u32) -> Result<Reading, String> {
         let vocab = self.model.vocab();
-        let header = vocab.tokenize(format!(" {}<asr_text>", language_name(language)).as_bytes(), false, true);
+        let header = vocab.tokenize(format!(" {language_name}<asr_text>").as_bytes(), false, true);
         let mut batch = LlamaBatch::new(header.len(), 1);
         for (i, token) in header.iter().enumerate() {
             batch.add(*token, pos, &[0], i + 1 == header.len()).map_err(|e| e.to_string())?;
@@ -202,22 +189,14 @@ impl<'a> Reader<'a> {
         let mut scores = Vec::new();
         let mut tokens = Vec::new();
         let mut looped = true;
-        for _ in 0..max_gen {
+        for _ in 0..max_tokens {
             let idx = batch.n_tokens() - 1;
             let token = sampler.sample(ctx, idx);
-            sampler.accept(token);
             if vocab.is_eog(token) {
                 looped = false;
                 break;
             }
-            let piece = vocab.token_to_piece(token, true, None);
-            out_bytes.extend_from_slice(&piece);
-            if out_bytes.ends_with(b"<|im_end|>") {
-                let keep = out_bytes.len().saturating_sub(b"<|im_end|>".len());
-                out_bytes.truncate(keep);
-                looped = false;
-                break;
-            }
+            out_bytes.extend_from_slice(&vocab.token_to_piece(token, true, None));
             scores.push((out_bytes.len(), selected_logprob(ctx.get_logits_ith(idx), token.0 as usize)?));
             tokens.push(token.0);
             if let Some(keep) = before_loop(&tokens) {
@@ -237,8 +216,11 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Idiomas que Qwen3-ASR conoce, con el código corto que usa Escriba.
-pub const LANGUAGES: [(&str, &str); 30] = [
+/// El código corto que usa Escriba y el nombre que escribe el modelo.
+type Language = (&'static str, &'static str);
+
+/// Idiomas que Qwen3-ASR conoce.
+const LANGUAGES: [Language; 30] = [
     ("es", "Spanish"), ("en", "English"), ("pt", "Portuguese"), ("fr", "French"), ("it", "Italian"), ("de", "German"),
     ("zh", "Chinese"), ("yue", "Cantonese"), ("ar", "Arabic"), ("id", "Indonesian"), ("ko", "Korean"), ("ru", "Russian"),
     ("th", "Thai"), ("vi", "Vietnamese"), ("ja", "Japanese"), ("tr", "Turkish"), ("hi", "Hindi"), ("ms", "Malay"),
@@ -247,14 +229,10 @@ pub const LANGUAGES: [(&str, &str); 30] = [
 ];
 
 /// Lo que el modelo escribe en lugar de un idioma cuando no oye voz.
-const NO_SPEECH: (&str, &str) = ("none", "None");
+const NO_SPEECH: Language = ("none", "None");
 
 /// Lugar para el nombre del idioma y `<asr_text>`.
 const HEADER_TOKENS: u32 = 16;
-
-fn language_name(code: &str) -> &'static str {
-    LANGUAGES.iter().find(|(id, _)| *id == code).unwrap_or(&NO_SPEECH).1
-}
 
 /// Probabilidad de cada idioma, y de que no haya voz, en el lugar donde el modelo nombra el idioma.
 /// Van de mayor a menor. Se descartan las que no llegan a uno en mil.
@@ -272,22 +250,18 @@ fn heard_languages(logits: &[f32], token_of: impl Fn(&str) -> Option<usize>) -> 
 }
 
 /// El idioma en que se escribe: el pedido, el que mejor se oye entre varios pedidos, o el que mejor se oye de todos.
-fn chosen_language(asked: Option<&str>, heard: &[(String, f64)]) -> &'static str {
-    let asked: Vec<&'static str> = asked.unwrap_or("").split(',').filter_map(language_code).collect();
-    let mut order = heard.iter().filter_map(|(code, _)| language_code(code));
+fn chosen_language(asked: Option<&str>, heard: &[(String, f64)]) -> Language {
+    let asked: Vec<Language> = asked.unwrap_or("").split(',').filter_map(known_language).collect();
+    let mut order = heard.iter().filter_map(|(code, _)| known_language(code));
     if asked.is_empty() {
-        return order.next().unwrap_or(NO_SPEECH.0);
+        return order.next().unwrap_or(NO_SPEECH);
     }
-    order.find(|code| asked.contains(code)).unwrap_or(asked[0])
+    order.find(|language| asked.contains(language)).unwrap_or(asked[0])
 }
 
-/// El código de Escriba para `es`, `es-AR` o `Spanish`. Nada si Qwen3-ASR no conoce el idioma o se pide `auto`.
-fn language_code(asked: &str) -> Option<&'static str> {
-    let asked = asked.trim();
-    let short = asked.split(['-', '_']).next().unwrap_or(asked);
-    LANGUAGES.iter()
-        .find(|(id, name)| id.eq_ignore_ascii_case(short) || name.eq_ignore_ascii_case(asked))
-        .map(|(id, _)| *id)
+/// Nada si Qwen3-ASR no conoce el idioma o se pide `auto`.
+fn known_language(code: &str) -> Option<Language> {
+    LANGUAGES.into_iter().find(|(known, _)| *known == code)
 }
 
 /// Cuántos fragmentos quedan antes de que el final empiece a repetirse. Nada si no se repite.
@@ -304,22 +278,10 @@ fn before_loop(tokens: &[i32]) -> Option<usize> {
 /// Construye el prompt oficial de Qwen3-ASR con contexto/vocabulario en `system` y el marcador
 /// `<__media__>` en `user` (envuelto automáticamente por `mtmd` con `<|audio_start|>...<|audio_end|>`).
 /// Termina justo donde el modelo nombra el idioma que oye.
-pub fn build_qwen3_asr_prompt(context_prompt: Option<&str>) -> String {
+fn build_qwen3_asr_prompt(context_prompt: Option<&str>) -> String {
     let sys = context_prompt.map(str::trim).unwrap_or("");
     let marker = mtmd_default_marker();
     format!("<|im_start|>system\n{sys}<|im_end|>\n<|im_start|>user\n{marker}<|im_end|>\n<|im_start|>assistant\nlanguage")
-}
-
-/// Limpia el prefijo `language <Idioma><asr_text>` si el modelo corrió en autodetección.
-pub fn parse_qwen3_asr_output(raw: &str) -> String {
-    let body = match raw.split_once("<asr_text>") {
-        Some((_, after)) => after,
-        None => raw,
-    };
-    body.replace("<|im_end|>", "")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[cfg(test)]
@@ -359,13 +321,11 @@ mod tests {
     #[test]
     fn writes_in_the_language_asked_or_the_best_heard_of_several() {
         let heard = [("zh".to_string(), 0.6), ("en".to_string(), 0.3), ("es".to_string(), 0.1)];
-        assert_eq!(chosen_language(Some("es-AR"), &heard), "es");
-        assert_eq!(chosen_language(Some("es,en"), &heard), "en");
-        assert_eq!(chosen_language(Some("pt,it"), &heard), "pt");
-        assert_eq!(chosen_language(Some("auto"), &heard), "zh");
-        assert_eq!(chosen_language(None, &[("none".to_string(), 0.9)]), "none");
-        assert_eq!(language_name("es"), "Spanish");
-        assert_eq!(language_name("none"), "None");
+        assert_eq!(chosen_language(Some("es"), &heard), ("es", "Spanish"));
+        assert_eq!(chosen_language(Some("es,en"), &heard), ("en", "English"));
+        assert_eq!(chosen_language(Some("pt,it"), &heard), ("pt", "Portuguese"));
+        assert_eq!(chosen_language(Some("auto"), &heard), ("zh", "Chinese"));
+        assert_eq!(chosen_language(None, &[("none".to_string(), 0.9)]), ("none", "None"));
     }
 
     #[test]
@@ -381,14 +341,9 @@ mod tests {
     }
 
     #[test]
-    fn strips_language_header_from_autodetect_output() {
-        assert_eq!(
-            parse_qwen3_asr_output("language Spanish<asr_text>Hola Juan, ¿cómo venís?<|im_end|>"),
-            "Hola Juan, ¿cómo venís?"
-        );
-        assert_eq!(
-            parse_qwen3_asr_output("  Bastante bien.  "),
-            "Bastante bien."
-        );
+    fn strips_the_language_header_and_extra_spaces() {
+        let text = |raw: &str| reading(raw.as_bytes(), vec![]).text;
+        assert_eq!(text("language Spanish<asr_text>Hola Juan, ¿cómo venís?"), "Hola Juan, ¿cómo venís?");
+        assert_eq!(text("  Bastante   bien.  "), "Bastante bien.");
     }
 }

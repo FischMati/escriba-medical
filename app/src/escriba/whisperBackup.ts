@@ -57,6 +57,6 @@ export function whisperBackup(dir: string, catalog: Catalog, download: DownloadD
     current, downloads,
     start() { pending ??= prepare().finally(() => { pending = undefined }) },
     idle: async () => { await pending },
-    onReady(cb: () => void) { listeners.add(cb); return () => { listeners.delete(cb) } },
+    onReady(cb: () => void) { listeners.add(cb); return () => listeners.delete(cb) },
   }
 }

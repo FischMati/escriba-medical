@@ -1,45 +1,11 @@
-import type { whisperBackup } from './whisperBackup'
 import type { Catalog, CatalogAsr } from '@yogurt/picker'
 import { copyFileSync, existsSync, linkSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { ensureFile, fileNameFor, isVerified, type DownloadDeps } from '../main/downloader'
-import { friendly, SetupController, type Installed, type SetupDeps } from '../main/setup'
+import { ensureFile, fileNameFor, isVerified } from '../main/downloader'
+import { friendly, SetupController, type SetupDeps } from '../main/setup'
 import type { SetupState } from '../shared/types'
 import { resolveLegacyModelsDir } from './legacyPaths'
-
-function legacyModelsDir(): string | undefined {
-  return resolveLegacyModelsDir()
-}
-
-/**
- * Reutiliza sin volver a descargar los archivos Qwen3-ASR 1.7B (~2.5 GB) ya presentes en una
- * instalación previa de Escriba (`com.fischmati.escriba/models`), enlazando o copiando hacia
- * `<modelsDir>/asr/` antes de que `ensureFile` verifique su SHA-256.
- */
-function reuseLegacyQwen3Models(asrDir: string): void {
-  const srcDir = legacyModelsDir()
-  if (!srcDir || !existsSync(srcDir)) return
-  for (const item of [QWEN3_ASR_MODEL, QWEN3_MMPROJ_MODEL]) {
-    const file = fileNameFor(item.url)
-    const dst = join(asrDir, file)
-    if (existsSync(dst)) continue
-    const src = join(srcDir, file)
-    if (!existsSync(src)) continue
-    try {
-      const st = statSync(src)
-      if (!st.isFile() || st.size !== item.bytes) continue
-      mkdirSync(asrDir, { recursive: true })
-      try {
-        linkSync(src, dst)
-      } catch {
-        copyFileSync(src, dst)
-      }
-      console.info('ESCRIBA MODELS', `reutilizado ${file} desde instalación previa`)
-    } catch {
-      /* fallback a descarga normal */
-    }
-  }
-}
+import type { Backup, whisperBackup } from './whisperBackup'
 
 /** Especificación exacta de Qwen3-ASR 1.7B Q8_0 + mmproj de Escriba (models/manifest.json). */
 export const QWEN3_ASR_MODEL: CatalogAsr = {
@@ -82,27 +48,37 @@ export function escribaCatalog(base: Catalog): Catalog {
   }
 }
 
+/**
+ * Reutiliza sin volver a descargar los archivos Qwen3-ASR 1.7B (~2.5 GB) ya presentes en una
+ * instalación previa de Escriba (`com.fischmati.escriba/models`), enlazando o copiando hacia
+ * `<modelsDir>/asr/` antes de que `ensureFile` verifique su SHA-256.
+ */
+function reuseLegacyQwen3Models(asrDir: string): void {
+  const legacyDir = resolveLegacyModelsDir()
+  if (!legacyDir) return
+  for (const { url, bytes } of [QWEN3_ASR_MODEL, QWEN3_MMPROJ_MODEL]) {
+    const file = fileNameFor(url), src = join(legacyDir, file), dst = join(asrDir, file)
+    if (existsSync(dst) || !existsSync(src)) continue
+    try {
+      if (statSync(src).size !== bytes) continue
+      mkdirSync(asrDir, { recursive: true })
+      try { linkSync(src, dst) } catch { copyFileSync(src, dst) }
+      console.info('ESCRIBA MODELS', `reutilizado ${file} desde instalación previa`)
+    } catch {
+      /* fallback a descarga normal */
+    }
+  }
+}
+
 export type Qwen3Paths = { model: string; mmproj: string }
 
-export type EscribaSetup = {
-  readonly state: SetupState
-  onState(cb: (s: SetupState) => void): () => void
-  start(): Promise<void>
-  retry(): Promise<void>
-  installed(): Installed | undefined
-  backup(): ReturnType<ReturnType<typeof whisperBackup>['current']>
+/** Lo que Medical usa del asistente de Yogurt, el respaldo de Whisper y los archivos de Qwen. */
+export type EscribaSetup = Pick<SetupController,
+  'state' | 'onState' | 'start' | 'retry' | 'idle' | 'installed' | 'modelActivity' | 'onWhisper' | 'wantWhisper' |
+  'notesPath' | 'notesModelLoaded' | 'onNotesModel' | 'onEmbedModel' | 'downloadUpgrade' | 'skipUpgrade' | 'removeUpgrade'
+> & {
+  backup(): Backup | undefined
   qwen3Paths(): Qwen3Paths | undefined
-  modelActivity(): ReturnType<SetupController['modelActivity']>
-  notesPath(): string | undefined
-  notesModelLoaded(path: string): void
-  downloadUpgrade(): void
-  skipUpgrade(): Promise<void>
-  removeUpgrade(retire: (remove: () => void) => Promise<void>): Promise<void>
-  onNotesModel(cb: () => void): () => void
-  onEmbedModel(cb: () => void): () => void
-  onWhisper(cb: () => void): () => void
-  wantWhisper(): void
-  idle(): Promise<void>
 }
 
 export type EscribaSetupDeps = Omit<SetupDeps, 'speed' | 'parakeet'> & { backup?: ReturnType<typeof whisperBackup> }
@@ -113,145 +89,106 @@ export type EscribaSetupDeps = Omit<SetupDeps, 'speed' | 'parakeet'> & { backup?
  * - Descarga verificada por SHA-256 de ambos archivos de Qwen3-ASR (`Q8_0` + `mmproj`) en `<modelsDir>/asr/`.
  * - Progreso unificado y compatibilidad total con la gestión de modelos LLM/embeddings de Yogurt.
  */
-export function createEscribaSetup(deps: EscribaSetupDeps): EscribaSetup {
-  const asrDir = join(deps.modelsDir, 'asr')
-  const mmprojFile = fileNameFor(QWEN3_MMPROJ_MODEL.url)
-  const mmprojSha = deps.sha256Override ?? QWEN3_MMPROJ_MODEL.sha256
-  const mmprojFull = join(asrDir, mmprojFile)
+export function createEscribaSetup({ backup, ...deps }: EscribaSetupDeps): EscribaSetup {
+  const dir = join(deps.modelsDir, 'asr'), fileName = fileNameFor(QWEN3_MMPROJ_MODEL.url)
+  const sha256 = deps.sha256Override ?? QWEN3_MMPROJ_MODEL.sha256
+  const mmproj = join(dir, fileName)
+  const inner = new SetupController({ ...deps, getCatalog: async () => escribaCatalog(await deps.getCatalog()) })
 
-  const inner = new SetupController({
-    ...deps,
-    getCatalog: async () => escribaCatalog(await deps.getCatalog()),
-    speed: undefined,
-    parakeet: undefined,
-  })
-
-  let phaseOverride: SetupState | undefined
-  let mmprojPath: string | undefined
-  let mmprojDownloadFraction: number | undefined
+  /** Lo que se muestra mientras se busca el mmproj, o si falló. Después habla el asistente de Yogurt. */
+  let own: SetupState | undefined
+  /** La parte de la barra que ya llenó el mmproj: nada si estaba descargado. */
+  let share = 0
   let busy = false
-  let mmprojNeededWeight = false
+  const downloads = new Map<string, number>()
   const listeners = new Set<(s: SetupState) => void>()
 
-  const currentState = (): SetupState => {
-    if (phaseOverride) return phaseOverride
+  function state(): SetupState {
+    if (own) return own
     const s = inner.state
-    if (mmprojNeededWeight && s.phase === 'downloading') {
-      return { ...s, fraction: Math.min(1, MMPROJ_SHARE + s.fraction * (1 - MMPROJ_SHARE)) }
-    }
-    return s
+    return s.phase === 'downloading' ? { ...s, fraction: share + s.fraction * (1 - share) } : s
   }
-
-  const emit = () => {
-    const st = currentState()
-    for (const l of listeners) l(st)
+  function emit() {
+    const s = state()
+    for (const notify of listeners) notify(s)
+  }
+  function show(s: SetupState) {
+    own = s
+    emit()
   }
 
   inner.onState(s => {
-    if (s.phase === 'ready') deps.backup?.start()
-    if (!phaseOverride) emit()
+    if (s.phase === 'ready') backup?.start()
+    emit()
   })
 
-  const ensureMmproj = async (download: DownloadDeps): Promise<string> => {
-    if (isVerified(asrDir, mmprojFile, mmprojSha)) {
-      mmprojNeededWeight = false
-      mmprojPath = mmprojFull
-      return mmprojFull
+  async function ensureMmproj(): Promise<void> {
+    share = 0
+    if (isVerified(dir, fileName, sha256)) return
+    share = MMPROJ_SHARE
+    downloads.set(mmproj, 0)
+    show({ phase: 'downloading', fraction: 0 })
+    let shown = -1
+    const onProgress = ({ fraction }: { fraction: number }) => {
+      downloads.set(mmproj, fraction)
+      const percent = Math.floor(fraction * MMPROJ_SHARE * 100)
+      if (percent === shown) return
+      shown = percent
+      show({ phase: 'downloading', fraction: fraction * MMPROJ_SHARE })
     }
-    mmprojNeededWeight = true
-    mmprojDownloadFraction = 0
-    phaseOverride = { phase: 'downloading', fraction: 0 }
-    emit()
-    let lastPct = -1
     try {
-      const path = await ensureFile(
-        {
-          url: QWEN3_MMPROJ_MODEL.url,
-          sha256: mmprojSha,
-          sizeGB: QWEN3_MMPROJ_MODEL.sizeGB,
-          dir: asrDir,
-          fileName: mmprojFile,
-          onProgress: (p) => {
-            mmprojDownloadFraction = p.fraction
-            const mapped = Math.min(MMPROJ_SHARE, p.fraction * MMPROJ_SHARE)
-            const pct = Math.floor(mapped * 100)
-            if (pct !== lastPct) {
-              lastPct = pct
-              phaseOverride = { phase: 'downloading', fraction: mapped }
-              emit()
-            }
-          },
-        },
-        download,
-      )
-      mmprojPath = path
-      return path
-    } finally {
-      mmprojDownloadFraction = undefined
-    }
+      await ensureFile({ ...QWEN3_MMPROJ_MODEL, sha256, dir, fileName, onProgress }, deps.download)
+    } finally { downloads.delete(mmproj) }
   }
 
-  const start = async (): Promise<void> => {
+  async function start(): Promise<void> {
     if (busy) return
     busy = true
     try {
-      phaseOverride = { phase: 'checking', fraction: 0 }
-      emit()
-      if (!deps.sha256Override) reuseLegacyQwen3Models(asrDir)
-      await ensureMmproj(deps.download)
-      phaseOverride = undefined
+      show({ phase: 'checking', fraction: 0 })
+      if (!deps.sha256Override) reuseLegacyQwen3Models(dir)
+      await ensureMmproj()
+      own = undefined
       await inner.start()
     } catch (err) {
       console.error('escriba setup (mmproj) failed', err)
-      phaseOverride = { phase: 'error', fraction: 0, message: friendly(err) }
-      emit()
+      show({ phase: 'error', fraction: 0, message: friendly(err) })
     } finally {
       busy = false
     }
   }
 
-  const retry = async (): Promise<void> => {
-    if (phaseOverride?.phase === 'error') {
-      phaseOverride = undefined
-      return start()
-    }
-    deps.backup?.start()
-    return inner.retry()
-  }
-
   return {
-    get state() {
-      return currentState()
-    },
+    get state() { return state() },
     onState(cb) {
       listeners.add(cb)
-      return () => { listeners.delete(cb) }
+      return () => listeners.delete(cb)
     },
     start,
-    retry,
-    installed: () => inner.installed(),
-    backup: () => deps.backup?.current(),
-    qwen3Paths: () => {
-      const model = inner.installed()?.asr
-      if (!model || !mmprojPath) return undefined
-      return { model, mmproj: mmprojPath }
+    async retry() {
+      if (own?.phase === 'error') return start()
+      backup?.start()
+      return inner.retry()
     },
-    modelActivity: () => {
-      const base = inner.modelActivity()
-      const downloads = new Map(base.downloads)
-      if (mmprojDownloadFraction !== undefined) downloads.set(mmprojFull, mmprojDownloadFraction)
-      for (const [file, progress] of deps.backup?.downloads ?? []) downloads.set(file, progress)
-      return { downloads, busy: base.busy || busy }
+    installed: () => inner.installed(),
+    backup: () => backup?.current(),
+    qwen3Paths() {
+      const model = inner.installed()?.asr
+      return model ? { model, mmproj } : undefined
+    },
+    modelActivity() {
+      const yogurt = inner.modelActivity()
+      return { downloads: new Map([...yogurt.downloads, ...downloads, ...(backup?.downloads ?? [])]), busy: yogurt.busy || busy }
     },
     notesPath: () => inner.notesPath(),
-    notesModelLoaded: (path) => inner.notesModelLoaded(path),
+    notesModelLoaded: path => inner.notesModelLoaded(path),
     downloadUpgrade: () => inner.downloadUpgrade(),
     skipUpgrade: () => inner.skipUpgrade(),
-    removeUpgrade: (retire) => inner.removeUpgrade(retire),
-    onNotesModel: (cb) => inner.onNotesModel(cb),
-    onEmbedModel: (cb) => inner.onEmbedModel(cb),
-    onWhisper: (cb) => deps.backup?.onReady(cb) ?? inner.onWhisper(cb),
-    wantWhisper: () => deps.backup?.start(),
-    idle: async () => { await inner.idle(); await deps.backup?.idle() },
+    removeUpgrade: retire => inner.removeUpgrade(retire),
+    onNotesModel: cb => inner.onNotesModel(cb),
+    onEmbedModel: cb => inner.onEmbedModel(cb),
+    onWhisper: cb => backup?.onReady(cb) ?? inner.onWhisper(cb),
+    wantWhisper: () => backup?.start(),
+    async idle() { await inner.idle(); await backup?.idle() },
   }
 }

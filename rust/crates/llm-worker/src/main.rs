@@ -1,285 +1,59 @@
-//! Worker del modelo de lenguaje (llama.cpp, p. ej. Gemma 4) en un proceso aparte.
+//! Worker de Qwen3-ASR (llama.cpp) en un proceso aparte.
 //!
 //! - Solo stdin/stdout; la app lo lanza en un sandbox sin red.
 //! - Logs de llama.cpp descartados (podrían incluir fragmentos del prompt).
-//! - Genera de a un pedido; un `Cancel` corta la generación en curso.
+//! - El primer pedido carga el modelo. Los demás transcriben, de a uno, hasta que la app cierra el canal.
 
 use std::{
-    collections::VecDeque,
-    io::{self, BufReader, BufWriter, Write},
+    io::{self, BufReader, BufWriter, Read, Write},
     path::Path,
-    sync::mpsc,
     time::Instant,
 };
 
-use escriba_ipc::{
-    llm::{Request, Response},
-    read_frame, write_frame,
-};
+use escriba_ipc::{Request, Response, read_frame, write_frame};
+use escriba_llm_worker::qwen3_asr::Qwen3AsrEngine;
 use llama_cpp_2::llama_backend::LlamaBackend;
-use escriba_llm_worker::{Engine, PromptCache, generate_with_cache, load, prefill, qwen3_asr::Qwen3AsrEngine};
-use zeroize::Zeroize;
-
-fn run_loaded_llm(
-    backend: &LlamaBackend,
-    engine: &Engine,
-    rx: &mpsc::Receiver<Request>,
-    backlog: &mut VecDeque<Request>,
-    out: &mut BufWriter<io::StdoutLock<'_>>,
-) -> bool {
-    let mut cache: Option<PromptCache<'_>> = None;
-    while let Some(req) = backlog.pop_front().or_else(|| rx.recv().ok()) {
-        match req {
-            Request::Count { mut messages } => {
-                let resp = escriba_llm_worker::count_prompt(engine, &messages)
-                    .map(|tokens| Response::Count { tokens, context: engine.n_ctx })
-                    .unwrap_or_else(|message| Response::Error { id: None, message });
-                for m in &mut messages {
-                    m.content.zeroize();
-                }
-                if write_frame(out, &resp).is_err() {
-                    return false;
-                }
-            }
-            Request::Prefill { id, mut messages, raw_prefix } => {
-                let started = Instant::now();
-                let res = (|| -> Result<(u32, u32), String> {
-                    if cache.is_none() {
-                        cache = Some(PromptCache::new(backend, engine)?);
-                    }
-                    let c = cache.as_mut().unwrap();
-                    prefill(engine, c, &messages, raw_prefix, || {
-                        let mut cancelled = false;
-                        while let Ok(r) = rx.try_recv() {
-                            match r {
-                                Request::Cancel { id: cid } if cid == id => cancelled = true,
-                                Request::Cancel { .. } => {}
-                                other => {
-                                    // Un pedido real (p. ej. Generate) interrumpe el prefill de inmediato.
-                                    if matches!(other, Request::Generate { .. } | Request::Shutdown) {
-                                        cancelled = true;
-                                    }
-                                    backlog.push_back(other);
-                                }
-                            }
-                        }
-                        cancelled
-                    })
-                })();
-                for m in &mut messages {
-                    m.content.zeroize();
-                }
-                let resp = match res {
-                    Ok((cached_tokens, decoded_tokens)) => Response::Prefilled {
-                        id,
-                        cached_tokens,
-                        decoded_tokens,
-                        elapsed_ms: started.elapsed().as_millis() as u64,
-                    },
-                    Err(message) => Response::Error { id: Some(id), message },
-                };
-                if write_frame(out, &resp).is_err() {
-                    return false;
-                }
-            }
-            Request::Generate {
-                id,
-                mut messages,
-                max_tokens,
-                temperature,
-            } => {
-                let started = Instant::now();
-                let result = generate_with_cache(
-                    backend,
-                    engine,
-                    cache.as_mut(),
-                    &messages,
-                    max_tokens,
-                    temperature,
-                    || {
-                        let mut cancelled = false;
-                        while let Ok(r) = rx.try_recv() {
-                            match r {
-                                Request::Cancel { id: cid } if cid == id => cancelled = true,
-                                Request::Cancel { .. } => {}
-                                other => backlog.push_back(other),
-                            }
-                        }
-                        cancelled
-                    },
-                    |text| {
-                        write_frame(out, &Response::Token { id, text: text.to_string() })
-                            .map_err(|e| e.to_string())
-                    },
-                );
-                for m in messages.iter_mut() {
-                    m.content.zeroize();
-                }
-                let resp = match result {
-                    Ok((prompt_tokens, completion_tokens)) => Response::Done {
-                        id,
-                        prompt_tokens,
-                        completion_tokens,
-                        elapsed_ms: started.elapsed().as_millis() as u64,
-                    },
-                    Err(message) => Response::Error { id: Some(id), message },
-                };
-                if write_frame(out, &resp).is_err() {
-                    return false;
-                }
-            }
-            Request::Cancel { .. } => {}
-            Request::Shutdown => return false,
-            other => {
-                // Nuevo Load / LoadQwen3Asr: salir para soltar `cache` y `engine` limpiamente.
-                backlog.push_front(other);
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn run_loaded_asr(
-    backend: &LlamaBackend,
-    mut engine: Qwen3AsrEngine,
-    rx: &mpsc::Receiver<Request>,
-    backlog: &mut VecDeque<Request>,
-    out: &mut BufWriter<io::StdoutLock<'_>>,
-) -> bool {
-    let mut reader = engine.reader(backend);
-    while let Some(req) = backlog.pop_front().or_else(|| rx.recv().ok()) {
-        let resp = match req {
-            Request::TranscribeAudio { id, mut pcm, language, mut prompt, max_tokens } => {
-                let started = Instant::now();
-                let result = reader.transcribe(&pcm, language.as_deref(), prompt.as_deref(), max_tokens);
-                pcm.zeroize();
-                prompt.zeroize();
-                match result {
-                    Ok(reading) => Response::Transcript {
-                        id,
-                        text: reading.text,
-                        pieces: reading.pieces,
-                        logprobs: reading.logprobs,
-                        language: reading.language,
-                        heard: reading.heard,
-                        looped: reading.looped,
-                        elapsed_ms: started.elapsed().as_millis() as u64,
-                    },
-                    Err(message) => Response::Error { id: Some(id), message },
-                }
-            }
-            Request::Count { .. } | Request::Prefill { .. } | Request::Generate { .. } => {
-                Response::Error { id: None, message: "modelo no cargado".into() }
-            }
-            Request::Cancel { .. } => continue,
-            Request::Shutdown => return false,
-            other => {
-                // Nuevo Load / LoadQwen3Asr: salir para soltar `reader` y `engine` limpiamente.
-                backlog.push_front(other);
-                return true;
-            }
-        };
-        if write_frame(out, &resp).is_err() {
-            return false;
-        }
-    }
-    false
-}
 
 fn main() {
     escriba_core::hardening::harden_process();
     let mut backend = LlamaBackend::init().expect("inicializar llama.cpp");
     backend.void_logs();
+    // Falla solo si la app cerró el canal: no queda nadie a quien contestarle.
+    let _ = serve(&backend, &mut BufReader::new(io::stdin().lock()), &mut BufWriter::new(io::stdout().lock()));
+}
 
-    // Hilo lector: permite recibir `Cancel` mientras se genera.
-    let (tx, rx) = mpsc::channel::<Request>();
-    std::thread::spawn(move || {
-        let stdin = io::stdin();
-        let mut input = BufReader::new(stdin.lock());
-        while let Ok(Some(req)) = read_frame::<_, Request>(&mut input) {
-            if tx.send(req).is_err() {
-                break;
-            }
-        }
-    });
+fn serve(backend: &LlamaBackend, input: &mut impl Read, out: &mut impl Write) -> io::Result<()> {
+    let Some(Request::LoadQwen3Asr { ref model_path, ref mmproj_path, gpu }) = read_frame(input)? else {
+        return Ok(());
+    };
+    let mut engine = match Qwen3AsrEngine::load(backend, model_path, mmproj_path, gpu) {
+        Ok(engine) => engine,
+        Err(message) => return write_frame(out, &Response::Error { id: None, message }),
+    };
+    let ready = Response::Ready {
+        model: Path::new(model_path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        n_ctx: 4096,
+        info: format!("llama.cpp+mtmd (Qwen3-ASR), gpu={gpu}"),
+    };
+    write_frame(out, &ready)?;
 
-    let stdout = io::stdout();
-    let mut out = BufWriter::new(stdout.lock());
-    // Pedidos que llegaron durante una generación (no se descartan).
-    let mut backlog: VecDeque<Request> = VecDeque::new();
-
-    while let Some(req) = backlog.pop_front().or_else(|| rx.recv().ok()) {
-        match req {
-            Request::Load { model_path, n_ctx, gpu } => {
-                match load(&backend, &model_path, n_ctx, gpu) {
-                    Ok(e) => {
-                        let r = Response::Ready {
-                            model: Path::new(&model_path)
-                                .file_name()
-                                .map(|s| s.to_string_lossy().into_owned())
-                                .unwrap_or_default(),
-                            n_ctx: e.n_ctx,
-                            info: format!("llama.cpp, gpu={gpu}, gemma4={}", e.gemma4),
-                        };
-                        if write_frame(&mut out, &r).is_err() {
-                            break;
-                        }
-                        if !run_loaded_llm(&backend, &e, &rx, &mut backlog, &mut out) {
-                            break;
-                        }
-                    }
-                    Err(message) => {
-                        if write_frame(&mut out, &Response::Error { id: None, message }).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-            Request::LoadQwen3Asr {
-                model_path,
-                mmproj_path,
-                gpu,
-            } => match Qwen3AsrEngine::load(&backend, &model_path, &mmproj_path, gpu) {
-                Ok(engine) => {
-                    let r = Response::Ready {
-                        model: Path::new(&model_path)
-                            .file_name()
-                            .map(|s| s.to_string_lossy().into_owned())
-                            .unwrap_or_default(),
-                        n_ctx: 4096,
-                        info: format!("llama.cpp+mtmd (Qwen3-ASR), gpu={gpu}"),
-                    };
-                    if write_frame(&mut out, &r).is_err() {
-                        break;
-                    }
-                    if !run_loaded_asr(&backend, engine, &rx, &mut backlog, &mut out) {
-                        break;
-                    }
-                }
-                Err(message) => {
-                    if write_frame(&mut out, &Response::Error { id: None, message }).is_err() {
-                        break;
-                    }
-                }
+    let mut reader = engine.reader(backend);
+    while let Some(Request::TranscribeAudio { id, ref pcm, ref language, ref prompt, max_tokens }) = read_frame(input)? {
+        let started = Instant::now();
+        let response = match reader.transcribe(pcm, language.as_deref(), prompt.as_deref(), max_tokens) {
+            Ok(reading) => Response::Transcript {
+                id,
+                text: reading.text,
+                pieces: reading.pieces,
+                logprobs: reading.logprobs,
+                language: reading.language,
+                heard: reading.heard,
+                looped: reading.looped,
+                elapsed_ms: started.elapsed().as_millis() as u64,
             },
-            Request::TranscribeAudio { id, mut pcm, mut prompt, .. } => {
-                pcm.zeroize();
-                prompt.zeroize();
-                let resp = Response::Error { id: Some(id), message: "Qwen3-ASR no cargado".into() };
-                if write_frame(&mut out, &resp).is_err() {
-                    break;
-                }
-            }
-            Request::Count { .. } | Request::Prefill { .. } | Request::Generate { .. } => {
-                let resp = Response::Error { id: None, message: "modelo no cargado".into() };
-                if write_frame(&mut out, &resp).is_err() {
-                    break;
-                }
-            }
-            Request::Cancel { .. } => {}
-            Request::Shutdown => break,
-        }
+            Err(message) => Response::Error { id: Some(id), message },
+        };
+        write_frame(out, &response)?;
     }
-    let _ = out.flush();
+    Ok(())
 }

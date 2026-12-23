@@ -9,14 +9,14 @@ export type BridgeInfo = {
 }
 
 export type Qwen3LoadOpts = {
-  workerPath?: string
+  workerPath: string
   modelPath: string
   mmprojPath: string
-  gpu?: boolean
+  gpu: boolean
 }
 
 export type Qwen3ReadyInfo = {
-  gpu?: boolean
+  gpu: boolean
   model: string
   nCtx: number
   info: string
@@ -27,23 +27,23 @@ export type Qwen3ReadyInfo = {
 export type Qwen3TranscribeOpts = {
   pcm: Float32Array
   /** `es`; varios separados por coma: se escribe en el que mejor se oye; `auto` */
-  language?: string
+  language: string
   prompt?: string
-  partial?: boolean
+  partial: boolean
   /** cero: solo dice qué idioma oye */
-  maxTokens?: number
+  maxTokens: number
 }
 
 export type Qwen3TranscriptResult = {
   text: string
-  pieces?: string[]
-  logprobs?: number[]
-  /** el idioma en que se escribió */
-  language?: string
+  pieces: string[]
+  logprobs: number[]
+  /** el idioma en que se escribió. Vacío si solo escuchó */
+  language: string
   /** los idiomas que oye (`none`: sin voz), del más probable al menos */
-  heard?: Array<{ language: string; probability: number }>
+  heard: Array<{ language: string; probability: number }>
   /** se quedó repitiendo lo mismo: el texto llega hasta la primera repetición */
-  looped?: boolean
+  looped: boolean
   elapsedMs: number
   audioMs: number
 }
