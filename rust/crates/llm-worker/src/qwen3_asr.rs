@@ -1,8 +1,9 @@
 //! Transcripción multimodal con Qwen3-ASR GGUF vía `llama.cpp` (`mtmd`),
 //! con aceleración GPU Metal (macOS/iOS) y Vulkan (Windows/Linux) + prompt de vocabulario.
 
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, time::Instant};
 
+use escriba_ipc::Reading;
 use llama_cpp_2::{
     context::{LlamaContext, params::LlamaContextParams},
     llama_backend::LlamaBackend,
@@ -14,19 +15,6 @@ use llama_cpp_2::{
 use zeroize::Zeroize;
 
 const N_BATCH: usize = 512;
-
-#[derive(Debug, Default)]
-pub struct Reading {
-    pub text: String,
-    pub pieces: Vec<String>,
-    pub logprobs: Vec<f64>,
-    /// Código del idioma en que se escribió el texto.
-    pub language: String,
-    /// Lo que el modelo oye antes de escribir: el código de cada idioma y `none` (sin voz), con su probabilidad.
-    pub heard: Vec<(String, f64)>,
-    /// El modelo se quedó repitiendo lo mismo, o no terminó. El texto llega hasta la primera repetición.
-    pub looped: bool,
-}
 
 // Greedy decoding chooses the largest logit. Subtract it before the
 // exponentials and read the distribution before the next decode.
@@ -146,6 +134,7 @@ impl<'a> Reader<'a> {
         prompt: Option<&str>,
         max_tokens: u32,
     ) -> Result<Reading, String> {
+        let started = Instant::now();
         let bitmap = MtmdBitmap::from_audio_data(pcm_16k)
             .map_err(|e| format!("error al preparar audio para Qwen3-ASR: {e}"))?;
         let chunks = self
@@ -171,7 +160,7 @@ impl<'a> Reader<'a> {
             Reading { language: code.into(), heard, ..self.write(&mut ctx, pos, name, max_tokens)? }
         };
         self.ctx = Some(ctx);
-        Ok(output)
+        Ok(Reading { elapsed_ms: started.elapsed().as_millis() as u64, ..output })
     }
 
     fn write(&self, ctx: &mut LlamaContext<'_>, mut pos: i32, language_name: &str, max_tokens: u32) -> Result<Reading, String> {

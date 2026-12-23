@@ -10,16 +10,16 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
     time::Duration,
 };
 
 use escriba_ipc::{
-    Request, Response,
+    Reading, Request,
     process::{Worker, find_worker},
 };
+use serde::de::DeserializeOwned;
 
 struct LoadedQwen3 {
     worker: Worker,
@@ -104,11 +104,6 @@ fn close(loaded: &mut Option<LoadedQwen3>) -> bool {
     loaded.take().is_some()
 }
 
-fn next_req_id() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
 fn resolve_worker_binary(explicit: Option<&str>) -> Result<PathBuf, String> {
     if let Some(p) = explicit.filter(|s| !s.trim().is_empty()) {
         let path = PathBuf::from(p);
@@ -131,7 +126,7 @@ fn folder_of<'a>(path: &'a str, label: &str) -> Result<&'a Path, String> {
 }
 
 /// Manda un pedido y espera la respuesta. Si no llega en `limit`, corta el proceso.
-fn ask(worker: &mut Worker, request: &Request, limit: Duration) -> io::Result<Response> {
+fn ask<T: DeserializeOwned>(worker: &mut Worker, request: &Request, limit: Duration) -> io::Result<Result<T, String>> {
     let _armed = kill_after(worker.pid(), limit);
     worker.send(request)?;
     worker.recv()
@@ -142,15 +137,17 @@ fn spawn_and_load(worker_bin: &Path, model_path: &str, mmproj_path: &str, gpu: b
     let mut worker = Worker::spawn(worker_bin, &[], &readable)
         .map_err(|e| format!("No se pudo lanzar escriba-llm-worker: {e}"))?;
     let request = Request::LoadQwen3Asr { model_path: model_path.into(), mmproj_path: mmproj_path.into(), gpu };
-    match ask(&mut worker, &request, Duration::from_secs(180)) {
-        Ok(Response::Ready { model, n_ctx, info }) => {
-            let ready = Qwen3Ready { gpu, model, n_ctx, info, sandboxed: worker.sandboxed, pid: worker.pid() };
-            Ok(LoadedQwen3 { worker, ready })
-        }
-        Ok(Response::Error { message, .. }) => Err(message),
-        Ok(_) => Err("Respuesta inesperada del worker Qwen3-ASR al cargar".into()),
-        Err(e) => Err(format!("El worker Qwen3-ASR no respondió al cargar: {e}")),
-    }
+    ask::<()>(&mut worker, &request, Duration::from_secs(180))
+        .map_err(|e| format!("El worker Qwen3-ASR no respondió al cargar: {e}"))??;
+    let ready = Qwen3Ready {
+        gpu,
+        model: Path::new(model_path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        n_ctx: 4096,
+        info: format!("llama.cpp+mtmd (Qwen3-ASR), gpu={gpu}"),
+        sandboxed: worker.sandboxed,
+        pid: worker.pid(),
+    };
+    Ok(LoadedQwen3 { worker, ready })
 }
 
 pub fn load_blocking(
@@ -187,7 +184,6 @@ pub fn transcribe_blocking(
 ) -> Result<Qwen3Transcript, String> {
     let audio_ms = pcm.len() as u64 / 16;
     let request = Request::TranscribeAudio {
-        id: next_req_id(),
         pcm,
         language,
         prompt,
@@ -206,26 +202,14 @@ pub fn transcribe_blocking(
         Duration::from_secs(if partial { 60 } else { 180 })
     };
 
-    let result = match ask(&mut loaded.worker, &request, limit) {
-        Ok(Response::Transcript { text, pieces, logprobs, language, heard, looped, elapsed_ms, .. }) => Ok(Qwen3Transcript {
-            text: text.trim().to_string(),
-            pieces,
-            logprobs,
-            language,
-            heard,
-            looped,
-            elapsed_ms,
-            audio_ms,
-        }),
-        Ok(Response::Error { message, .. }) => Err(message),
-        Ok(_) => Err("Respuesta inesperada del worker Qwen3-ASR".into()),
-        Err(e) => Err(format!("El worker Qwen3-ASR terminó durante la transcripción: {e}")),
-    };
-    if result.is_err() {
+    let read = ask::<Reading>(&mut loaded.worker, &request, limit)
+        .unwrap_or_else(|e| Err(format!("El worker Qwen3-ASR terminó durante la transcripción: {e}")));
+    if read.is_err() {
         // Descartar worker caído/colgado para que el próximo intento lo relance limpio.
         close(&mut guard);
     }
-    result
+    let Reading { text, pieces, logprobs, language, heard, looped, elapsed_ms } = read?;
+    Ok(Qwen3Transcript { text, pieces, logprobs, language, heard, looped, elapsed_ms, audio_ms })
 }
 
 pub fn unload_blocking() -> bool {
