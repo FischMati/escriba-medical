@@ -48,10 +48,8 @@ function ProfileName() {
 }
 
 function LicenseChip({ license }: { license: EscribaLicenseStatus }) {
-  if (license.state === 'valid') {
-    return <span className="escriba-chip ok">{`Activa (${license.name ?? license.plan ?? 'Escriba Medical'})`}</span>
-  }
-  if (license.state === 'trial') return <span className="escriba-chip warn">{`Prueba gratuita · ${license.daysLeft ?? 0} días`}</span>
+  if (license.state === 'valid') return <span className="escriba-chip ok">{`Activa (${license.name})`}</span>
+  if (license.state === 'trial') return <span className="escriba-chip warn">{`Prueba gratuita · ${license.daysLeft} días`}</span>
   return <span className="escriba-chip err">Acceso de solo lectura</span>
 }
 

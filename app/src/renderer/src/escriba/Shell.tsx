@@ -29,7 +29,7 @@ export function EscribaShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     const { vault } = window.escriba
     void vault.status().then((st) => {
-      if (!st.exists && !st.gateBypassed) setHoldRecovery(true)
+      setHoldRecovery(!st.exists)
       setStatus(st)
     })
     const offReady = vault.onReady(setStatus)

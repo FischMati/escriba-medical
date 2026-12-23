@@ -96,7 +96,7 @@ export function VaultTools() {
   const tools = useContext(MedicalContext)
   if (!tools) return null
   const { license, open } = tools
-  const warning = license && (!license.allowsUse || (license.state === 'trial' && (license.daysLeft ?? 99) <= 5))
+  const warning = license && (!license.allowsUse || (license.state === 'trial' && license.daysLeft! <= 5))
   return (
     <div data-testid="escriba-toolbar" className="medical-tools">
       {warning && (

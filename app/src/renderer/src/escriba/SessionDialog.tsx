@@ -54,7 +54,7 @@ export function useIncomingSessions() {
     refresh()
     return () => { active = false; off(); window.removeEventListener('focus', refresh) }
   }, [enabled])
-  return enabled ? ids : []
+  return ids
 }
 
 type IncomingProps = { ids: string[]; navigate: (route: string) => void }
