@@ -315,6 +315,7 @@ it.each([
   ['toca «Empezar» o se recarga', false, true],
   ['deja de funcionar', true, false],
   ['deja de funcionar', false, false],
+  ['se destruye', false, false],
 ] as const)('no cierra la bóveda mientras se ve el código de recuperación, hasta que la ventana %s (recordar: %s)', async (how, remember, stillOpen) => {
   const gate = makeGate(false)
   const sender = { isDestroyed: () => false, isCrashed: () => false }
@@ -326,6 +327,8 @@ it.each([
   expect(gate.isVaultActive()).toBe(true)
 
   if (how === 'deja de funcionar') sender.isCrashed = () => true
+  // Electron ya no contesta por una ventana destruida.
+  else if (how === 'se destruye') Object.assign(sender, { isDestroyed: () => true, isCrashed: () => { throw new Error('Object has been destroyed') } })
   else await handlers.get('escriba:vault:status')!({ sender })
   await vi.advanceTimersByTimeAsync(15_000)
   expect(gate.isVaultActive()).toBe(stillOpen)
