@@ -69,7 +69,7 @@ export function SessionDivisionModal({
         setSelectedSeq(null)
         await load()
       } else {
-        const childId = await window.escriba.division.split(meetingId, selectedSeq, false)
+        const childId = await window.escriba.division.split(meetingId, selectedSeq)
         onSplitDone(childId)
       }
     } catch (err) {

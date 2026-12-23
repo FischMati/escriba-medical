@@ -99,7 +99,6 @@ export type LegacySegmentExport = {
 
 export type LegacyMeetingExport = {
   speakerRevision?: number
-  splitCount?: number
   /** from, to: which part of the first one's audio it took. Splits from before that was written down have none */
   cuts?: Array<{ at: number; child: string; first: number; last: number; offset: number; from?: number | null; to?: number | null }>
   recording?: boolean
