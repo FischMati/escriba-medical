@@ -1,6 +1,6 @@
 import { dismissPause, pauseLength } from './SessionPause'
 import { MedicalDialog } from './MedicalDialog'
-import { cleanError, Messages, useAction } from './MedicalTools'
+import { cleanError, Messages, SmallButton, useAction } from './MedicalTools'
 import { useCallback, useEffect, useState } from 'react'
 import type { EscribaDivisionInfo } from '../../../escriba/preload'
 import { clock } from '../../../shared/transcript'
@@ -95,20 +95,8 @@ export function SessionDivisionModal({
                   <div className="escriba-notice escriba-row between">
                     <span>Pausa de {pauseLength(gap)}. ¿Es otra sesión?</span>
                     <div className="escriba-row">
-                      <button
-                        type="button"
-                        className="escriba-btn escriba-btn-primary escriba-btn-sm"
-                        onClick={() => setSelectedSeq(seg.boundary)}
-                      >
-                        Elegir este corte
-                      </button>
-                      <button
-                        type="button"
-                        className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                        onClick={() => void dismiss(seg.boundary!)}
-                      >
-                        Ignorar
-                      </button>
+                      <SmallButton kind="primary" onClick={() => setSelectedSeq(seg.boundary)}>Elegir este corte</SmallButton>
+                      <SmallButton kind="ghost" onClick={() => void dismiss(seg.boundary!)}>Ignorar</SmallButton>
                     </div>
                   </div>
                 )}
@@ -127,14 +115,9 @@ export function SessionDivisionModal({
                     <span>{seg.text}</span>
                   </div>
                   {seg.boundary != null && (
-                    <button
-                      type="button"
-                      aria-pressed={isSelected}
-                      className={`escriba-btn escriba-btn-sm ${isSelected ? 'escriba-btn-primary' : 'escriba-btn-ghost'}`}
-                      onClick={() => setSelectedSeq(seg.boundary)}
-                    >
+                    <SmallButton kind={isSelected ? 'primary' : 'ghost'} aria-pressed={isSelected} onClick={() => setSelectedSeq(seg.boundary)}>
                       {isSelected ? 'Corte elegido' : 'Cortar acá'}
-                    </button>
+                    </SmallButton>
                   )}
                 </div>
               </div>
@@ -149,22 +132,10 @@ export function SessionDivisionModal({
             La segunda sesión empieza en {fmtTs(selected.startMs)}.
           </span>
           <div className="escriba-row">
-            <button
-              type="button"
-              className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-              disabled={busy}
-              onClick={() => setSelectedSeq(null)}
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              className="escriba-btn escriba-btn-primary escriba-btn-sm"
-              disabled={busy}
-              onClick={() => void confirmSplit(selected.boundary!)}
-            >
+            <SmallButton kind="ghost" disabled={busy} onClick={() => setSelectedSeq(null)}>Cancelar</SmallButton>
+            <SmallButton kind="primary" disabled={busy} onClick={() => void confirmSplit(selected.boundary!)}>
               {busy ? 'Dividiendo…' : confirmLabel}
-            </button>
+            </SmallButton>
           </div>
         </div>
       )}

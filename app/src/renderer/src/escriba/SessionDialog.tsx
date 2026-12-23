@@ -4,7 +4,7 @@ import type { Meeting } from '../../../shared/types'
 import type { EscribaContact, EscribaSyncStatus, ReviewTurn, SharedSession } from '../../../escriba/preload'
 import { AudioLines, ChevronRight, Circle, Lock, Users } from '../components/Icons'
 import { People } from '../components/People'
-import { cleanError, MedicalContext, Messages, sessionChanged, syncOff, useAction } from './MedicalTools'
+import { cleanError, MedicalContext, Messages, sessionChanged, SmallButton, syncOff, useAction } from './MedicalTools'
 import { MedicalDialog } from './MedicalDialog'
 import { ContactSummary, Recipients, scope, ShareTiming } from './SessionStart'
 
@@ -236,8 +236,9 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
         {session.titlePending && <p className="escriba-muted">El título espera confirmación del equipo que grabó. Ambos necesitan la versión 0.2.5 o posterior.</p>}
         <div className="escriba-row between">
           <span className="escriba-muted">{connection(sync)}</span>
-          <button className="escriba-btn escriba-btn-ghost escriba-btn-sm" disabled={busy || sync?.disabled}
-            onClick={() => void run(() => window.escriba.sync.now(), '')}>Sincronizar ahora</button>
+          <SmallButton kind="ghost" disabled={busy || sync?.disabled} onClick={() => void run(() => window.escriba.sync.now(), '')}>
+            Sincronizar ahora
+          </SmallButton>
         </div>
       </div>}
       {session.mine && !session.planned && !(recording && linked.length) && meeting.state !== 'prepared' &&

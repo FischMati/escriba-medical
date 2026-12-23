@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react'
+import { createContext, useContext, useState, type ComponentProps } from 'react'
 import { Lock, UserRound, Users } from '../components/Icons'
 import type { EscribaLicenseStatus, EscribaSyncStatus } from '../../../escriba/preload'
 
@@ -50,6 +50,10 @@ export function Messages({ error, notice }: { error: string; notice?: string }) 
     {error && <div className="escriba-alert" role="alert">{error}</div>}
     {notice && <div className="escriba-notice" role="status">{notice}</div>}
   </>
+}
+
+export function SmallButton({ kind, ...props }: { kind: 'primary' | 'ghost' | 'danger' } & ComponentProps<'button'>) {
+  return <button type="button" className={`escriba-btn escriba-btn-${kind} escriba-btn-sm`} {...props} />
 }
 
 function pendingLabel(sync: EscribaSyncStatus | null) {

@@ -1,5 +1,5 @@
 import { MedicalDialog } from './MedicalDialog'
-import { Messages, useAction } from './MedicalTools'
+import { Messages, SmallButton, useAction } from './MedicalTools'
 import { useEffect, useState } from 'react'
 import type { EscribaLicenseStatus } from '../../../escriba/preload'
 
@@ -35,10 +35,9 @@ function ProfileName() {
         <input id="medical-profile-name" data-testid="medical-profile-name" value={name} maxLength={80}
           disabled={saved === undefined || busy} autoComplete="off" aria-describedby="medical-profile-hint" required
           onChange={event => { setName(event.target.value); setNotice(''); setError('') }} />
-        <button type="submit" className="escriba-btn escriba-btn-primary escriba-btn-sm"
-          disabled={busy || saved === undefined || !next || next === saved}>
+        <SmallButton kind="primary" type="submit" disabled={busy || saved === undefined || !next || next === saved}>
           {busy ? 'Guardando…' : 'Guardar nombre'}
-        </button>
+        </SmallButton>
       </div>
       <p className="escriba-muted" id="medical-profile-hint">
         Se actualiza en Contactos. Las sesiones y los nombres de las voces quedan como están.
@@ -114,21 +113,11 @@ export function LicenseAndVaultModal({
             aria-label="Clave de licencia"
             placeholder="Clave de licencia"
           />
-          <button
-            type="submit"
-            className="escriba-btn escriba-btn-primary escriba-btn-sm"
-            disabled={busy || !keyInput.trim()}
-          >
-            Activar
-          </button>
+          <SmallButton kind="primary" type="submit" disabled={busy || !keyInput.trim()}>Activar</SmallButton>
           {license?.state === 'valid' && (
-            <button
-              type="button"
-              className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-              onClick={() => void run(async () => onLicenseChange(await window.escriba.license.remove()))}
-            >
+            <SmallButton kind="ghost" onClick={() => void run(async () => onLicenseChange(await window.escriba.license.remove()))}>
               Quitar
-            </button>
+            </SmallButton>
           )}
         </form>
       </div>
@@ -166,13 +155,7 @@ export function LicenseAndVaultModal({
               placeholder="Al menos 10 caracteres"
             />
           </label>
-          <button
-            type="submit"
-            className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-            disabled={busy || !curPass || newPass.length < 10}
-          >
-            Cambiar contraseña
-          </button>
+          <SmallButton kind="ghost" type="submit" disabled={busy || !curPass || newPass.length < 10}>Cambiar contraseña</SmallButton>
         </div>
       </form>
     </MedicalDialog>
