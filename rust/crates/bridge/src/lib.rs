@@ -209,7 +209,7 @@ pub async fn vault_unlock(
     passphrase: String,
     legacy_dir: Option<String>,
 ) -> Result<serde_json::Value> {
-    let (profile, adopted_legacy) = tokio::task::spawn_blocking(move || {
+    let profile = tokio::task::spawn_blocking(move || {
         vault_state::unlock(
             &PathBuf::from(data_dir),
             passphrase,
@@ -224,7 +224,6 @@ pub async fn vault_unlock(
             "displayName": profile.display_name,
             "createdAt": profile.created_at,
         },
-        "adoptedLegacy": adopted_legacy,
     }))
 }
 
@@ -277,8 +276,8 @@ pub fn vault_lock() -> bool {
 
 /// Abre `yogurt.db` con la clave SQLCipher derivada en Rust desde la bóveda abierta (la clave nunca toca JS).
 #[napi]
-pub fn open_vault_store_db(db_path: String, read_only: Option<bool>) -> Result<SqlCipherDb> {
-    vault_state::open_vault_store_db(db_path, read_only.unwrap_or(false)).map_err(err)
+pub fn open_vault_store_db(db_path: String) -> Result<SqlCipherDb> {
+    vault_state::open_vault_store_db(db_path).map_err(err)
 }
 
 /// Exporta sesiones de `vault.db` (bóveda legacy o compartidas) para poblar `yogurt.db` sin perder ninguna.

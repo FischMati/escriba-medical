@@ -822,7 +822,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault_state::{VaultSession, slot};
+    use crate::vault_state::{keep_open, lock};
     use escriba_core::{
         crypto::KdfParams,
         model::Profile,
@@ -1004,7 +1004,7 @@ mod tests {
     #[test]
     fn a_private_copy_keeps_only_the_lines_of_the_last_complete_transcript() {
         let (dir, vault, b, contact) = paired();
-        *slot().lock().unwrap() = Some(VaultSession { vault, data_dir: dir.clone(), legacy_vault_path: None });
+        keep_open(vault, &dir, None).unwrap();
         let line = |start_ms, text: &str| RawSegment { start_ms, end_ms: start_ms + 900, speaker: Some("me".into()), text: text.into() };
         let old = [line(0, "Hola"), line(1_000, "Frase vieja")];
         let new = [line(0, "Hola"), line(1_000, "Frase nueva"), line(2_000, "Y otra")];
@@ -1042,7 +1042,7 @@ mod tests {
         let received: Vec<_> = b.segments(&id.parse().unwrap()).unwrap().into_iter().map(|x| x.text).collect();
         assert_eq!(received, ["Hola", "Frase nueva", "Y otra"]);
 
-        *slot().lock().unwrap() = None;
+        lock();
         let _ = std::fs::remove_dir_all(dir);
     }
 

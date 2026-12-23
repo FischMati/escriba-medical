@@ -93,7 +93,6 @@ export type LegacySegmentExport = {
 
 export type LegacyMeetingExport = {
   speakerRevision?: number
-  splitCount?: number
   /** from, to: which part of the first one's audio it took. Splits from before that was written down have none */
   cuts?: Array<{ at: number; child: string; first: number; last: number; offset: number; from?: number | null; to?: number | null }>
   recording?: boolean
@@ -194,7 +193,7 @@ export type EscribaNativeBridge = {
   qwen3AsrStatus(): Qwen3Status
   vaultStatus(dataDir: string, legacyDir?: string | null): VaultStatusInfo
   vaultCreate(dataDir: string, displayName: string, passphrase: string): Promise<{ recoveryCode: string; profile: VaultProfile }>
-  vaultUnlock(dataDir: string, passphrase: string, legacyDir?: string | null): Promise<{ profile: VaultProfile; adoptedLegacy: boolean }>
+  vaultUnlock(dataDir: string, passphrase: string, legacyDir?: string | null): Promise<{ profile: VaultProfile }>
   vaultRecover(dataDir: string, recoveryCode: string, newPassphrase: string, legacyDir?: string | null): Promise<VaultProfile>
   vaultChangePassphrase(currentPassphrase: string, newPassphrase: string): Promise<void>
   vaultRenameProfile(expected: string, name: string): string
