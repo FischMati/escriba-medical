@@ -645,7 +645,6 @@ impl UnlockedVault {
         let key = self.meeting_key(meeting_id)?;
         let segs = self.segments(meeting_id)?;
         let notes = self.speaker_notes(meeting_id)?;
-        let call_names: Vec<_> = notes.call_names.clone().into_iter().collect();
 
         let mut added = Vec::new();
         for cid in contact_ids {
@@ -663,7 +662,7 @@ impl UnlockedVault {
                 meeting: shared_view(&meeting),
                 meeting_key: key.expose().to_vec(),
             })?;
-            self.queue_segments(c, meeting_id, &segs, &call_names)?;
+            self.queue_segments(c, meeting_id, &segs, &notes.call_names)?;
             if !notes.hidden.is_empty() {
                 self.queue_meeting_update(c, &meeting)?;
             }
@@ -956,7 +955,7 @@ impl UnlockedVault {
         let key = self.meeting_key(meeting_id)?;
         let mut seq = self.next_seq(&m)?;
         let mut out = Vec::with_capacity(raw.len());
-        let mut call_names = Vec::new();
+        let mut call_names = BTreeMap::new();
         for (index, r) in raw.iter().enumerate() {
             let text = r.text.trim().to_string();
             if text.is_empty() {
@@ -975,7 +974,7 @@ impl UnlockedVault {
             self.store_segment(meeting_id, &key, &seg)?;
             if let Some(Some(name)) = names.get(index) {
                 self.store_call_name(meeting_id, &key, seq, name)?;
-                call_names.push((seq, name.clone()));
+                call_names.insert(seq, name.clone());
             }
             out.push(seg);
             seq += 1;
@@ -1129,26 +1128,21 @@ impl UnlockedVault {
 
     // El relay admite 256 KiB por sobre. Reservamos espacio para firmas, claves y
     // padding. Las secuencias y los nombres pertenecen al mismo lote, aun tras un corte.
-    fn queue_segments(&self, to: &Contact, id: &Uuid, segments: &[Segment], names: &[(u32, String)]) -> Result<()> {
+    fn queue_segments(&self, to: &Contact, id: &Uuid, segments: &[Segment], names: &BTreeMap<u32, String>) -> Result<()> {
         const BUDGET: usize = 224 * 1024;
         let mut remaining = segments;
         while !remaining.is_empty() {
             let mut size = 0;
             let mut count = 0;
-            let mut batch_names = Vec::new();
             for seg in remaining {
-                let name = names.binary_search_by_key(&seg.seq, |n| n.0).ok().map(|i| &names[i]);
                 // The signed message uses JSON *inside* the binary envelope.
                 // Escaped quotes, line breaks and signature bytes all count.
                 let mut bytes = Zeroizing::new(serde_json::to_vec(seg)?).len() + 1;
-                if let Some(name) = name {
-                    bytes += Zeroizing::new(serde_json::to_vec(name)?).len() + 1;
+                if let Some(name) = names.get(&seg.seq) {
+                    bytes += Zeroizing::new(serde_json::to_vec(&(seg.seq, name))?).len() + 1;
                 }
                 if size + bytes > BUDGET {
                     break;
-                }
-                if let Some(name) = name {
-                    batch_names.push(name.clone());
                 }
                 count += 1;
                 size += bytes;
@@ -1156,12 +1150,13 @@ impl UnlockedVault {
             if count == 0 {
                 return Err(Error::Format("fragmento demasiado largo para compartir".into()));
             }
+            let (batch, rest) = remaining.split_at(count);
             self.queue(to, Body::Segments {
                 meeting_id: *id,
-                segments: remaining[..count].to_vec(),
-                call_names: batch_names,
+                segments: batch.to_vec(),
+                call_names: batch.iter().filter_map(|s| Some((s.seq, names.get(&s.seq)?.clone()))).collect(),
             })?;
-            remaining = &remaining[count..];
+            remaining = rest;
         }
         Ok(())
     }

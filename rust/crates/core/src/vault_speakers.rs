@@ -227,11 +227,12 @@ impl UnlockedVault {
                 continue;
             }
             let key = self.meeting_key(&meeting.id)?;
-            let names: Vec<_> = self.speaker_notes(&meeting.id)?.call_names.into_iter().collect();
-            for batch in names.chunks(32) {
-                let segments = batch.iter().map(|(seq, _)| self.stored_segment(&meeting.id, &key, *seq))
+            let names = self.speaker_notes(&meeting.id)?.call_names;
+            let seqs: Vec<_> = names.keys().copied().collect();
+            for batch in seqs.chunks(32) {
+                let segments = batch.iter().map(|&seq| self.stored_segment(&meeting.id, &key, seq))
                     .collect::<Result<Vec<_>>>()?;
-                self.queue_segments(contact, &meeting.id, &segments, batch)?;
+                self.queue_segments(contact, &meeting.id, &segments, &names)?;
             }
         }
         Ok(())
