@@ -7,10 +7,7 @@ export type EncryptedDbExtras = {
   readonly [ENCRYPTED_TAG]: true
   snapshotTo(destPath: string): void
   openSibling(siblingPath: string, opts?: { readOnly?: boolean }): DatabaseSync & EncryptedDbExtras
-  isEncrypted(): boolean
 }
-
-export type CompatibleDatabase = DatabaseSync & Partial<EncryptedDbExtras>
 
 export function isEncryptedDb(db: unknown): db is DatabaseSync & EncryptedDbExtras {
   return !!db && typeof db === 'object' && ENCRYPTED_TAG in db
@@ -33,8 +30,7 @@ export function wrapSqlCipherDb(native: NativeSqlCipherDb): DatabaseSync & Encry
           return native.runQuery(sql, params)
         },
         get(...params: unknown[]) {
-          const row = native.getQuery(sql, params)
-          return row === null ? undefined : row
+          return native.getQuery(sql, params) ?? undefined
         },
         all(...params: unknown[]) {
           return native.allQuery(sql, params)
@@ -55,25 +51,21 @@ export function wrapSqlCipherDb(native: NativeSqlCipherDb): DatabaseSync & Encry
     openSibling(siblingPath: string, opts?: { readOnly?: boolean }) {
       return wrapSqlCipherDb(native.openSibling(siblingPath, opts?.readOnly === true))
     },
-    isEncrypted() {
-      return native.isEncrypted()
-    },
   }
   return wrapper as unknown as DatabaseSync & EncryptedDbExtras
 }
 
 /** Abre `file` cifrado con la subclave SQLCipher derivada en Rust desde la bóveda abierta. */
-export function openVaultDatabase(file: string, readOnly = false): DatabaseSync & EncryptedDbExtras {
-  const bridge = loadEscribaBridge()
-  return wrapSqlCipherDb(bridge.openVaultStoreDb(file, readOnly))
+export function openVaultDatabase(file: string): DatabaseSync & EncryptedDbExtras {
+  return wrapSqlCipherDb(loadEscribaBridge().openVaultStoreDb(file))
 }
 
 /** Abre `file` con una clave hex explícita (para tests unitarios y validación del adapter SQLCipher). */
 export function openSqlCipherDatabase(
   file: string,
-  keyHex?: string,
+  keyHex: string,
   opts?: { readOnly?: boolean },
 ): DatabaseSync & EncryptedDbExtras {
   const bridge = loadEscribaBridge()
-  return wrapSqlCipherDb(new bridge.SqlCipherDb(file, keyHex ?? null, opts?.readOnly === true))
+  return wrapSqlCipherDb(new bridge.SqlCipherDb(file, keyHex, opts?.readOnly === true))
 }

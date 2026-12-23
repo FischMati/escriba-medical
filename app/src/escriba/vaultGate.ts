@@ -1,7 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage } from 'electron'
 import { DeviceAccess } from './deviceAccess'
 import { devicePrompt } from './devicePrompt'
-import { join } from 'node:path'
 import { isFake, userDataDir } from '../main/paths'
 import { relaunchOptions, stripAppImageEnv } from '../main/relaunch'
 import { loadEscribaBridge, type EscribaNativeBridge, type VaultStatusInfo } from './bridge'
@@ -16,16 +15,7 @@ export type GateStatus = VaultStatusInfo & {
   ready: boolean
 }
 
-export function legacyEscribaDir(): string {
-  return (
-    resolveLegacyEscribaDir({ appData: app.getPath('appData'), marker: 'vault.db' }) ??
-    join(app.getPath('appData'), 'com.fischmati.escriba')
-  )
-}
-
-export function isVaultGateBypassed(): boolean {
-  return isFake() && process.env.ESCRIBA_TEST_VAULT_GATE !== '1'
-}
+const legacyEscribaDir = () => resolveLegacyEscribaDir({ appData: app.getPath('appData') })
 
 export type VaultGateController = {
   /** Bloquea el arranque antes de `openStore(...)` hasta que el usuario cree/desbloquee la bóveda. */
@@ -36,10 +26,6 @@ export type VaultGateController = {
   dbFactory(): DbFactory | undefined
   /** Registra el cierre ordenado al bloquear (detener grabación, cifrar audio, cerrar DB, zeroize). */
   setLockTeardown(fn: () => Promise<void>, isRecording: () => boolean): void
-  /** Ejecuta bloqueo inmediato (manual o por inactividad). */
-  lockNow(): Promise<boolean>
-  /** Reinicia el contador de auto-bloqueo por actividad del usuario. */
-  touch(): void
   /** Indica si la bóveda real está abierta (false en fake mode sin gate). */
   isVaultActive(): boolean
 }
@@ -47,7 +33,7 @@ export type VaultGateController = {
 export function createVaultGate(
   bridgeLoader: () => EscribaNativeBridge = loadEscribaBridge,
 ): VaultGateController {
-  const bypassed = isVaultGateBypassed()
+  const bypassed = isFake() && process.env.ESCRIBA_TEST_VAULT_GATE !== '1'
   const saved = new DeviceAccess(userDataDir(), safeStorage, bridgeLoader)
   const supportsRemember = !bypassed && (process.platform === 'darwin' || process.platform === 'win32')
   let opening = false
@@ -299,16 +285,11 @@ export function createVaultGate(
       if (screenLocked && saved.followsDevice() && !recordingCheck()) void lockNow('device')
     },
     dbFactory() {
-      if (bypassed) return undefined
-      return (file: string) => openVaultDatabase(file)
+      return bypassed ? undefined : openVaultDatabase
     },
     setLockTeardown(fn, isRecording) {
       lockTeardown = fn
       recordingCheck = isRecording
-    },
-    lockNow,
-    touch() {
-      lastActivity = Date.now()
     },
     isVaultActive() {
       return !bypassed && unlocked

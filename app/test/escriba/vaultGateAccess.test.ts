@@ -275,7 +275,7 @@ it('con permiso sigue abierta después de una hora y al revocarlo recupera el bl
   expect(gate.isVaultActive()).toBe(true)
   expect(devicePrompt).not.toHaveBeenCalled()
   await call('forget')
-  gate.touch()
+  await call('touch')
   await vi.advanceTimersByTimeAsync(15 * 60_000)
   expect(gate.isVaultActive()).toBe(false)
   expect(existsSync(join(dir, 'medical-access.keep-open'))).toBe(false)

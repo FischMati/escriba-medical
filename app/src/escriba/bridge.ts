@@ -67,7 +67,6 @@ export type NativeSqlCipherDb = {
   allQuery(sql: string, params: unknown[]): Record<string, unknown>[]
   snapshotTo(destPath: string): void
   openSibling(siblingPath: string, readOnly?: boolean): NativeSqlCipherDb
-  isEncrypted(): boolean
   close(): void
 }
 
@@ -209,7 +208,7 @@ export type EscribaNativeBridge = {
   vaultForgetAccess(dataDir: string): void
   vaultOpenAccess(dataDir: string, sealed: Buffer): Promise<void>
   vaultLock(): boolean
-  openVaultStoreDb(dbPath: string, readOnly?: boolean): NativeSqlCipherDb
+  openVaultStoreDb(dbPath: string): NativeSqlCipherDb
   syncRequestTitle(id: string, contact: string, previous: string, title: string): void
   syncCorrectTranscript(meetingId: string, revision: number, seq: number, before: string, text: string, offsets: number[]): void
   syncEditSpeakers(meetingId: string, revision: number, changesJson: string): void
