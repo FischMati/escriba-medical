@@ -15,6 +15,8 @@ type Infer = (input: Qwen3TranscribeOpts, signal: AbortSignal) => Promise<Qwen3T
 /** cada tramo con voz, en muestras; ninguno: silencio */
 type Detect = (wav: Buffer, signal: AbortSignal) => Promise<Span[]>
 const maxBody = 2 * 1024 * 1024
+/** Work per second of speech, lately, over which there is no time to look for a second language inside each phrase. */
+const HURRY = 0.5
 
 // Unmodified whisper.cpp CLI, same Silero model and defaults as whisper-server.
 // Only the detector gets silence at the edges. No decoded audio on disk.
@@ -76,6 +78,7 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech, cpu = 
   let ratios: number[] = []
   let timedOut = false
   const average = () => ratios.reduce((n, value) => n + value, 0) / ratios.length
+  let pace = 0
   let address: string | undefined
   let opening: Promise<string> | undefined
   let launches = 0
@@ -138,8 +141,10 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech, cpu = 
             const language = knownLanguages(spoken, main).join(',') || 'auto'
             parts = [{ start: from, end: until, language, reading: await read(from, until, language) }]
           } else {
-            ({ parts, spoken } = await readByLanguage({ start: from, end: until, speech, main, spoken, read,
+            const began = performance.now();
+            ({ parts, spoken } = await readByLanguage({ start: from, end: until, pcm, speech, main, spoken, hurry: pace > HURRY, read,
               listen: async (start, end) => (await read(start, end, 'auto', 0)).heard ?? [] }))
+            pace = (pace + (performance.now() - began) / ((until - from) / 16)) / 2
           }
           // Where the model itself hears no speech, what it writes is made up.
           parts = parts.filter(part => part.reading.heard?.[0]?.language !== 'none')
@@ -147,7 +152,7 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech, cpu = 
             if (!part.reading.text) continue
             // Qwen gives no times. Each part has those of its first and last speech.
             const inside = speech.filter(s => s.end > part.start && s.start < part.end)
-            const start = inside[0].start / 16000, end = inside.at(-1)!.end / 16000
+            const start = Math.max(part.start, inside[0].start) / 16000, end = Math.min(part.end, inside.at(-1)!.end) / 16000
             // Yogurt starts a word at a leading space.
             if (!primary) { segments.push({ start, end, text: ' ' + part.reading.text }); continue }
             const said = qwenTokens(part.reading, start, end)

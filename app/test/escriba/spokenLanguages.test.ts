@@ -49,8 +49,8 @@ describe('dónde se corta un recorte', () => {
 })
 
 describe('en qué idioma se lee', () => {
-  const meeting = (m: ReturnType<typeof model>, spans: Span[], spoken: Spoken = {}, main: string | undefined = 'es') =>
-    readByLanguage({ start: 0, end: spans.at(-1)!.end, speech: spans, main, spoken, listen: m.listen, read: m.read })
+  const meeting = (m: ReturnType<typeof model>, spans: Span[], spoken: Spoken = {}, main: string | undefined = 'es', more: { pcm?: Float32Array; hurry?: boolean } = {}) =>
+    readByLanguage({ start: 0, end: spans.at(-1)!.end, pcm: new Float32Array(spans.at(-1)!.end), speech: spans, main, spoken, listen: m.listen, read: m.read, ...more })
 
   it('un ruido que suena a otro idioma no corta ni cambia una reunión en español', async () => {
     const m = model([{ to: 5, language: 'es' }, { to: 8, language: 'zh', sure: .95 }, { to: 14, language: 'es' }])
@@ -94,6 +94,26 @@ describe('en qué idioma se lee', () => {
     expect(parts.map(p => p.reading.text)).toEqual(['es'])
   })
 
+  it('una frase que cambia de idioma sin hacer una pausa se parte donde cambia', async () => {
+    const m = model([{ to: 2.6, language: 'es' }, { to: 7, language: 'en' }])
+    // el momento más callado de alrededor es el que separa las dos partes
+    const pcm = new Float32Array(7 * S).fill(.1).fill(0, 2.57 * S, 2.63 * S)
+    const { parts } = await meeting(m, speech([0, 7]), { en: 30 }, 'es', { pcm })
+    expect(parts.map(p => [p.language, +(p.start / S).toFixed(1), +(p.end / S).toFixed(1)])).toEqual([['es', 0, 2.6], ['en', 2.6, 7]])
+    // sin tiempo de sobra, o si en la reunión se habla un solo idioma, la frase queda entera
+    for (const [spoken, hurry] of [[{ en: 30 }, true], [{}, false]] as const) {
+      expect((await meeting(model([{ to: 2.6, language: 'es' }, { to: 7, language: 'en', sure: .9 }]), speech([0, 7]), spoken, 'es', { pcm, hurry })).parts).toHaveLength(1)
+    }
+  })
+
+  it('no parte una frase por un final dudoso, y si empieza y termina en su idioma no busca más', async () => {
+    const doubtful = await meeting(model([{ to: 6, language: 'es' }, { to: 8, language: 'en', sure: .95 }]), speech([0, 8]), { en: 30 })
+    expect(doubtful.parts.map(p => p.reading.text)).toEqual(['es 0-8'])
+    const m = model([{ to: 8, language: 'es' }]), listen = vi.fn(m.listen)
+    await meeting({ ...m, listen }, speech([0, 8]), { en: 30 })
+    expect(listen.mock.calls).toEqual([[0, 1.6 * S], [6.4 * S, 8 * S]])
+  })
+
   it('si el modelo se queda repitiendo, lee tramo por tramo', async () => {
     const m = model([{ to: 9, language: 'es' }])
     const read = m.read
@@ -104,7 +124,7 @@ describe('en qué idioma se lee', () => {
 
   it('sin idioma elegido sigue al que se oye', async () => {
     const m = model([{ to: 7, language: 'pt' }])
-    const { parts, spoken } = await readByLanguage({ start: 0, end: 7 * S, speech: speech([0, 7]), spoken: {}, listen: m.listen, read: m.read })
+    const { parts, spoken } = await meeting(m, speech([0, 7]), {}, '')
     expect(parts.map(p => p.language)).toEqual(['pt'])
     expect(spoken).toEqual({ pt: 7 })
   })
@@ -152,6 +172,17 @@ describe('durante una reunión', () => {
     infer.mockClear()
     await meeting()(chunk('me'), { partial: true })
     expect(infer.mock.calls.map(([c]) => c.language)).toEqual(['es'])
+  })
+
+  it('las dos partes de una frase sin pausa no comparten el mismo tiempo', async () => {
+    const { meeting, chunk } = connect([{ to: 4, language: 'es' }, { to: 9, language: 'en' }], speech([0, 9]))
+    const read = meeting()
+    // todo el audio es del segundo 5: una frase entera en inglés, para que la reunión lo conozca
+    await read({ ...chunk('them'), samples: new Float32Array(9 * S).fill(.05) })
+    const lines = await read(chunk('them'))
+    expect(lines.map(line => line.text)).toEqual(['es', 'en'])
+    expect(lines[0].endMs).toBe(lines[1].startMs)
+    expect([lines[0].startMs, lines[1].endMs]).toEqual([40_000, 49_000])
   })
 
   it('no guarda nada donde el modelo no oye voz, ni en vivo ni al final', async () => {
