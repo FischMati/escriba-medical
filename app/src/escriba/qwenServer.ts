@@ -80,9 +80,11 @@ export function qwenTokens(result: Qwen3TranscriptResult, start: number, end: nu
   })
 }
 
+const speechIn = (part: Span, speech: Span[]) => speech.filter(s => s.end > part.start && s.start < part.end)
+
 /** Qwen gives no times. Each part has those of its first and last speech, in seconds. */
 function timesOf(part: Span, speech: Span[]): { start: number; end: number } {
-  const inside = speech.filter(s => s.end > part.start && s.start < part.end)
+  const inside = speechIn(part, speech)
   return { start: Math.max(part.start, inside[0].start) / 16000, end: Math.min(part.end, inside.at(-1)!.end) / 16000 }
 }
 
@@ -150,8 +152,9 @@ export function qwenServer(infer: Infer, detect: Detect = detectSpeech, cpu = ()
     const listen = async (from: number, to: number) => (await read(from, to, 'auto', 0)).heard ?? []
     const clip = { start, end, pcm: samples.subarray(start, end), speech, main, spoken: before, read, listen }
     const { parts, spoken } = await (partial || cpu() ? readAtOnce(clip) : readEachLanguage(clip))
-    // Where the model itself hears no speech, what it writes is made up.
-    return { parts: parts.filter(({ reading }) => reading.text && reading.heard?.[0]?.language !== 'none'), spoken }
+    // Where the detector or the model itself hears no speech, what it writes is made up.
+    const said = parts.filter(part => part.reading.text && part.reading.heard?.[0]?.language !== 'none' && speechIn(part, speech).length)
+    return { parts: said, spoken }
   }
 
   /** a chunk as whisper-server or parakeet-server would answer it, and what medicalReader.ts wants to know besides */

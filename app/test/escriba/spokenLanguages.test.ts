@@ -185,6 +185,17 @@ describe('durante una reunión', () => {
     expect([lines[0].startMs, lines[1].endMs]).toEqual([40_000, 49_000])
   })
 
+  it('lo que suena a otro idioma en una pausa no hace perder lo que se dijo alrededor', async () => {
+    const spans = speech([0, 5])
+    const { meeting, chunk, whisper } = connect([{ to: 5, language: 'es' }, { to: 8.5, language: 'en' }, { to: 14, language: 'es' }], spans)
+    const read = meeting()
+    // todo el audio es del segundo 5: una frase en inglés, para que la reunión lo conozca
+    await read({ ...chunk('them'), clearMs: 4500, samples: new Float32Array(5 * S).fill(.05) })
+    spans.splice(0, 1, ...speech([0, 4], [9, 14]))
+    expect((await read(chunk('them'))).map(line => line.text)).toEqual(['es', 'es'])
+    expect(whisper).not.toHaveBeenCalled()
+  })
+
   it('no guarda nada donde el modelo no oye voz, ni en vivo ni al final', async () => {
     const { meeting, chunk, whisper } = connect([{ to: 3, language: 'none' }], speech([0, 1]))
     const read = meeting()
