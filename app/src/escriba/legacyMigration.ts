@@ -47,7 +47,7 @@ export async function importLegacySessionsIntoStore(
       // A half-imported meeting would be skipped on next unlock. Commit its card,
       // transcript and note together, before exporting the optional audio.
       store.writeAtomically(() => {
-        const receiving = m.isMine === false && !!m.recording
+        const receiving = !m.isMine && m.recording
         store.createMeeting({
           title: m.title || 'Sesión', startedAt: m.startedAt,
           endedAt: receiving ? null : m.endedAt ?? m.startedAt,
@@ -56,7 +56,7 @@ export async function importLegacySessionsIntoStore(
           source: receiving ? 'escriba-live' : 'escriba-vault',
         }, m.id)
         if (m.segments.length) store.addSegments(m.segments.map(s => localSegment(m.id, s)))
-        if (m.summary?.trim()) store.setNotes(m.id, { enhanced: m.summary, edited: m.isMine !== false && m.summaryEdited })
+        if (m.summary?.trim()) store.setNotes(m.id, { enhanced: m.summary, edited: m.isMine && m.summaryEdited })
       })
       importedMeetings++
     }

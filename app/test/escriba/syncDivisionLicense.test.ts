@@ -66,7 +66,7 @@ it('aplica el nombre al grupo exacto en cada turno, incluidos los segmentos con 
   const row = { track: 'them' as const, speaker: 'Voz 1', hidden: false, startMs: 0, endMs: 100, text: 'Sí. No.' }
   const session: LegacyMeetingExport = {
     id: 'ejemplo', title: 'Prueba', startedAt: 0, endedAt: 500, language: 'es', summary: null,
-    summaryEdited: false, hasAudio: false,
+    summaryEdited: false, hasAudio: false, isMine: true, speakerRevision: 0, cuts: [], recording: false, partial: false,
     segments: [
       { ...row, seq: 0 },
       { ...row, seq: 1, speaker: 'Voz 1 / Voz 2', turns: [[0, 'Voz 1'], [4, 'Voz 2']] },
@@ -189,6 +189,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       expect(info!.segments).toHaveLength(4)
 
       const original = bridge.vaultExportLegacySessions().find(x => x.id === m.id)!
+      expect(original).toMatchObject({ isMine: true, speakerRevision: 0, cuts: [], recording: false, partial: false })
       const ids = store.segments(m.id).map(x => x.id)
       const changes = voiceChanges(original, { 'Micrófono': 'Paula', 'Lucía': 'Julia' })
       bridge.syncEditSpeakers(m.id, 0, JSON.stringify(changes))
@@ -273,6 +274,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
           summaryEdited: false,
           hasAudio: false,
           isMine: false,
+          speakerRevision: 0, cuts: [], recording: false, partial: false,
           segments: [
             { seq: 0, track: 'me' as const, startMs: 0, endMs: 2000, text: 'Parte 1A', speaker: 'me', hidden: false },
             { seq: 1, track: 'them' as const, startMs: 2500, endMs: 4500, text: 'Parte 1B', speaker: 'Dra. Paz', hidden: false },
@@ -310,6 +312,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
           summaryEdited: false,
           hasAudio: false,
           isMine: false,
+          speakerRevision: 0, cuts: [], recording: false, partial: false,
           segments: [
             { seq: 0, track: 'me' as const, startMs: 0, endMs: 2000, text: 'Parte 2A', speaker: 'me', hidden: false },
             { seq: 1, track: 'them' as const, startMs: 2500, endMs: 5000, text: 'Parte 2B', speaker: 'Dra. Paz', hidden: false },
@@ -371,6 +374,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
           summaryEdited: false,
           hasAudio: false,
           isMine: true,
+          speakerRevision: 0, cuts: [], recording: false, partial: false,
           segments: [
             { seq: 0, track: 'me', startMs: 0, endMs: 1000, text: 'Visible 1', speaker: 'me', hidden: false },
             { seq: 1, track: 'them', startMs: 2000, endMs: 4000, text: 'Visible 2', speaker: 'Paciente', hidden: false },
@@ -417,6 +421,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
           summaryEdited: false,
           hasAudio: false,
           isMine: true,
+          speakerRevision: 0, cuts: [], recording: false, partial: false,
           segments: [{ seq: 2, track: 'me', startMs: 0, endMs: 3000, text: 'Recién reanudado', speaker: 'me', hidden: false }],
         },
       ]

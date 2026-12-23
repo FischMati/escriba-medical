@@ -97,11 +97,11 @@ export type LegacySegmentExport = {
 }
 
 export type LegacyMeetingExport = {
-  speakerRevision?: number
+  speakerRevision: number
   /** from, to: which part of the first one's audio it took. Splits from before that was written down have none */
-  cuts?: Array<{ at: number; child: string; first: number; last: number; offset: number; from?: number | null; to?: number | null }>
-  recording?: boolean
-  partial?: boolean
+  cuts: Array<{ at: number; child: string; first: number; last: number; offset: number; from?: number | null; to?: number | null }>
+  recording: boolean
+  partial: boolean
   id: string
   title: string
   startedAt: number
@@ -110,7 +110,7 @@ export type LegacyMeetingExport = {
   summary: string | null
   summaryEdited: boolean
   hasAudio: boolean
-  isMine?: boolean
+  isMine: boolean
   segments: LegacySegmentExport[]
 }
 

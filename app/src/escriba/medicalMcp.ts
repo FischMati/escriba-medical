@@ -48,7 +48,7 @@ export function medicalMcp(store: Store, profile: string, active: () => boolean,
     // The voice editor works on the signed session. Do not share an older
     // snapshot if local transcription or sync advanced during confirmation.
     const session = signedSession(loadEscribaBridge(), id)
-    if (!session || session.recording || (session.speakerRevision ?? 0) !== review.revision) return null
+    if (!session || session.recording || session.speakerRevision !== review.revision) return null
     const signed = session.segments.filter(s => !s.hidden && s.text.trim())
     const local = store.segments(id).filter(s => s.text.trim())
     if (local.length !== signed.length) return null
@@ -62,7 +62,7 @@ export function medicalMcp(store: Store, profile: string, active: () => boolean,
     }
     const doc = protectedDocument(rows, review.otherNames, { title: meeting.title, summary: store.notes(id).enhanced })
     const shared = !!loadEscribaBridge().divisionInfo(id, true)?.participants.length
-    return doc && { ...doc, rows, title: meeting.title, mine: session.isMine === true, shared }
+    return doc && { ...doc, rows, title: meeting.title, mine: session.isMine, shared }
   }
   function current() {
     if (!grant) return null

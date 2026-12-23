@@ -3,7 +3,7 @@ import type { Store } from '../main/store'
 import { loadEscribaBridge, signedSession, type EscribaNativeBridge, type LegacyMeetingExport } from './bridge'
 
 type Tracks = Partial<Record<Track, AsyncIterable<Float32Array>>>
-type Cut = NonNullable<LegacyMeetingExport['cuts']>[number]
+type Cut = LegacyMeetingExport['cuts'][number]
 
 /**
  * Dividing a session moves its lines, not its audio: the first one's recording still holds the others, maybe another
@@ -25,7 +25,7 @@ export function ownAudio(
     if (!moved) throw new Error('No se sabe dónde termina la sesión separada.')
     return cut.offset + Math.max(0,
       ...moved.segments.filter(s => s.seq <= cut.last).map(s => s.endMs),
-      ...(moved.cuts ?? []).filter(c => c.first <= cut.last).map(endOf))
+      ...moved.cuts.filter(c => c.first <= cut.last).map(endOf))
   }
   const meeting = store.meeting(id), lines = store.segments(id)
   // Words nobody caught in the pause could be from either: each half stays with the line next to it.

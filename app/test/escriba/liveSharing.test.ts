@@ -212,7 +212,7 @@ describe('Transcripción compartida', () => {
     store.addSegments([{ meetingId: id, startMs: 100, endMs: 150, track: 'them', text: 'Sí', speaker: null }])
     stop()
     const line = { seq: 1, track: 'them' as const, speaker: 'Alex', text: 'Sí', startMs: 100, endMs: 150, hidden: false, corrected: true }
-    const session: LegacyMeetingExport = { id, title: 'Prueba', language: 'es', isMine: true, recording: false,
+    const session: LegacyMeetingExport = { id, title: 'Prueba', language: 'es', isMine: true, speakerRevision: 0, cuts: [], recording: false, partial: false,
       startedAt: 1, endedAt: 100, summary: null, summaryEdited: false, hasAudio: false, segments: [line] }
     expect(projectSpeakers(store, session)).toBe(true)
     expect(store.segments(id).at(-1)?.speaker).toBe('Alex')
@@ -227,7 +227,7 @@ describe('Transcripción compartida', () => {
 
   it('la importación de ficha, texto y resumen es indivisible y puede repetirse', async () => {
     const { dir, store, plans } = sample()
-    const remote: LegacyMeetingExport = { id: 'remote', title: 'Prueba', language: 'es', isMine: false,
+    const remote: LegacyMeetingExport = { id: 'remote', title: 'Prueba', language: 'es', isMine: false, speakerRevision: 0, cuts: [], partial: false,
       recording: true, startedAt: 100, endedAt: null, summary: 'Resumen', summaryEdited: false, hasAudio: false,
       segments: [{ seq: 0, track: 'them', speaker: 'Alex', text: 'una frase', startMs: 20, endMs: 40, hidden: false }] }
     const bridge = { vaultExportLegacySessions: vi.fn(() => [remote]), vaultExportLegacyAudioEnc: async () => false }

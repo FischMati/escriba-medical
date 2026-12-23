@@ -80,7 +80,7 @@ it('también avisa por lo corregido con una versión que todavía no lo marcaba'
 
   const signed = [{ ...line(1000, 'Toma 50 mg por noche.'), hidden: true }, lines[1], lines[0]]
   const bridge = {
-    vaultExportLegacySessions: () => [{ id, title: 'Consulta', language: 'es', startedAt: 1, endedAt: 20_000, isMine: true, hasAudio: false, summary: null, summaryEdited: false, segments: signed.map((row, seq) => ({ hidden: false, ...row, seq })) }],
+    vaultExportLegacySessions: () => [{ id, title: 'Consulta', language: 'es', startedAt: 1, endedAt: 20_000, isMine: true, speakerRevision: 0, cuts: [], recording: false, partial: false, hasAudio: false, summary: null, summaryEdited: false, segments: signed.map((row, seq) => ({ hidden: false, ...row, seq })) }],
     vaultExportLegacyAudioEnc: async () => false,
   }
   const store = openStore(file)

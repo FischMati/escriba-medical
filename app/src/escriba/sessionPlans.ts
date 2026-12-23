@@ -38,7 +38,7 @@ export class SessionPlans {
   }
 
   /** Qué parte del audio se llevó cada corte. La bóveda olvida una sesión borrada, pero su copia de seguridad trae el audio entero. */
-  keepCuts(id: string, cuts: NonNullable<LegacyMeetingExport['cuts']>) {
+  keepCuts(id: string, cuts: LegacyMeetingExport['cuts']) {
     this.store.db.prepare('INSERT OR REPLACE INTO medical_cuts VALUES (?,?)').run(id, JSON.stringify(cuts))
   }
 

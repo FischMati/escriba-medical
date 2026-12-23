@@ -239,6 +239,8 @@ describe('Fase 2: Bóveda SQLCipher + Audio cifrado + Retrocompatibilidad', () =
         summary: '## Resumen histórico\n- Todo intacto.',
         summaryEdited: true,
         hasAudio: true,
+        isMine: true,
+        speakerRevision: 0, cuts: [], recording: false, partial: false,
         segments: [
           { seq: 0, track: 'me' as const, startMs: 0, endMs: 2000, text: 'Hola, empezamos.', speaker: 'me', hidden: false },
           { seq: 1, track: 'them' as const, startMs: 2500, endMs: 5000, text: 'Sí, gracias.', speaker: 'Paciente', hidden: false },

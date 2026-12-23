@@ -116,7 +116,7 @@ function reconcileOwn(store: Store, m: LegacyMeetingExport, existing: Meeting, b
     store.updateMeeting(m.id, { title: m.title, titleSource: 'user' })
     updated = true
   }
-  if (!m.cuts?.length || (affectedIds && !ownSplitIds?.has(m.id))) return updated
+  if (!m.cuts.length || (affectedIds && !ownSplitIds?.has(m.id))) return updated
   plans.keepCuts(m.id, m.cuts)
   // Remove only rows demonstrably moved to an imported child. A recording
   // can have unsent lines, earlier hidden echoes and out-of-order tracks.
@@ -147,7 +147,7 @@ function reconcileOwn(store: Store, m: LegacyMeetingExport, existing: Meeting, b
 function reconcileReceived(store: Store, m: LegacyMeetingExport, existing: Meeting, { affectedIds, plans }: ReconcileOptions): boolean {
   let updated = false
   // Receiving text never starts a microphone, a local recorder or a summary job.
-  const source = plans.incomingSource(m.id, !!m.recording, !!affectedIds?.has(m.id))
+  const source = plans.incomingSource(m.id, m.recording, !!affectedIds?.has(m.id))
   const endedAt = m.recording ? null : m.endedAt ?? m.startedAt
   const title = plans.reconcile(m.id, m.title) || existing.title
   if (existing.source !== source || existing.endedAt !== endedAt || existing.title !== title) {
@@ -195,7 +195,7 @@ export async function reconcileVaultIntoStore(
   const missing = new Set<string>()
   for (const m of sessions) {
     if (!ownSplitIds?.has(m.id)) continue
-    for (const cut of m.cuts ?? []) if (!byId.has(cut.child)) missing.add(cut.child)
+    for (const cut of m.cuts) if (!byId.has(cut.child)) missing.add(cut.child)
   }
   if (missing.size) {
     for (const child of bridge.vaultExportLegacySessions([...missing])) byId.set(child.id, child)
@@ -507,7 +507,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps) {
       seq: s.seq, text: s.text, startMs: s.startMs, label: labels(s)[0][1],
       estimated: estimates.get(s.seq) === s.speaker,
     }))
-    return { revision: m.speakerRevision ?? 0, voices: voiceGroups(m), rows, shared: !!bridge.divisionInfo(id, true)?.participants.length }
+    return { revision: m.speakerRevision, voices: voiceGroups(m), rows, shared: !!bridge.divisionInfo(id, true)?.participants.length }
   })
   const applyAssignments = (id: string, revision: number, changes: Record<number, [number, string][]>) => {
     editableSession(id)
@@ -524,7 +524,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps) {
     deps.broadcast('transcript:speakers', id)
     deps.onMeetingsChanged()
     void syncNow()
-    return next.speakerRevision ?? 0
+    return next.speakerRevision
   }
   const correctText = (id: string, revision: number, row: LegacySegmentExport & { localId: number }, text: string, offsets: number[]) => {
     editableSession(id)
@@ -582,7 +582,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps) {
   ipcMain.handle('escriba:session:voices', (_e, { id, revision, names }) => {
     editableSession(id)
     const m = signedSession(loadEscribaBridge(), id)
-    if (!m || m.recording || (m.speakerRevision ?? 0) !== revision) {
+    if (!m || m.recording || m.speakerRevision !== revision) {
       throw new Error('La sesión cambió. Volvé a abrirla para revisar las voces.')
     }
     return applyAssignments(id, revision, voiceChanges(m, names))
@@ -635,7 +635,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps) {
     if (current?.isMine === false || current?.recording) throw new Error('Solo quien grabó puede dividir esta sesión.')
     // Rust commits the split first. On retry, never re-sign rows which already
     // belong to the child, even if the previous SQL projection was interrupted.
-    const previous = current?.cuts?.find(cut => cut.first === seq)
+    const previous = current?.cuts.find(cut => cut.first === seq)
     if (!previous) {
       prepareEdits(id)
       if (!timeline(id)?.segments.some(row => row.boundary === seq)) throw new Error('Elegí otro punto de corte. Las voces se superponen.')
