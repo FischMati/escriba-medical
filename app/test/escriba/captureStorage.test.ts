@@ -178,6 +178,20 @@ it('never offers a partial decryption to the helper and keeps the previous playb
   expect(Buffer.from(await res.arrayBuffer()).equals(first[0])).toBe(true)
 })
 
+it('keeps the numbered tracks if something outside deletes their decrypted copies before the join', async () => {
+  parts(dir)
+  parts(dir, 1)
+  const audio = storage({ bridge: {
+    encryptAudioFile: bridge.encryptAudioFile,
+    decryptAudioToFile: async (file, dest) => {
+      for (const copy of readdirSync(dirname(dest))) rmSync(join(dirname(dest), copy))
+      return bridge.decryptAudioToFile(file, dest)
+    },
+  } })
+  await expect(audio.join(dir)).rejects.toThrow()
+  await expectRetained(audio)
+})
+
 it('excludes legacy hard links, partial and joined files from the ZIP even before startup repair', async () => {
   parts(dir)
   await storage().close(dir)
