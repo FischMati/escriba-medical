@@ -1,4 +1,4 @@
-//! Cliente HTTP del relay (lo usa la app; corre en Rust, nunca en el WebView).
+//! Cliente HTTP del relay (lo usa la app; corre en Rust, nunca en la ventana).
 
 use std::time::Duration;
 

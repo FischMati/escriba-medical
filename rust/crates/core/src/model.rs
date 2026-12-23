@@ -123,7 +123,7 @@ pub struct RawSegment {
     pub text: String,
 }
 
-/// Posición de la marca en la nota (UTF-16 para el WebView) y pasaje de la
+/// Posición de la marca en la nota (UTF-16, como en la ventana) y pasaje de la
 /// transcripción firmada (posición en caracteres, como las correcciones de voz).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
