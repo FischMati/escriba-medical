@@ -9,7 +9,8 @@ it('holds a single meter frame on the welcome illustration and uses the live met
   const render = (illustration: boolean, expanded = false) => renderToStaticMarkup(createElement(RecordingPill, { time: '0:24', illustration, expanded }))
   const sample = render(true)
   expect(sample).toMatch(/<svg data-testid="widget-wave"/)
-  expect(sample.match(/<rect /g)).toHaveLength(5)
+  // besides the logo, which Escriba draws with bars too
+  expect(sample.replace(/<svg data-testid="logo"[\s\S]*?<\/svg>/, '').match(/<rect /g)).toHaveLength(5)
   expect(sample).not.toContain('non-scaling-stroke')
   expect(sample).toContain('data-testid="logo"')
   expect(sample).toContain('widget-time')

@@ -82,7 +82,7 @@ it('says plainly when a calendar is too big to read, not that it could not be re
  h.get('calendar-link-input').props.onChange({target:{value:'https://example.com/cal.ics'}});h.run()
  h.get('calendar-link-form').props.onSubmit({preventDefault(){}});h.run()
  finish({ok:false,error:'too-big'});await Promise.resolve();await Promise.resolve();h.run()
- expect(h.get('calendar-link-error').props.children).toBe('This calendar is too big for Yogurt to read.')
+ expect(h.get('calendar-link-error').props.children).toBe('This calendar is too big for Escriba Medical to read.')
  expect(h.get('calendar-link-error').props.children).not.toContain("couldn't reach")
 })
 it('uses the same keyboard dismissal in setup while keeping its existing extra action',()=>{
@@ -110,7 +110,8 @@ it.each([false,true])('restores Add focus after collapse and retains the mounted
 })
 it.each(['win32', 'linux'])('keeps focus on Meetings when an empty calendar form appears in Settings on %s', async platform => {
  const view = { status: 'notDetermined', calendars: [], hideEventsWithoutCallLink: false }
- vi.stubGlobal('window', { yogurt: { capabilities: capabilities(platform), calendar: { list: async () => view } }, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+ // Escriba turns the calendar off on every system
+ vi.stubGlobal('window', { yogurt: { capabilities: { ...capabilities(platform), calendarLink: true }, calendar: { list: async () => view } }, addEventListener: vi.fn(), removeEventListener: vi.fn() })
  let connect = false
  const settings = harness(() => CalendarSettings({ connect }))
  await Promise.resolve()

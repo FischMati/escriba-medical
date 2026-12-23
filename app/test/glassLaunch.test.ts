@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs'
-import { createElement } from 'react'
+import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
 import { App } from '../src/renderer/src/App'
 import { MacLaunch } from '../src/renderer/src/components/BootScreen'
-import { MARK, MARK_FIT } from '../src/shared/logo'
+import { MARK_TILE } from '../src/shared/logo'
 import { BOOT } from '../src/shared/onboarding'
+
+// with the vault open: until then Escriba shows its own gate instead of the app
+vi.mock('../src/renderer/src/escriba/Shell', () => ({ EscribaShell: ({ children }: { children: ReactNode }) => children }))
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
@@ -15,14 +18,14 @@ function startup(platform: string, elapsed: number) {
   return renderToStaticMarkup(createElement(App))
 }
 
-it('exposes the Mac material with one still Yogurt mark after the existing startup delay', () => {
+it('exposes the Mac material with one still Escriba mark after the existing startup delay', () => {
   expect(startup('darwin', BOOT.showAfterMs - 1)).not.toContain('<svg')
   const html = startup('darwin', BOOT.showAfterMs)
   expect(html).toContain('class="mac-launch" data-active="true"')
   expect(html).toContain('data-testid="app-shell" inert=""')
   expect(html).toContain('width="52" height="52"')
-  expect(html).toContain(`d="${MARK}" fill="currentColor" transform="${MARK_FIT}"`)
-  expect(html).toContain('text-neutral-400 dark:text-white')
+  expect(html).toContain(`d="${MARK_TILE}" fill="currentColor"`)
+  expect(html).toContain('class="mac-launch-mark boot-mark"')
   expect(html).not.toMatch(/boot-band|linearGradient/)
   const done = renderToStaticMarkup(createElement(MacLaunch, { active: false }))
   expect(done).toContain('aria-hidden="true"')
@@ -33,7 +36,7 @@ it.each(['win32', 'linux'])('keeps the existing solid launch on %s', os => {
   const html = startup(os, BOOT.showAfterMs)
   expect(html).toContain('class="boot-screen"')
   expect(html).toContain('class="boot-band"')
-  expect(html).toContain(`d="${MARK}" transform="${MARK_FIT}" clip-rule="evenodd"`)
+  expect(html).toContain(`d="${MARK_TILE}" clip-rule="evenodd"`)
   expect(html).not.toMatch(/mac-launch|inert=""/)
 })
 

@@ -3,16 +3,17 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BETA_FEATURES, betaOn, isBetaKey } from '../src/shared/beta'
 import { isAppRoute, settingsRoute, settingsSections } from '../src/shared/routes'
-import { sectionFor, sections } from '../src/renderer/src/settingsSections'
+import { sectionFor, sections, visibleSections } from '../src/renderer/src/settingsSections'
 import { tellsSpeakersApart } from '../src/main/settings'
 import en from '../src/shared/locales/de.json'
 
 describe('Settings → Beta', () => {
-  it('is a section of its own, the last one, with its own address', () => {
+  it('keeps its own address, but Escriba leaves it out of Settings and an old link opens General', () => {
     expect(settingsSections.at(-1)).toBe('beta')
     expect(settingsRoute('beta')).toBe('/settings/beta')
     expect(isAppRoute('/settings/beta')).toBe(true)
-    expect(sectionFor('beta')).toBe('beta')
+    expect(visibleSections).toEqual(settingsSections.slice(0, -1))
+    expect(sectionFor('beta')).toBe('general')
     expect(sections.beta.label()).toBe('Beta')
   })
   it('lists what can be tried: a title, a plain description and the setting it switches', () => {
