@@ -12,10 +12,7 @@ mod vault_state;
 
 use std::path::Path;
 
-use napi::{
-    Error, Result, Status,
-    bindgen_prelude::{Buffer, Float32Array},
-};
+use napi::{Error, Result, Status, bindgen_prelude::Buffer};
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::Value;
@@ -26,6 +23,7 @@ use escriba_core::{
     vault::UnlockedVault,
 };
 
+use qwen3::{Qwen3LoadOpts, Qwen3ReadyInfo, Qwen3Status, Qwen3TranscribeOpts, Qwen3TranscriptResult};
 pub use sqlcipher::{SqlCipherDb, SqlRunResult};
 
 fn err(msg: impl ToString) -> Error {
@@ -79,59 +77,6 @@ fn profile_json(p: Profile) -> Value {
 }
 
 #[napi(object)]
-pub struct Qwen3LoadOpts {
-    pub worker_path: Option<String>,
-    pub model_path: String,
-    pub mmproj_path: String,
-    pub gpu: Option<bool>,
-}
-
-#[napi(object)]
-pub struct Qwen3ReadyInfo {
-    pub gpu: bool,
-    pub model: String,
-    pub n_ctx: u32,
-    pub info: String,
-    pub sandboxed: bool,
-    pub pid: Option<u32>,
-}
-
-#[napi(object)]
-pub struct Qwen3TranscribeOpts {
-    pub pcm: Float32Array,
-    pub language: Option<String>,
-    pub prompt: Option<String>,
-    pub partial: Option<bool>,
-    pub max_tokens: Option<u32>,
-}
-
-#[napi(object)]
-pub struct Qwen3Heard {
-    pub language: String,
-    pub probability: f64,
-}
-
-#[napi(object)]
-pub struct Qwen3TranscriptResult {
-    pub text: String,
-    pub pieces: Vec<String>,
-    pub logprobs: Vec<f64>,
-    pub language: String,
-    pub heard: Vec<Qwen3Heard>,
-    pub looped: bool,
-    pub elapsed_ms: f64,
-    pub audio_ms: f64,
-}
-
-#[napi(object)]
-pub struct Qwen3Status {
-    pub loaded: bool,
-    pub sandboxed: Option<bool>,
-    pub pid: Option<u32>,
-    pub model: Option<String>,
-}
-
-#[napi(object)]
 pub struct AudioEncMeta {
     pub plain_size: f64,
     pub ext: String,
@@ -146,39 +91,12 @@ impl From<audio_crypto::AudioEncHeader> for AudioEncMeta {
 
 #[napi]
 pub async fn qwen3_asr_load(opts: Qwen3LoadOpts) -> Result<Qwen3ReadyInfo> {
-    let gpu = opts.gpu.unwrap_or(true);
-    let ready = blocking(move || {
-        qwen3::load_blocking(opts.worker_path, opts.model_path, opts.mmproj_path, gpu)
-    })
-    .await?;
-    Ok(Qwen3ReadyInfo {
-        gpu: ready.gpu,
-        model: ready.model,
-        n_ctx: ready.n_ctx,
-        info: ready.info,
-        sandboxed: ready.sandboxed,
-        pid: ready.pid,
-    })
+    blocking(move || qwen3::load_blocking(opts)).await
 }
 
 #[napi]
 pub async fn qwen3_asr_transcribe(opts: Qwen3TranscribeOpts) -> Result<Qwen3TranscriptResult> {
-    let pcm = opts.pcm.to_vec();
-    let partial = opts.partial.unwrap_or(false);
-    let res = blocking(move || {
-        qwen3::transcribe_blocking(pcm, opts.language, opts.prompt, partial, opts.max_tokens)
-    })
-    .await?;
-    Ok(Qwen3TranscriptResult {
-        text: res.text,
-        pieces: res.pieces,
-        logprobs: res.logprobs,
-        language: res.language,
-        heard: res.heard.into_iter().map(|(language, probability)| Qwen3Heard { language, probability }).collect(),
-        looped: res.looped,
-        elapsed_ms: res.elapsed_ms as f64,
-        audio_ms: res.audio_ms as f64,
-    })
+    blocking(move || qwen3::transcribe_blocking(opts)).await
 }
 
 #[napi]
@@ -188,13 +106,7 @@ pub async fn qwen3_asr_unload() -> Result<bool> {
 
 #[napi]
 pub fn qwen3_asr_status() -> Qwen3Status {
-    let s = qwen3::status_snapshot();
-    Qwen3Status {
-        loaded: s.loaded,
-        sandboxed: s.sandboxed,
-        pid: s.pid,
-        model: s.model,
-    }
+    qwen3::status_snapshot()
 }
 
 // ---------- bóveda, base cifrada y audio ----------

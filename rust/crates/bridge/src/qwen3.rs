@@ -9,7 +9,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Mutex, MutexGuard,
         mpsc::{self, RecvTimeoutError},
     },
     time::Duration,
@@ -19,53 +19,74 @@ use escriba_ipc::{
     Reading, Request,
     process::{Worker, find_worker},
 };
+use napi::bindgen_prelude::Float32Array;
+use napi_derive::napi;
 use serde::de::DeserializeOwned;
 
-struct LoadedQwen3 {
-    worker: Worker,
-    ready: Qwen3Ready,
+#[napi(object)]
+pub struct Qwen3LoadOpts {
+    pub worker_path: Option<String>,
+    pub model_path: String,
+    pub mmproj_path: String,
+    pub gpu: Option<bool>,
 }
 
-#[derive(Debug, Clone)]
-pub struct Qwen3Ready {
+#[napi(object)]
+#[derive(Clone)]
+pub struct Qwen3ReadyInfo {
     pub gpu: bool,
     pub model: String,
     pub n_ctx: u32,
     pub info: String,
     pub sandboxed: bool,
-    pub pid: Option<u32>,
+    pub pid: u32,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct Qwen3StatusSnapshot {
+#[napi(object)]
+pub struct Qwen3TranscribeOpts {
+    pub pcm: Float32Array,
+    pub language: Option<String>,
+    pub prompt: Option<String>,
+    pub partial: Option<bool>,
+    pub max_tokens: Option<u32>,
+}
+
+#[napi(object)]
+pub struct Qwen3Heard {
+    pub language: String,
+    pub probability: f64,
+}
+
+#[napi(object)]
+#[derive(Default)]
+pub struct Qwen3TranscriptResult {
+    pub text: String,
+    pub pieces: Vec<String>,
+    pub logprobs: Vec<f64>,
+    pub language: String,
+    pub heard: Vec<Qwen3Heard>,
+    pub looped: bool,
+    pub elapsed_ms: f64,
+    pub audio_ms: f64,
+}
+
+#[napi(object)]
+#[derive(Default)]
+pub struct Qwen3Status {
     pub loaded: bool,
     pub sandboxed: Option<bool>,
     pub pid: Option<u32>,
     pub model: Option<String>,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct Qwen3Transcript {
-    pub text: String,
-    pub pieces: Vec<String>,
-    pub logprobs: Vec<f64>,
-    pub language: String,
-    pub heard: Vec<(String, f64)>,
-    pub looped: bool,
-    pub elapsed_ms: u64,
-    pub audio_ms: u64,
-}
-
 /// Corta el proceso si pasa `limit` antes de que se suelte lo que devuelve.
-fn kill_after(pid: Option<u32>, limit: Duration) -> mpsc::Sender<()> {
+fn kill_after(pid: u32, limit: Duration) -> mpsc::Sender<()> {
     let (armed, released) = mpsc::channel();
-    if let Some(pid) = pid {
-        std::thread::spawn(move || {
-            if released.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
-                kill_pid(pid);
-            }
-        });
-    }
+    std::thread::spawn(move || {
+        if released.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
+            kill_pid(pid);
+        }
+    });
     armed
 }
 
@@ -88,19 +109,20 @@ fn kill_pid(pid: u32) {
     }
 }
 
-static LOADED: Mutex<Option<LoadedQwen3>> = Mutex::new(None);
+static LOADED: Mutex<Option<Worker>> = Mutex::new(None);
 
 // El hilo principal de Electron consulta estos datos de forma síncrona. Nunca
 // debe esperar al bloqueo que protege la E/S con el proceso de transcripción.
-static READY: Mutex<Option<Qwen3Ready>> = Mutex::new(None);
+// Cambian solo con ese bloqueo tomado: son siempre los del proceso cargado.
+static READY: Mutex<Option<Qwen3ReadyInfo>> = Mutex::new(None);
 
-fn publish_ready(ready: Option<Qwen3Ready>) {
-    *READY.lock().unwrap_or_else(|e| e.into_inner()) = ready;
+fn ready() -> MutexGuard<'static, Option<Qwen3ReadyInfo>> {
+    READY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Cierra el proceso, si había uno: `Worker` lo mata y lo espera al soltarse.
-fn close(loaded: &mut Option<LoadedQwen3>) -> bool {
-    publish_ready(None);
+fn close(loaded: &mut Option<Worker>) -> bool {
+    *ready() = None;
     loaded.take().is_some()
 }
 
@@ -132,14 +154,14 @@ fn ask<T: DeserializeOwned>(worker: &mut Worker, request: &Request, limit: Durat
     worker.recv()
 }
 
-fn spawn_and_load(worker_bin: &Path, model_path: &str, mmproj_path: &str, gpu: bool) -> Result<LoadedQwen3, String> {
+fn spawn_and_load(worker_bin: &Path, model_path: &str, mmproj_path: &str, gpu: bool) -> Result<(Worker, Qwen3ReadyInfo), String> {
     let readable = [folder_of(model_path, "Qwen3-ASR")?, folder_of(mmproj_path, "mmproj Qwen3-ASR")?];
     let mut worker = Worker::spawn(worker_bin, &[], &readable)
         .map_err(|e| format!("No se pudo lanzar escriba-llm-worker: {e}"))?;
     let request = Request::LoadQwen3Asr { model_path: model_path.into(), mmproj_path: mmproj_path.into(), gpu };
     ask::<()>(&mut worker, &request, Duration::from_secs(180))
         .map_err(|e| format!("El worker Qwen3-ASR no respondió al cargar: {e}"))??;
-    let ready = Qwen3Ready {
+    let info = Qwen3ReadyInfo {
         gpu,
         model: Path::new(model_path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
         n_ctx: 4096,
@@ -147,91 +169,99 @@ fn spawn_and_load(worker_bin: &Path, model_path: &str, mmproj_path: &str, gpu: b
         sandboxed: worker.sandboxed,
         pid: worker.pid(),
     };
-    Ok(LoadedQwen3 { worker, ready })
+    Ok((worker, info))
 }
 
-pub fn load_blocking(
-    worker_path: Option<String>,
-    model_path: String,
-    mmproj_path: String,
-    gpu: bool,
-) -> Result<Qwen3Ready, String> {
-    let bin = resolve_worker_binary(worker_path.as_deref())?;
+pub fn load_blocking(opts: Qwen3LoadOpts) -> Result<Qwen3ReadyInfo, String> {
+    let bin = resolve_worker_binary(opts.worker_path.as_deref())?;
+    let gpu = opts.gpu.unwrap_or(true);
     let mut guard = LOADED.lock().map_err(|_| "Estado del worker Qwen3-ASR corrupto")?;
     close(&mut guard);
 
-    let loaded = match spawn_and_load(&bin, &model_path, &mmproj_path, gpu) {
+    let (worker, info) = match spawn_and_load(&bin, &opts.model_path, &opts.mmproj_path, gpu) {
         Err(gpu_err) if gpu && !cfg!(target_os = "macos") => {
             // En Windows/Linux si Vulkan/GPU falla al inicializar, reintentar una vez en CPU.
-            spawn_and_load(&bin, &model_path, &mmproj_path, false)
+            spawn_and_load(&bin, &opts.model_path, &opts.mmproj_path, false)
                 .map_err(|cpu_err| format!("{gpu_err}; fallback CPU también falló: {cpu_err}"))?
         }
         result => result?,
     };
 
-    let ready = loaded.ready.clone();
-    *guard = Some(loaded);
-    publish_ready(Some(ready.clone()));
-    Ok(ready)
+    *guard = Some(worker);
+    *ready() = Some(info.clone());
+    Ok(info)
 }
 
-pub fn transcribe_blocking(
-    pcm: Vec<f32>,
-    language: Option<String>,
-    prompt: Option<String>,
-    partial: bool,
-    max_tokens: Option<u32>,
-) -> Result<Qwen3Transcript, String> {
-    let audio_ms = pcm.len() as u64 / 16;
+pub fn transcribe_blocking(opts: Qwen3TranscribeOpts) -> Result<Qwen3TranscriptResult, String> {
+    let audio_ms = opts.pcm.len() as u64 / 16;
+    let partial = opts.partial.unwrap_or(false);
     let request = Request::TranscribeAudio {
-        pcm,
-        language,
-        prompt,
-        max_tokens: max_tokens.unwrap_or(if partial { 192 } else { 384 }),
+        pcm: opts.pcm.to_vec(),
+        language: opts.language,
+        prompt: opts.prompt,
+        max_tokens: opts.max_tokens.unwrap_or(if partial { 192 } else { 384 }),
     };
     if audio_ms < 80 {
-        return Ok(Qwen3Transcript { audio_ms, ..Qwen3Transcript::default() });
+        return Ok(Qwen3TranscriptResult { audio_ms: audio_ms as f64, ..Default::default() });
     }
 
     let mut guard = LOADED.lock().map_err(|_| "Estado del worker Qwen3-ASR corrupto")?;
-    let loaded = guard.as_mut().ok_or("Qwen3-ASR no está cargado")?;
+    let worker = guard.as_mut().ok_or("Qwen3-ASR no está cargado")?;
     // Con aceleración, lo que Yogurt espera antes de dar por colgado a un motor: 4 veces el audio, 30 s como mínimo.
-    let limit = if loaded.ready.gpu {
+    let limit = if ready().as_ref().is_some_and(|info| info.gpu) {
         Duration::from_millis((audio_ms * 4).max(30_000))
     } else {
         Duration::from_secs(if partial { 60 } else { 180 })
     };
 
-    let read = ask::<Reading>(&mut loaded.worker, &request, limit)
+    let read = ask::<Reading>(worker, &request, limit)
         .unwrap_or_else(|e| Err(format!("El worker Qwen3-ASR terminó durante la transcripción: {e}")));
     if read.is_err() {
         // Descartar worker caído/colgado para que el próximo intento lo relance limpio.
         close(&mut guard);
     }
-    let Reading { text, pieces, logprobs, language, heard, looped, elapsed_ms } = read?;
-    Ok(Qwen3Transcript { text, pieces, logprobs, language, heard, looped, elapsed_ms, audio_ms })
+    let read = read?;
+    Ok(Qwen3TranscriptResult {
+        text: read.text,
+        pieces: read.pieces,
+        logprobs: read.logprobs,
+        language: read.language,
+        heard: read.heard.into_iter().map(|(language, probability)| Qwen3Heard { language, probability }).collect(),
+        looped: read.looped,
+        elapsed_ms: read.elapsed_ms as f64,
+        audio_ms: audio_ms as f64,
+    })
 }
 
 pub fn unload_blocking() -> bool {
     LOADED.lock().is_ok_and(|mut guard| close(&mut guard))
 }
 
-pub fn status_snapshot() -> Qwen3StatusSnapshot {
-    let snapshot = READY.lock().unwrap_or_else(|e| e.into_inner());
-    match snapshot.as_ref() {
-        Some(ready) => Qwen3StatusSnapshot {
+pub fn status_snapshot() -> Qwen3Status {
+    match ready().as_ref() {
+        Some(info) => Qwen3Status {
             loaded: true,
-            sandboxed: Some(ready.sandboxed),
-            pid: ready.pid,
-            model: Some(ready.model.clone()),
+            sandboxed: Some(info.sandboxed),
+            pid: Some(info.pid),
+            model: Some(info.model.clone()),
         },
-        None => Qwen3StatusSnapshot::default(),
+        None => Qwen3Status::default(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn silence(samples: usize) -> Qwen3TranscribeOpts {
+        Qwen3TranscribeOpts {
+            pcm: vec![0.0; samples].into(),
+            language: Some("es".into()),
+            prompt: None,
+            partial: None,
+            max_tokens: None,
+        }
+    }
 
     #[test]
     fn status_does_not_wait_for_worker_io() {
@@ -246,15 +276,15 @@ mod tests {
 
     #[test]
     fn short_pcm_returns_empty_without_worker() {
-        let out = transcribe_blocking(vec![0.0; 800], Some("es".into()), None, false, None).unwrap();
+        let out = transcribe_blocking(silence(800)).unwrap();
         assert!(out.text.is_empty());
-        assert_eq!(out.audio_ms, 50);
+        assert_eq!(out.audio_ms, 50.0);
     }
 
     #[test]
     fn transcribe_without_load_fails_cleanly() {
         let _ = unload_blocking();
-        let err = transcribe_blocking(vec![0.0; 16_000], Some("es".into()), None, false, None).unwrap_err();
+        let err = transcribe_blocking(silence(16_000)).err().unwrap();
         assert!(err.contains("no está cargado"));
     }
 
@@ -264,8 +294,8 @@ mod tests {
         use std::os::unix::process::ExitStatusExt;
         let sleeper = || std::process::Command::new("sleep").arg("5").spawn().unwrap();
         let (mut hung, mut done) = (sleeper(), sleeper());
-        let _armed = kill_after(Some(hung.id()), Duration::from_millis(50));
-        drop(kill_after(Some(done.id()), Duration::from_millis(50)));
+        let _armed = kill_after(hung.id(), Duration::from_millis(50));
+        drop(kill_after(done.id(), Duration::from_millis(50)));
         assert_eq!(hung.wait().unwrap().signal(), Some(libc::SIGKILL));
         assert!(done.try_wait().unwrap().is_none());
         done.kill().unwrap();

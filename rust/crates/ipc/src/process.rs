@@ -135,8 +135,8 @@ impl Worker {
         })
     }
 
-    pub fn pid(&self) -> Option<u32> {
-        Some(self.child.id())
+    pub fn pid(&self) -> u32 {
+        self.child.id()
     }
 
     pub fn send<T: Serialize>(&mut self, msg: &T) -> io::Result<()> {
