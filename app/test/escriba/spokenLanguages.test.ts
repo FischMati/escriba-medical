@@ -26,7 +26,7 @@ function model(pieces: Piece[]) {
       const said = at((from + to) / 2 / S), options = asked.split(',')
       const language = options.includes(said.language) || asked === 'auto' ? said.language : options[0]
       const logprob = language !== said.language ? -.6 : (said.sure ?? 1) >= .98 ? -.03 : -.4
-      return { text: `${language} ${from / S}-${to / S}`, language, heard: heard(from, to), logprobs: Array(Math.ceil((to - from) / S * 3)).fill(logprob) }
+      return { text: `${language} ${from / S}-${to / S}`, language, heard: heard(from, to), logprobs: Array(Math.ceil((to - from) / S * 3)).fill(logprob), looped: false }
     },
   }
 }
@@ -89,7 +89,7 @@ describe('en qué idioma se lee', () => {
 
   it('una respuesta corta se lee en cada idioma conocido y queda la más segura', async () => {
     const m = model([{ to: 1, language: 'es' }])
-    m.read = vi.fn(async (_from, _to, language) => ({ text: language, language: language === 'es' ? 'es' : 'en', heard: [{ language: 'en', probability: .9 }], logprobs: [language === 'es' ? -.05 : -.5] }))
+    m.read = vi.fn(async (_from, _to, language) => ({ text: language, language: language === 'es' ? 'es' : 'en', heard: [{ language: 'en', probability: .9 }], logprobs: [language === 'es' ? -.05 : -.5], looped: false }))
     const { parts } = await meeting(m, speech([0, 1]), { en: 30 })
     expect(parts.map(p => p.reading.text)).toEqual(['es'])
   })
@@ -138,9 +138,9 @@ describe('durante una reunión', () => {
     const infer = vi.fn(async ({ pcm, language, maxTokens }: Qwen3TranscribeOpts): Promise<Qwen3TranscriptResult> => {
       // el valor de cada muestra es el segundo al que pertenece
       const from = Math.round(pcm[0] * 100) * S, to = from + pcm.length
-      if (!maxTokens) return { text: '', language: '', heard: m.heard(from, to), elapsedMs: 1, audioMs: 1 }
-      const r = await m.read(from, to, language!)
-      return { ...r, text: r.language, pieces: [r.language, ...r.logprobs.slice(1).map(() => '')], looped: false, elapsedMs: 1, audioMs: 1 }
+      if (!maxTokens) return { text: '', pieces: [], logprobs: [], language: '', heard: m.heard(from, to), looped: false, elapsedMs: 1, audioMs: 1 }
+      const r = await m.read(from, to, language)
+      return { ...r, text: r.language, pieces: [r.language, ...r.logprobs.slice(1).map(() => '')], elapsedMs: 1, audioMs: 1 }
     })
     const server = qwenServer(infer, async () => spans)
     dispose.push(server.kill)

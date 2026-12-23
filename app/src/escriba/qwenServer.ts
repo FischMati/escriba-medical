@@ -67,7 +67,7 @@ const detectSpeech: Detect = (wav, signal) => new Promise((resolve, reject) => {
 // substitute a mean for all tokens, count the language header or guess a score.
 export function qwenTokens(result: Qwen3TranscriptResult, start: number, end: number): ParakeetToken[] {
   const { text, pieces, logprobs } = result
-  if (!pieces?.length || pieces.length !== logprobs?.length ||
+  if (!pieces.length || pieces.length !== logprobs.length ||
       logprobs.some(p => !Number.isFinite(p) || p > 0) ||
       pieces.join('').replace(/\s+/gu, ' ').trim() !== text) {
     throw new Error('Missing or invalid Qwen confidence')
@@ -149,11 +149,11 @@ export function qwenServer(infer: Infer, detect: Detect = detectSpeech, cpu = ()
     const prompt = String(form.get('prompt') ?? '') || undefined
     const read = (from: number, to: number, language: string, maxTokens = partial ? 192 : 384) =>
       infer({ pcm: samples.subarray(from, to), language, prompt, partial, maxTokens }, signal)
-    const listen = async (from: number, to: number) => (await read(from, to, 'auto', 0)).heard ?? []
+    const listen = async (from: number, to: number) => (await read(from, to, 'auto', 0)).heard
     const clip = { start, end, pcm: samples.subarray(start, end), speech, main, spoken: before, read, listen }
     const { parts, spoken } = await (partial || cpu() ? readAtOnce(clip) : readEachLanguage(clip))
     // Where the detector or the model itself hears no speech, what it writes is made up.
-    const said = parts.filter(part => part.reading.text && part.reading.heard?.[0]?.language !== 'none' && speechIn(part, speech).length)
+    const said = parts.filter(part => part.reading.text && part.reading.heard[0]?.language !== 'none' && speechIn(part, speech).length)
     return { parts: said, spoken }
   }
 
@@ -164,7 +164,7 @@ export function qwenServer(infer: Infer, detect: Detect = detectSpeech, cpu = ()
     const { parts, spoken } = await transcribe(samples, speech, form, signal)
     const said = form.has('response_format') ? { segments: segmentsOf(parts, speech) }
       : { text: parts.map(part => part.reading.text).join(' '), tokens: tokensOf(parts, speech) }
-    return { ...said, spoken, languages: [...new Set(parts.map(part => part.reading.language ?? part.language))] }
+    return { ...said, spoken, languages: [...new Set(parts.map(part => part.reading.language))] }
   }
 
   async function serve(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {

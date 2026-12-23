@@ -14,7 +14,7 @@ import { createCleanMic } from '../../src/main/yogurt/cleanMic'
 import { respell } from '../../src/main/vocab'
 import { createTranscriber } from '../../src/main/yogurt/transcribe'
 import { qwenServer } from '../../src/escriba/qwenServer'
-import { loadEscribaBridge } from '../../src/escriba/bridge'
+import { loadEscribaBridge, type Qwen3TranscribeOpts, type Qwen3TranscriptResult } from '../../src/escriba/bridge'
 import {
   createQwen3Asr,
   type Qwen3Bridge,
@@ -88,10 +88,12 @@ describe('escribaCatalog y createEscribaSetup', () => {
   })
 })
 
+/** Lo que contesta el motor. */
+const says = (text: string): Qwen3TranscriptResult => ({ text, pieces: [text], logprobs: [0], language: 'es', heard: [], looped: false, elapsedMs: 0, audioMs: 0 })
+
 describe('createQwen3Asr adapter', () => {
   it('deja a Yogurt filtrar eco del contexto, etiquetas y créditos', async () => {
     const prompt = 'With Farid and Matías. We talk about Clonazepam, Recoleta.'
-    const says = (text: string) => ({ text, elapsedMs: 0, audioMs: 0 })
     const infer = vi.fn(async () => says(prompt))
     const server = qwenServer(infer, async () => [{ start: 0, end: 32000 }])
     const read = createTranscriber({ url: server.url, prompt: () => prompt, language: () => 'es' })
@@ -120,11 +122,7 @@ describe('createQwen3Asr adapter', () => {
       loaded = true
       return { gpu: true, model: 'Qwen3-ASR-1.7B.Q8_0.gguf', nCtx: 4096, info: 'metal', sandboxed: true, pid: 1234 }
     })
-    const qwen3AsrTranscribe = vi.fn(async (opts) => ({
-      text: opts.partial ? 'Hola doctor' : 'Hola doctor, me sentí mejor esta semana.',
-      elapsedMs: 120,
-      audioMs: Math.round(opts.pcm.length / 16),
-    }))
+    const qwen3AsrTranscribe = vi.fn(async (opts: Qwen3TranscribeOpts) => says(opts.partial ? 'Hola doctor' : 'Hola doctor, me sentí mejor esta semana.'))
     const qwen3AsrUnload = vi.fn(async () => {
       const was = loaded
       loaded = false
@@ -337,7 +335,6 @@ it('does not resurrect the worker when the vault closes before the model starts 
 })
 
 it('starts the worker again and reads the same audio once more when it dies or hangs', async () => {
-  const transcript = { text: 'Hola.', pieces: ['Hola', '.'], logprobs: [-.1, -.1], language: 'es', elapsedMs: 1, audioMs: 1000 }
   const bridge: Qwen3Bridge = {
     qwen3AsrLoad: vi.fn(async () => ({ gpu: true, model: 'local', nCtx: 4096, info: 'gpu', sandboxed: true, pid: 1 })),
     qwen3AsrTranscribe: vi.fn(async () => { throw new Error('El worker Qwen3-ASR terminó durante la transcripción') }),
@@ -352,7 +349,7 @@ it('starts the worker again and reads the same audio once more when it dies or h
     expect(bridge.qwen3AsrLoad).toHaveBeenCalledTimes(2)
     expect(bridge.qwen3AsrTranscribe).toHaveBeenCalledTimes(2)
     const dies = vi.mocked(bridge.qwen3AsrTranscribe).getMockImplementation()!
-    vi.mocked(bridge.qwen3AsrTranscribe).mockImplementation(async () => transcript).mockImplementationOnce(dies)
+    vi.mocked(bridge.qwen3AsrTranscribe).mockImplementation(async () => says('Hola.')).mockImplementationOnce(dies)
     expect((await read(chunk)).map(line => line.text)).toEqual(['Hola.'])
     expect(bridge.qwen3AsrLoad).toHaveBeenCalledTimes(4)
   } finally { server.kill() }

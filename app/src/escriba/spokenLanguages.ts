@@ -18,9 +18,9 @@ export type Span = { start: number; end: number }
 /** idioma (`none`: sin voz) y probabilidad, de mayor a menor */
 export type Heard = Array<{ language: string; probability: number }>
 export type Reading = {
-  text: string; logprobs?: number[]; language?: string; heard?: Heard
+  text: string; logprobs: number[]; language: string; heard: Heard
   /** se quedó repitiendo lo mismo */
-  looped?: boolean
+  looped: boolean
 }
 /** segundos de voz clara en cada idioma que no es el elegido */
 export type Spoken = Record<string, number>
@@ -69,7 +69,7 @@ const EDGE_P = 0.9
 /** el corte va en uno de los momentos más callados que haya así de cerca, el que mejor separe lo que se oye de cada lado */
 const NEAR = 0.8 * RATE, SIDE = 1 * RATE, QUIET = 0.06 * RATE, APART = 0.12 * RATE, CUTS = 6
 
-const sureness = (logprobs: number[] = []): number => logprobs.length ? logprobs.reduce((n, p) => n + p, 0) / logprobs.length : -Infinity
+const sureness = (logprobs: number[]): number => logprobs.length ? logprobs.reduce((n, p) => n + p, 0) / logprobs.length : -Infinity
 const chance = (heard: Heard, language: string): number => heard.find(h => h.language === language)?.probability ?? 0
 const evidence = (heard: Heard, language: string): number => Math.log(Math.max(chance(heard, language), FLOOR))
 const voiced = (speech: Span[], from: number, to: number): number =>
@@ -126,7 +126,7 @@ function once<R extends Reading>(read: Clip<R>['read']): Clip<R>['read'] {
     if (!reading) {
       reading = await read(start, end, language)
       done.set(at + language, reading)
-      if (reading.language) done.set(at + reading.language, reading)
+      done.set(at + reading.language, reading)
     }
     return reading
   }
@@ -139,7 +139,7 @@ async function hearPieces(clip: Clip, known: string[]): Promise<Array<Span & Pie
   for (let i = 1; i < edges.length; i++) {
     const start = edges[i - 1], end = edges[i]
     // un recorte sin pausas se lee de una vez, y esa lectura ya dice qué se oye
-    const heard = edges.length === 2 ? (await clip.read(start, end, known.join(',') || 'auto')).heard ?? [] : await clip.listen(start, end)
+    const heard = edges.length === 2 ? (await clip.read(start, end, known.join(',') || 'auto')).heard : await clip.listen(start, end)
     pieces.push({ start, end, heard, seconds: voiced(clip.speech, start, end) })
   }
   return pieces
@@ -151,7 +151,7 @@ async function clearLanguages(clip: Clip, pieces: Array<Span & Piece>, known: st
   for (const { start, end, heard, seconds } of pieces) {
     const top = heard.find(h => h.language !== 'none')
     if (!top || top.probability < CLEAR_P || seconds < CLEAR_S || known.includes(top.language)) continue
-    const { looped, logprobs = [] } = await clip.read(start, end, top.language)
+    const { looped, logprobs } = await clip.read(start, end, top.language)
     if (looped || garbageSignal(logprobs.map(logprob => ({ text: '', start: 0, end: 0, logprob })), seconds).flagged) continue
     if (clip.main && sureness((await clip.read(start, end, clip.main)).logprobs) >= sureness(logprobs)) continue
     clear[top.language] = (clear[top.language] ?? 0) + seconds
@@ -204,7 +204,7 @@ async function splitPhrase(clip: Clip, phrase: Turn, languages: string[]): Promi
   const turns = await turnsInside(clip, phrase, languages)
   if (turns.length === 1 || turns.some(turn => turn.end - turn.start < MIN_PIECE)) return [phrase]
   const logprobs: number[] = []
-  for (const turn of turns) logprobs.push(...(await clip.read(turn.start, turn.end, turn.language)).logprobs ?? [])
+  for (const turn of turns) logprobs.push(...(await clip.read(turn.start, turn.end, turn.language)).logprobs)
   const whole = await clip.read(phrase.start, phrase.end, phrase.language)
   return sureness(logprobs) >= sureness(whole.logprobs) ? turns : [phrase]
 }
@@ -249,7 +249,7 @@ export async function readByLanguage<R extends Reading>(o: Clip<R>): Promise<{ p
   const languages = [...new Set([...knownLanguages(spoken, o.main), ...Object.keys(clear)])]
   if (!languages.length) {
     const { start, end } = o, reading = await clip.read(start, end, 'auto')
-    return { parts: [{ start, end, language: reading.language ?? 'auto', reading }], spoken }
+    return { parts: [{ start, end, language: reading.language, reading }], spoken }
   }
 
   const path = follow(pieces, languages)

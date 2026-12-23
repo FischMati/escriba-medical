@@ -20,7 +20,7 @@ const ready = { model: '/models/large', lid: '/models/base', smaller: ['/models/
 const slice = (track: 'me' | 'them', seconds = 1) => ({
   track, startMs: 500, samples: new Float32Array(seconds * 16000).fill(.1), clearMs: seconds * 900,
 })
-const result = { text: 'No puedo.', pieces: ['No', ' puedo', '.'], logprobs: [-.9, -.9, -.9], elapsedMs: 15, audioMs: 1000 }
+const result = { text: 'No puedo.', pieces: ['No', ' puedo', '.'], logprobs: [-.9, -.9, -.9], language: 'es', heard: [], looped: false, elapsedMs: 15, audioMs: 1000 }
 
 function connected(o: { speech?: Array<{ start: number; end: number }>; url?: () => Promise<string> } = {}) {
   const infer = vi.fn(async (_: Qwen3TranscribeOpts): Promise<Qwen3TranscriptResult> => result)
@@ -49,7 +49,7 @@ it('retains real UTF-8 pieces and scores, rejecting missing or invalid metadata'
   const tokens = qwenTokens({ ...result, text: 'Sí voy', pieces: ['Sí', ' ', 'voy'] }, 0, 1)
   expect(tokens.map(t => t.text).join('')).toBe('Sí voy')
   expect(tokens.map(t => t.logprob)).toEqual(result.logprobs)
-  for (const logprobs of [undefined, [0], [0, NaN, 0], [0, .1, 0]]) {
+  for (const logprobs of [[], [0], [0, NaN, 0], [0, .1, 0]]) {
     expect(() => qwenTokens({ ...result, logprobs }, 0, 1)).toThrow()
   }
 })

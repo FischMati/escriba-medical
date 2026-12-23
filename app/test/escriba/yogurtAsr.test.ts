@@ -6,7 +6,7 @@ import * as core from '../../src/main/asr/recordingBackend'
 import type { Qwen3TranscribeOpts, Qwen3TranscriptResult } from '../../src/escriba/bridge'
 import type { Span } from '../../src/escriba/spokenLanguages'
 
-const says = (text: string): Qwen3TranscriptResult => ({ text, elapsedMs: 0, audioMs: 0 })
+const says = (text: string): Qwen3TranscriptResult => ({ text, pieces: [text], logprobs: [0], language: 'es', heard: [], looped: false, elapsedMs: 0, audioMs: 0 })
 const samples = Float32Array.from({ length: 32000 }, (_, i) => .15 * Math.sin(i / 5))
 const chunk = { track: 'me' as const, startMs: 700, samples, clearMs: 1500 }
 const empty = new Float32Array(16_000)
