@@ -1,7 +1,7 @@
 import { ipcRenderer } from 'electron'
 import type {
   ContactDto as EscribaContact, DivisionInfoDto, DivisionSegmentDto, InviteDto as EscribaInvite,
-  LicenseStatusDto as EscribaLicenseStatus, SyncStatusDto as EscribaSyncStatus, VaultProfile,
+  LicenseStatusDto as EscribaLicenseStatus, SyncEvent, SyncStatusDto as EscribaSyncStatus, VaultProfile,
 } from './bridge'
 import type { GateStatus as EscribaVaultStatus } from './vaultGate'
 
@@ -75,7 +75,7 @@ export type EscribaApi = {
     settings: () => Promise<{ syncEnabled: boolean; relayUrl: string }>
     setSettings: (opts: { syncEnabled?: boolean; relayUrl?: string }) => Promise<{ syncEnabled: boolean; relayUrl: string }>
     onStatus: (cb: (status: EscribaSyncStatus) => void) => () => void
-    onChanged: (cb: (events: unknown[]) => void) => () => void
+    onChanged: (cb: (events: SyncEvent[]) => void) => () => void
   }
   contacts: {
     list: () => Promise<EscribaContact[]>

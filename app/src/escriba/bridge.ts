@@ -156,9 +156,12 @@ export type SyncStatusDto = {
   at: number
 }
 
+/** previous: el título anterior, en `titleUpdated`. */
+export type SyncEvent = { kind: string; meetingId?: string; previous?: string }
+
 export type SyncTickResult = {
   status: SyncStatusDto
-  events: Array<{ kind: string; [k: string]: unknown }>
+  events: SyncEvent[]
 }
 
 export type DivisionSegmentDto = {

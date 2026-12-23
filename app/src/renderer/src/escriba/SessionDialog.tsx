@@ -29,7 +29,7 @@ function useSession(id: string, state?: string) {
   }, [id, state, version])
   useEffect(() => {
     const off = window.escriba.sync.onChanged(events => {
-      if (events.some(ev => (ev as { kind?: string }).kind !== 'segments')) refresh()
+      if (events.some(ev => ev.kind !== 'segments')) refresh()
     })
     const onMeeting = state === 'recording' || state === 'receiving' ? () => {} : window.yogurt.meetings.onChange(refresh)
     window.addEventListener('medical:session', refresh)

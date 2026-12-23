@@ -5,9 +5,11 @@ import { LiveSharing } from './liveSharing'
 import { SessionPlans } from './sessionPlans'
 import { ipcMain } from 'electron'
 import { speakerName } from '../main/speakerName'
-import type { LegacyMeetingExport, LegacySegmentExport } from './bridge'
 import type { Meeting, Store } from '../main/store'
-import { loadEscribaBridge, signedSession, type EscribaNativeBridge, type SyncStatusDto } from './bridge'
+import {
+  loadEscribaBridge, signedSession, type EscribaNativeBridge, type LegacyMeetingExport, type LegacySegmentExport,
+  type SyncEvent, type SyncStatusDto,
+} from './bridge'
 import { importLegacySessionsIntoStore, localSegment } from './legacyMigration'
 
 export type EscribaIpcDeps = {
@@ -20,15 +22,6 @@ export type EscribaIpcDeps = {
   summarize?: (id: string) => void
   isVisible?: () => boolean
   broadcast: (channel: string, payload: unknown) => void
-  bridgeLoader?: () => EscribaNativeBridge
-}
-
-const DEFAULT_SYNC_STATUS: SyncStatusDto = {
-  online: false,
-  disabled: true,
-  pending: 0,
-  error: null,
-  at: 0,
 }
 
 export type ReconcileOptions = {
@@ -218,31 +211,16 @@ export async function reconcileVaultIntoStore(
   return updated
 }
 
-/**
- * Registra todos los canales IPC de Fase 3/4 de Escriba (licencias, plantillas, contactos,
- * invitaciones, sync E2EE y división de sesiones) sin alterar el schema de `yogurt.db`.
- */
-export function registerEscribaIpc(deps: EscribaIpcDeps): {
-  applyAssignments: (id: string, revision: number, changes: Record<number, [number, string][]>) => number
-  correctText: (id: string, revision: number, row: LegacySegmentExport & { localId: number }, text: string, offsets: number[]) => number
-  proposeTitle: (id: string, title: string) => void
-  stop: () => void
-  syncNow: () => Promise<SyncStatusDto>
-  syncMeetingUpdate: (meetingId: string, debounceMs?: number) => void
-  drainBeforeClose: () => Promise<void>
-  resumed: (id: string, previousEnd: number | null, startMs: number) => void
-  transcriptSaved: (id: string) => void
-  transcriptSettled: (id: string, partial?: boolean) => void
-} {
-  const getBridge = deps.bridgeLoader ?? loadEscribaBridge
-
-  const plans = new SessionPlans(deps.store, getBridge)
-  const live = new LiveSharing(deps.store, getBridge, plans)
+/** Mantiene la sincronización con los contactos y atiende licencias, contactos, invitaciones, voces y división de sesiones. */
+export function registerEscribaIpc(deps: EscribaIpcDeps) {
+  const plans = new SessionPlans(deps.store, loadEscribaBridge)
+  const live = new LiveSharing(deps.store, loadEscribaBridge, plans)
   let stopped = false
+  const running = () => !stopped && deps.isVaultActive()
   let timer: ReturnType<typeof setTimeout> | undefined
   let batch: ReturnType<typeof setTimeout> | undefined
-  let retryProjection: Array<{ kind: string; [k: string]: unknown }> = []
-  let lastSyncStatus: SyncStatusDto = { ...DEFAULT_SYNC_STATUS }
+  let retryProjection: SyncEvent[] = []
+  let lastSyncStatus: SyncStatusDto = { online: false, disabled: true, pending: 0, error: null, at: 0 }
   let ticking: Promise<SyncStatusDto> | null = null
   let queued = false
   const pendingUpdates = new Map<string, ReturnType<typeof setTimeout>>()
@@ -261,7 +239,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     const m = deps.store.meeting(meetingId)
     if (!m) throw new Error('Sesión no encontrada')
     const notes = deps.store.notes(meetingId)
-    getBridge().syncMirrorAndShare(
+    loadEscribaBridge().syncMirrorAndShare(
       m.id,
       m.title || 'Sesión',
       m.language || 'es',
@@ -274,28 +252,26 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     )
   }
 
-  const projectIncomingVaultUpdates = async (events: Array<{ kind: string; [k: string]: unknown }>): Promise<void> => {
-    if (!deps.isVaultActive()) return
+  const projectIncomingVaultUpdates = async (events: SyncEvent[]): Promise<void> => {
     const affectedIds = new Set<string>()
     const ownerTitles = new Map<string, string>()
     const ownSplitIds = new Set<string>()
-    for (const ev of events) {
-      if (typeof ev.meetingId === 'string') {
-        affectedIds.add(ev.meetingId)
-        if (ev.kind === 'titleUpdated' && typeof ev.previous === 'string' && !ownerTitles.has(ev.meetingId)) {
-          ownerTitles.set(ev.meetingId, ev.previous)
-          queued = true
-        }
-        if (ev.kind === 'meetingUpdated') ownSplitIds.add(ev.meetingId)
+    for (const { kind, meetingId, previous } of events) {
+      if (!meetingId) continue
+      affectedIds.add(meetingId)
+      if (previous !== undefined && !ownerTitles.has(meetingId)) {
+        ownerTitles.set(meetingId, previous)
+        queued = true
       }
+      if (kind === 'meetingUpdated') ownSplitIds.add(meetingId)
     }
     if (!affectedIds.size) return
     const transcriptOnly = events.every(ev => ev.kind === 'segments') &&
       [...affectedIds].every(id => deps.store.meeting(id)?.source === 'escriba-live')
-    const updated = await reconcileVaultIntoStore(deps.store, deps.meetingsDir(), getBridge(), {
+    const updated = await reconcileVaultIntoStore(deps.store, deps.meetingsDir(), loadEscribaBridge(), {
       affectedIds, ownSplitIds, ownerTitles, plans, transcriptOnly, summarize: deps.summarize,
     })
-    if (updated && !stopped && deps.isVaultActive()) {
+    if (updated && running()) {
       // Index completed sessions. Indexing every live fragment needlessly wakes the model.
       deps.onMeetingsChanged([...affectedIds].some(id => deps.store.meeting(id)?.source !== 'escriba-live'))
       for (const id of affectedIds) {
@@ -305,8 +281,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     }
   }
 
-  const tick = async (): Promise<SyncStatusDto> => {
-    if (stopped || !deps.isVaultActive()) return lastSyncStatus
+  const tick = async (): Promise<void> => {
     try {
       let localError: string | null = null
       try {
@@ -324,8 +299,8 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       try {
         if (plans.flush(mirrorMeetingFromStore)) deps.onMeetingsChanged()
       } catch { localError ??= 'Hay una sesión pendiente. Revisá el contacto y volvé a sincronizar.' }
-      const res = await getBridge().syncTick()
-      if (stopped || !deps.isVaultActive()) return lastSyncStatus
+      const res = await loadEscribaBridge().syncTick()
+      if (!running()) return
       if (localError) res.status.error ??= localError
       lastSyncStatus = res.status
       // Network ACKs refer to durable vault writes. If the SQL projection fails,
@@ -333,45 +308,44 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       retryProjection.push(...res.events)
       if (retryProjection.length) {
         await projectIncomingVaultUpdates(retryProjection)
-        if (stopped || !deps.isVaultActive()) return lastSyncStatus
+        if (!running()) return
         const events = retryProjection
         retryProjection = []
         deps.broadcast('escriba:sync:changed', events)
         if (events.some(ev => ev.kind === 'paired' || ev.kind === 'meetingUpdated')) queued = true
       }
     } catch (err) {
-      if (stopped || !deps.isVaultActive()) return lastSyncStatus
+      if (!running()) return
       lastSyncStatus = {
         online: false, disabled: false, pending: lastSyncStatus.pending,
         error: err instanceof Error ? err.message : String(err), at: Date.now(),
       }
     }
     deps.broadcast('escriba:sync:status', lastSyncStatus)
-    return lastSyncStatus
   }
 
   // Keep the active reader current, including discovery of a new session. With
   // no contacts or with disabled sync, keep the original cadence.
   const schedule = () => {
-    if (stopped || !deps.isVaultActive()) return
+    if (!running()) return
     let delay = 30_000
     try {
       if (!lastSyncStatus.disabled) {
         const receiving = deps.store.db.prepare("SELECT 1 FROM meetings WHERE source='escriba-live' AND trashed_at IS NULL LIMIT 1").get()
         if (receiving || live.active) delay = 2_000
-        else if (getBridge().contactsList().length || getBridge().invitesList().length) delay = deps.isVisible?.() ? 4_000 : 8_000
+        else if (loadEscribaBridge().contactsList().length || loadEscribaBridge().invitesList().length) delay = deps.isVisible?.() ? 4_000 : 8_000
         if (lastSyncStatus.error) delay = Math.max(delay, 8_000)
       }
     } catch { /* The vault might be locking. */ }
     clearTimeout(timer)
     timer = setTimeout(() => { void syncNow() }, delay)
-    timer.unref?.()
+    timer.unref()
   }
 
   // Si una edición llega durante un envío, el segundo ciclo toma la nueva
   // bandeja de salida. «Sincronizar ahora» espera también ese ciclo.
   const syncNow = (): Promise<SyncStatusDto> => {
-    if (stopped || !deps.isVaultActive()) return Promise.resolve(lastSyncStatus)
+    if (!running()) return Promise.resolve(lastSyncStatus)
     clearTimeout(timer)
     if (ticking) {
       queued = true
@@ -381,7 +355,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       do {
         queued = false
         await tick()
-      } while (queued && !stopped && deps.isVaultActive())
+      } while (queued && running())
       return lastSyncStatus
     }
     ticking = drain().finally(() => { ticking = null; schedule() })
@@ -403,7 +377,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
         return
       }
       const notes = deps.store.notes(meetingId)
-      const changed = getBridge().syncUpdateSharedMeeting(
+      const changed = loadEscribaBridge().syncUpdateSharedMeeting(
         m.id,
         m.title || 'Sesión',
         serializeSegments(meetingId),
@@ -419,82 +393,62 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
   }
 
   const syncMeetingUpdate = (meetingId: string, debounceMs = 0): void => {
-    if (!deps.isVaultActive()) return
-    const existing = pendingUpdates.get(meetingId)
-    if (existing) clearTimeout(existing)
-    if (debounceMs <= 0) {
+    clearTimeout(pendingUpdates.get(meetingId))
+    const flush = () => {
       pendingUpdates.delete(meetingId)
       flushMeetingUpdate(meetingId)
-      return
     }
-    const handle = setTimeout(() => {
-      pendingUpdates.delete(meetingId)
-      flushMeetingUpdate(meetingId)
-    }, debounceMs)
-    handle.unref?.()
+    if (!debounceMs) return flush()
+    const handle = setTimeout(flush, debounceMs)
+    handle.unref()
     pendingUpdates.set(meetingId, handle)
   }
 
+  const vault = () => {
+    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada')
+    return loadEscribaBridge()
+  }
+
   // ---------- Licencias offline Ed25519 ----------
-  ipcMain.handle('escriba:license:status', () => getBridge().licenseStatus(deps.userDataDir()))
-  ipcMain.handle('escriba:license:activate', (_e, args: { key: string }) =>
-    getBridge().licenseActivate(deps.userDataDir(), String(args?.key ?? '')),
-  )
-  ipcMain.handle('escriba:license:remove', () => getBridge().licenseRemove(deps.userDataDir()))
+  ipcMain.handle('escriba:license:status', () => loadEscribaBridge().licenseStatus(deps.userDataDir()))
+  ipcMain.handle('escriba:license:activate', (_e, { key }: { key: string }) => loadEscribaBridge().licenseActivate(deps.userDataDir(), key))
+  ipcMain.handle('escriba:license:remove', () => loadEscribaBridge().licenseRemove(deps.userDataDir()))
 
   // ---------- Sync E2EE ----------
   ipcMain.handle('escriba:sync:status', () => lastSyncStatus)
   ipcMain.handle('escriba:sync:now', () => syncNow())
   ipcMain.handle('escriba:sync:settings', () => {
     if (!deps.isVaultActive()) return { syncEnabled: false, relayUrl: 'https://escriba-relay.escriba-relay-cf.workers.dev' }
-    return getBridge().syncGetSettings()
+    return loadEscribaBridge().syncGetSettings()
   })
-  ipcMain.handle('escriba:sync:set-settings', (_e, args: { syncEnabled?: boolean; relayUrl?: string }) => {
-    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada')
-    const st = getBridge().syncSaveSettings(args?.syncEnabled ?? null, args?.relayUrl ?? null)
+  ipcMain.handle('escriba:sync:set-settings', (_e, { syncEnabled, relayUrl }: { syncEnabled?: boolean; relayUrl?: string }) => {
+    const st = vault().syncSaveSettings(syncEnabled, relayUrl)
     void syncNow()
     return st
   })
 
-  ipcMain.handle('escriba:vault:rename-profile', (_e, args: { expected: string; name: string }) => {
+  ipcMain.handle('escriba:vault:rename-profile', (_e, { expected, name }: { expected: string; name: string }) => {
     if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada.')
-    if (typeof args?.expected !== 'string' || typeof args.name !== 'string' || !args.name.trim()) {
-      throw new Error('Ingresá un nombre para tus contactos.')
-    }
-    const saved = getBridge().vaultRenameProfile(args.expected, args.name.trim())
-    if (saved !== args.expected) void syncNow()
+    if (!name.trim()) throw new Error('Ingresá un nombre para tus contactos.')
+    const saved = loadEscribaBridge().vaultRenameProfile(expected, name.trim())
+    if (saved !== expected) void syncNow()
     return saved
   })
 
   // ---------- Contactos e invitaciones ----------
-  ipcMain.handle('escriba:contacts:list', () => (deps.isVaultActive() ? getBridge().contactsList() : []))
-  ipcMain.handle('escriba:invites:list', () => (deps.isVaultActive() ? getBridge().invitesList() : []))
-  ipcMain.handle('escriba:invites:create', async (_e, args: { label?: string | null }) => {
-    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada')
-    return getBridge().inviteCreate(args?.label ?? null)
-  })
-  ipcMain.handle('escriba:invites:code', (_e, args: { inviteId: string }) => {
-    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada')
-    return getBridge().inviteCode(String(args?.inviteId ?? ''))
-  })
-  ipcMain.handle('escriba:invites:cancel', async (_e, args: { inviteId: string }) => {
-    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada')
-    return getBridge().inviteCancel(String(args?.inviteId ?? ''))
-  })
-  ipcMain.handle('escriba:invites:join', async (_e, args: { code: string }) => {
-    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada')
-    const contact = await getBridge().inviteJoin(String(args?.code ?? ''))
+  ipcMain.handle('escriba:contacts:list', () => (deps.isVaultActive() ? loadEscribaBridge().contactsList() : []))
+  ipcMain.handle('escriba:invites:list', () => (deps.isVaultActive() ? loadEscribaBridge().invitesList() : []))
+  ipcMain.handle('escriba:invites:create', (_e, { label }: { label: string | null }) => vault().inviteCreate(label))
+  ipcMain.handle('escriba:invites:code', (_e, { inviteId }: { inviteId: string }) => vault().inviteCode(inviteId))
+  ipcMain.handle('escriba:invites:cancel', (_e, { inviteId }: { inviteId: string }) => vault().inviteCancel(inviteId))
+  ipcMain.handle('escriba:invites:join', async (_e, { code }: { code: string }) => {
+    const contact = await vault().inviteJoin(code)
     void syncNow()
     return contact
   })
-  ipcMain.handle('escriba:contacts:verify', (_e, args: { id: string; verified: boolean }) => {
-    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada')
-    return !!getBridge().contactVerify(String(args?.id ?? ''), args?.verified === true)
-  })
-  ipcMain.handle('escriba:contacts:delete', (_e, args: { id: string }) => {
-    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada')
-    const id = String(args?.id ?? '')
-    const result = getBridge().contactDelete(id)
+  ipcMain.handle('escriba:contacts:verify', (_e, { id, verified }: { id: string; verified: boolean }) => !!vault().contactVerify(id, verified))
+  ipcMain.handle('escriba:contacts:delete', (_e, { id }: { id: string }) => {
+    const result = vault().contactDelete(id)
     plans.forget(id)
     return result
   })
@@ -537,28 +491,27 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
   // or an older one. Refresh it only for explicit edits, never on page load.
   const prepareEdits = (id: string) => {
     const local = editableSession(id)
-    const bridge = getBridge()
-    const previous = bridge.divisionInfo(id, true)
+    const previous = loadEscribaBridge().divisionInfo(id, true)
     if (previous?.recording) throw new Error('Esperá a que termine la grabación.')
-    if (previous?.mine !== false) {
-      if (!previous && local.source === 'escriba-vault') throw new Error('No se encontró la sesión en la bóveda.')
-      mirrorMeetingFromStore(id)
-    }
-    return bridge
+    if (previous?.mine === false) return
+    if (!previous && local.source === 'escriba-vault') throw new Error('No se encontró la sesión en la bóveda.')
+    mirrorMeetingFromStore(id)
   }
   ipcMain.handle('escriba:session:review', (_e, id: string) => {
-    const m = signedSession(prepareEdits(id), id)
+    prepareEdits(id)
+    const bridge = loadEscribaBridge()
+    const m = signedSession(bridge, id)
     if (!m) return null
     const estimates = plans.estimates(id)
     const rows = m.segments.filter(s => !s.hidden && !s.turns?.length).map(s => ({
       seq: s.seq, text: s.text, startMs: s.startMs, label: labels(s)[0][1],
-      estimated: estimates.has(s.seq) && estimates.get(s.seq) === s.speaker,
+      estimated: estimates.get(s.seq) === s.speaker,
     }))
-    return { revision: m.speakerRevision ?? 0, voices: voiceGroups(m), rows, shared: !!getBridge().divisionInfo(id, true)?.participants.length }
+    return { revision: m.speakerRevision ?? 0, voices: voiceGroups(m), rows, shared: !!bridge.divisionInfo(id, true)?.participants.length }
   })
   const applyAssignments = (id: string, revision: number, changes: Record<number, [number, string][]>) => {
     editableSession(id)
-    const bridge = getBridge()
+    const bridge = loadEscribaBridge()
     const keys = Object.keys(changes)
     if (!keys.length) return revision
     bridge.syncEditSpeakers(id, revision, JSON.stringify(changes))
@@ -580,7 +533,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
         'UPDATE segments SET text = ?, corrected = 1 WHERE meeting_id = ? AND id = ? AND hidden = 0 AND text = ? AND start_ms = ? AND end_ms = ?',
       ).run(text, id, row.localId, row.text, row.startMs, row.endMs)
       if (Number(result.changes) !== 1) throw new Error('La transcripción cambió.')
-      getBridge().syncCorrectTranscript(id, revision, row.seq, row.text.trim(), text.trim(), offsets)
+      loadEscribaBridge().syncCorrectTranscript(id, revision, row.seq, row.text.trim(), text.trim(), offsets)
     })
     deps.broadcast('transcript:replaced', id)
     deps.broadcast('escriba:division:changed', id)
@@ -591,8 +544,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
   ipcMain.handle('escriba:session:turns', (_e, { id, revision, edits }) => {
     if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada.')
     const local = deps.store.meeting(id)
-    const bridge = getBridge()
-    const m = signedSession(bridge, id)
+    const m = signedSession(loadEscribaBridge(), id)
     if (!m || m.recording || !local || local.trashedAt != null || local.state === 'recording' || m.speakerRevision !== revision) {
       throw new Error('Las voces cambiaron. Volvé a abrir la sesión.')
     }
@@ -609,7 +561,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     if (!deps.isVaultActive() || typeof id !== 'string') return null
     const local = deps.store.meeting(id)
     if (!local || local.trashedAt != null) return null
-    const bridge = getBridge()
+    const bridge = loadEscribaBridge()
     const info = bridge.divisionInfo(id, true)
     const m = info && !info.recording && local.state !== 'recording' ? signedSession(bridge, id) : null
     return {
@@ -624,36 +576,32 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       mine: info?.mine ?? true,
       contacts: info?.participants.map(c => c.id) ?? [],
       revision: m?.speakerRevision ?? 0,
-      voices: m && local.state !== 'recording' ? voiceGroups(m) : [],
+      voices: m ? voiceGroups(m) : [],
     }
   })
   ipcMain.handle('escriba:session:voices', (_e, { id, revision, names }) => {
     editableSession(id)
-    const bridge = getBridge()
-    const m = signedSession(bridge, id)
+    const m = signedSession(loadEscribaBridge(), id)
     if (!m || m.recording || (m.speakerRevision ?? 0) !== revision) {
       throw new Error('La sesión cambió. Volvé a abrirla para revisar las voces.')
     }
-    const changes = voiceChanges(m, names)
-    return applyAssignments(id, revision, changes)
+    return applyAssignments(id, revision, voiceChanges(m, names))
   })
-  ipcMain.handle('escriba:meetings:share', (_e, args: { meetingId: string; contactIds: string[] }) => {
-    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada')
-    const ids = Array.isArray(args?.contactIds) ? args.contactIds.map(String) : []
-    const id = String(args?.meetingId ?? '')
+  ipcMain.handle('escriba:meetings:share', (_e, { meetingId: id, contactIds }: { meetingId: string; contactIds: string[] }) => {
+    const bridge = vault()
     const local = deps.store.meeting(id)
-    if (!local || local.trashedAt != null || local.state === 'recording' || incomingTranscriptOpen(local.source) || !ids.length || live.has(id) || getBridge().divisionInfo(id, true)?.mine === false) {
+    if (!local || local.trashedAt != null || local.state === 'recording' || incomingTranscriptOpen(local.source) || !contactIds.length || live.has(id) || bridge.divisionInfo(id, true)?.mine === false) {
       throw new Error('Solo quien grabó puede compartir la sesión cuando esté lista.')
     }
     editableSession(id)
-    mirrorMeetingFromStore(id, ids)
+    mirrorMeetingFromStore(id, contactIds)
     void syncNow()
     return true
   })
 
   // ---------- División de sesiones (estado en crates/core, proyección a yogurt.db sin cambiar schema) ----------
   const timeline = (id: string) => {
-    const info = getBridge().divisionInfo(id)
+    const info = loadEscribaBridge().divisionInfo(id)
     if (!info) return null
     return { ...info, segments: splitTimeline(info.segments, info.resumes, info.dismissed, info.thresholdMs, info.hiddenEchoes) }
   }
@@ -673,19 +621,16 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     return rows.flatMap(({ boundary, startMs, pauseMs }) =>
       boundary == null || !pauseMs ? [] : [{ seq: boundary, startMs, pauseMs }])
   })
-  ipcMain.handle('escriba:division:info', (_e, args: { meetingId: string }) => {
+  ipcMain.handle('escriba:division:info', (_e, { meetingId: id }: { meetingId: string }) => {
     if (!deps.isVaultActive()) return null
-    const id = String(args?.meetingId ?? '')
     prepareEdits(id)
     const info = timeline(id), { enhanced, edited } = deps.store.notes(id)
     return info && { ...info, summaryStays: !!enhanced?.trim() && (edited || !!deps.store.meeting(id)?.summaryManual) }
   })
-  ipcMain.handle('escriba:division:split', async (_e, args: { meetingId: string; seq: number }) => {
-    const id = String(args?.meetingId ?? '')
-    const seq = args?.seq
+  ipcMain.handle('escriba:division:split', async (_e, { meetingId: id, seq }: { meetingId: string; seq: number }) => {
     if (!Number.isSafeInteger(seq) || seq < 0) throw new Error('Elegí dónde empieza la segunda sesión.')
     editableSession(id)
-    const bridge = getBridge()
+    const bridge = loadEscribaBridge()
     const current = signedSession(bridge, id)
     if (current?.isMine === false || current?.recording) throw new Error('Solo quien grabó puede dividir esta sesión.')
     // Rust commits the split first. On retry, never re-sign rows which already
@@ -705,30 +650,28 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     void syncNow()
     return childId
   })
-  ipcMain.handle('escriba:division:request', (_e, args: { meetingId: string; seq: number }) => {
-    const id = String(args?.meetingId ?? '')
+  ipcMain.handle('escriba:division:request', (_e, { meetingId: id, seq }: { meetingId: string; seq: number }) => {
     editableSession(id)
-    if (!timeline(id)?.segments.some(row => row.boundary === args?.seq && row.boundary != null)) throw new Error('Revisá el punto de corte.')
-    const ok = getBridge().divisionRequestSplit(id, args.seq)
+    if (!timeline(id)?.segments.some(row => row.boundary === seq)) throw new Error('Revisá el punto de corte.')
+    const ok = loadEscribaBridge().divisionRequestSplit(id, seq)
     void syncNow()
     return ok
   })
-  ipcMain.handle('escriba:division:dismiss', (_e, args: { meetingId: string; seq: number }) => {
-    if (!deps.isVaultActive()) throw new Error('La bóveda está bloqueada')
-    const id = String(args?.meetingId ?? '')
-    const bridge = prepareEdits(id)
-    if (!timeline(id)?.segments.some(row => row.boundary === args?.seq && row.pauseMs)) throw new Error('Esta pausa ya no está disponible.')
-    return bridge.divisionDismissSplit(id, args.seq)
+  ipcMain.handle('escriba:division:dismiss', (_e, { meetingId: id, seq }: { meetingId: string; seq: number }) => {
+    const bridge = vault()
+    prepareEdits(id)
+    if (!timeline(id)?.segments.some(row => row.boundary === seq && row.pauseMs)) throw new Error('Esta pausa ya no está disponible.')
+    return bridge.divisionDismissSplit(id, seq)
   })
 
   if (deps.isVaultActive()) void syncNow()
 
   return {
     applyAssignments, correctText,
-    proposeTitle: (id, title) => {
+    proposeTitle(id: string, title: string) {
       if (deps.isVaultActive()) plans.propose(id, title)
     },
-    stop: () => {
+    stop() {
       stopped = true
       clearTimeout(timer)
       clearTimeout(batch)
@@ -736,7 +679,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       pendingUpdates.clear()
     },
     async drainBeforeClose() {
-      if (stopped || !deps.isVaultActive()) return
+      if (!running()) return
       // Do not depend on the network to persist the last line and stop event.
       // A locked or offline profile will resume its encrypted outbox on unlock.
       const { closed } = live.flush()
@@ -747,37 +690,36 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
         await Promise.race([syncNow(), new Promise<void>(resolve => { wait = setTimeout(resolve, 1250) })])
       } finally { clearTimeout(wait) }
     },
-    resumed(id, previousEnd, startMs) {
+    resumed(id: string, previousEnd: number | null, startMs: number) {
       const at = Date.now()
       if (!deps.isVaultActive()) return
-      getBridge().syncLocalCapture(id, true)
-      getBridge().divisionResumed(id, previousEnd, startMs)
+      loadEscribaBridge().syncLocalCapture(id, true)
+      loadEscribaBridge().divisionResumed(id, previousEnd, startMs)
       if (!previousEnd || at - previousEnd < LONG_PAUSE_MS) return
       const m = deps.store.meeting(id)
       if (!m || m.state !== 'recording') return
       // The media clock continues directly after the prior audio. Retain the
       // real pause without announcing a recording or changing its audience.
-      getBridge().syncRememberPause(id, m.title, m.language || 'es', m.startedAt, previousEnd, at, startMs, serializeSegments(id))
+      loadEscribaBridge().syncRememberPause(id, m.title, m.language || 'es', m.startedAt, previousEnd, at, startMs, serializeSegments(id))
     },
-    transcriptSaved(id) {
+    transcriptSaved(id: string) {
       if (stopped || !live.saved(id) || batch) return
       // The first committed line starts the timer. Subsequent lines do not
       // postpone it, even if the person keeps talking without pauses.
       batch = setTimeout(() => { batch = undefined; void syncNow() }, 180)
-      batch.unref?.()
+      batch.unref()
     },
-    transcriptSettled(id, partial = false) {
-      if (stopped || !deps.isVaultActive()) return
+    transcriptSettled(id: string, partial = false) {
+      if (!running()) return
       if (deps.store.meeting(id)?.state === 'recording') return
       const broadcasting = live.finish(id, partial)
       if (!broadcasting) syncMeetingUpdate(id)
-      getBridge().syncLocalCapture(id, false)
+      loadEscribaBridge().syncLocalCapture(id, false)
       // Stop can render before the final lines enter the signed timeline.
       // For a live recording, the cut is safe only after live.flush closes it.
       if (broadcasting) void syncNow()
       else deps.broadcast('escriba:division:changed', id)
     },
-    syncNow,
     syncMeetingUpdate,
   }
 }
