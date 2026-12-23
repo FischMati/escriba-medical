@@ -466,6 +466,7 @@ impl UnlockedVault {
 
     /// Elimina el contacto, lo quita de las sesiones propias y descarta lo que tenía pendiente de envío.
     pub fn delete_contact(&self, id: &Uuid) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
         let mailbox = self.contact(id).ok().map(|c| c.identity.mailbox_id());
         for mut m in self.meetings()? {
             if self.is_mine(&m) && m.shared_with.contains(id) {
@@ -485,7 +486,9 @@ impl UnlockedVault {
         }
         self.forget_requests_from(*id)?;
         self.forget_split_deliveries(*id)?;
-        self.delete("contact", &id.to_string())
+        self.delete("contact", &id.to_string())?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn safety_number(&self, contact: &Contact) -> String {
@@ -915,9 +918,9 @@ impl UnlockedVault {
         tx.execute("DELETE FROM speaker_notes WHERE meeting_id = ?1", params![sid])?;
         tx.execute("DELETE FROM segments WHERE meeting_id = ?1", params![sid])?;
         tx.execute("DELETE FROM records WHERE kind = 'meeting' AND id = ?1", params![sid])?;
-        tx.commit()?;
         // Lo que llegue después para esta sesión se descarta en vez de quedar esperando.
         self.put_raw("tombstone", &sid, b"1")?;
+        tx.commit()?;
         self.conn.execute_batch("VACUUM")?;
         Ok(())
     }

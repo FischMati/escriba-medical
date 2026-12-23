@@ -194,6 +194,30 @@ fn flujo_completo_entre_dos_personas() {
 }
 
 #[test]
+fn si_falla_a_mitad_de_camino_no_se_borra_nada_del_contacto_ni_de_la_sesion() {
+    let a = new_vault("Origen");
+    let b = new_vault("Destino");
+    let (contact, _) = pair(&a, &b);
+    let id = a.create_meeting("Compartida", "es", &[contact.id]).unwrap().id;
+    let pending = a.outbox().unwrap().len();
+    let db = rusqlite::Connection::open(a.path()).unwrap();
+    db.execute_batch("CREATE TRIGGER fallo BEFORE DELETE ON records WHEN OLD.kind='contact' BEGIN SELECT RAISE(ABORT,'sin espacio'); END;").unwrap();
+    assert!(a.delete_contact(&contact.id).is_err());
+    assert_eq!(a.meeting(&id).unwrap().shared_with, [contact.id]);
+    assert_eq!(a.outbox().unwrap().len(), pending);
+
+    db.execute_batch("DROP TRIGGER fallo;
+        CREATE TRIGGER fallo BEFORE INSERT ON records WHEN NEW.kind='tombstone' BEGIN SELECT RAISE(ABORT,'sin espacio'); END;").unwrap();
+    assert!(a.delete_meeting(&id).is_err());
+    assert_eq!(a.verify_transcript(&id).unwrap(), 0);
+
+    db.execute_batch("DROP TRIGGER fallo").unwrap();
+    a.delete_contact(&contact.id).unwrap();
+    a.delete_meeting(&id).unwrap();
+    assert!(a.contacts().unwrap().is_empty() && a.meetings().unwrap().is_empty() && a.outbox().unwrap().is_empty());
+}
+
+#[test]
 fn el_autor_del_resumen_comparte_solo_la_version_que_elige() {
     let owner = new_vault("Ana");
     let guest = new_vault("Juan");
