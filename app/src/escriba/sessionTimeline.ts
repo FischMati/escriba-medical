@@ -32,9 +32,8 @@ export function splitTimeline<T extends Timed>(signed: T[], resumes: Record<numb
       if (row.boundary != null && (!pending || row.pauseMs)) pending = { boundary: row.boundary, pauseMs: row.pauseMs }
       continue
     }
-    const cut = !visible.length ? { boundary: null, pauseMs: 0 } :
-      pending && !row.pauseMs ? pending : { boundary: row.boundary, pauseMs: row.pauseMs }
-    visible.push({ ...row, ...cut })
+    if (!visible.length) visible.push({ ...row, boundary: null, pauseMs: 0 })
+    else visible.push(pending && !row.pauseMs ? { ...row, ...pending } : row)
     pending = undefined
   }
   return visible

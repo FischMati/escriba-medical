@@ -160,8 +160,8 @@ export function medicalMcp(store: Store, profile: string, active: () => boolean,
           for (const person of bridge.divisionInfo(id, true)?.participants ?? []) if (person.name) suggestions.add(person.name)
         } catch { /* A local recording may not have a shared session. */ }
       }
-      const text = session && id && (action === 'preview' || action === 'allow')
-        ? preview(id, review)?.text ?? null : previous && previous.id === id ? previous.text : null
+      let text = previous && previous.id === id ? previous.text : null
+      if (session && id && (action === 'preview' || action === 'allow')) text = preview(id, review)?.text ?? null
       if (action === 'allow') {
         if (!installed || !id || !review || !text || text !== reviewed) throw new Error()
         await start()

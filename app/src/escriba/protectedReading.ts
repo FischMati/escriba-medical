@@ -113,7 +113,8 @@ type EditTools = {
 // The normal response is the complete preview. Some clients clip large tool
 // results. Allow them to reconstruct that same text without splitting a surrogate pair.
 const partSize = 8000
-function partOf(text: string, part: number) {
+function partOf(text: string, part?: number) {
+  if (part === undefined) return text
   const boundary = (i: number) => /[\uDC00-\uDFFF]/.test(text.charAt(i)) ? i - 1 : i
   return text.slice(boundary((part - 1) * partSize), boundary(part * partSize))
 }
@@ -157,7 +158,7 @@ export function protectedServer(read: () => string | null, edits: EditTools) {
       if (part !== undefined && (typeof part !== 'number' || !Number.isSafeInteger(part) || part < 1)) return error(-32602)
       let text: string | null = null
       try { text = read() } catch { /* La bóveda se cerró. */ }
-      return ok({ isError: !text, content: [{ type: 'text', text: text ? (part === undefined ? text : partOf(text, part)) : 'Sin acceso. En Escriba Medical, elegí Compartir → Antigravity y autorizá la lectura.' }] })
+      return ok({ isError: !text, content: [{ type: 'text', text: text ? partOf(text, part) : 'Sin acceso. En Escriba Medical, elegí Compartir → Antigravity y autorizá la lectura.' }] })
     },
   }
 }
