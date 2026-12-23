@@ -20,11 +20,12 @@ use escriba_core::{
     vault::{Incoming, UnlockedVault},
 };
 use escriba_relay::client::{ClientError, RelayClient};
+use napi_derive::napi;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::vault_state::with_vault;
+use crate::{err, parse_id, parse_segments, vault_state::with_vault};
 
 pub const DEFAULT_RELAY_URL: &str = match option_env!("ESCRIBA_DEFAULT_RELAY") {
     Some(url) if !url.is_empty() => url,
@@ -193,7 +194,7 @@ pub(crate) fn append_missing(v: &UnlockedVault, id: &Uuid, segments: &[RawSegmen
 
 // Only the local bridge sees this fingerprint. No hidden text is sent or signed.
 // The sequence number, already known to the recipient, is the only wire change.
-pub(crate) type EchoTag = (u64, u64, [u8; 32]);
+type EchoTag = (u64, u64, [u8; 32]);
 
 fn reconcile_snapshot(
     v: &UnlockedVault, id: &Uuid, segments: &[RawSegment], echoes: &[EchoTag], complete: bool,
@@ -248,25 +249,31 @@ fn reconcile_snapshot(
     Ok(visibility_changed || arranged || !missing.is_empty())
 }
 
-pub fn begin_live(id: &str, title: &str, language: &str, started_at: i64, recipients: Vec<String>) -> Result<(), String> {
-    let id = Uuid::parse_str(id).map_err(|_| "Sesión inválida")?;
-    let contacts: Vec<Uuid> = recipients.iter().map(|s| Uuid::parse_str(s))
-        .collect::<Result<_, _>>().map_err(|_| "Contacto inválido")?;
+#[napi]
+pub fn sync_begin_live(id: String, title: String, language: String, started_at: f64, recipients: Vec<String>) -> napi::Result<()> {
+    let id = parse_id(&id, "Sesión inválida")?;
+    let contacts = recipients.iter().map(|c| parse_id(c, "Contacto inválido")).collect::<napi::Result<Vec<_>>>()?;
     with_vault(|s| {
         let v = &s.vault;
         if !v.settings::<SyncSettings>()?.sync_enabled {
             return Err("Activá la sincronización antes de compartir en vivo.".into());
         }
-        v.ensure_local_meeting_with_id(id, title, language, started_at, None)?;
+        v.ensure_local_meeting_with_id(id, &title, &language, started_at as i64, None)?;
         v.start_live_share(&id, &contacts)?;
         Ok(())
-    })
+    }).map_err(err)
 }
 
-pub fn live_transcript(
-    id: &str, segments: &[RawSegment], snapshot: bool, ended_at: Option<i64>, partial: bool, echoes: &[EchoTag],
-) -> Result<(), String> {
-    let id = Uuid::parse_str(id).map_err(|_| "Sesión inválida")?;
+#[napi]
+pub fn sync_live_transcript(
+    id: String, segments_json: String, snapshot: bool, ended_at: Option<f64>,
+    partial: Option<bool>, echoes_json: Option<String>,
+) -> napi::Result<()> {
+    let rows = parse_segments(&segments_json)?;
+    let echoes: Vec<EchoTag> = serde_json::from_str(echoes_json.as_deref().unwrap_or("[]")).map_err(err)?;
+    let id = parse_id(&id, "Sesión inválida")?;
+    let ended_at = ended_at.map(|at| at as i64);
+    let partial = partial.unwrap_or(false);
     with_vault(|s| {
         let v = &s.vault;
         let m = v.meeting(&id)?;
@@ -279,51 +286,50 @@ pub fn live_transcript(
         }
         if !m.shared_with.is_empty() {
             if snapshot || ended_at.is_some() {
-                reconcile_snapshot(v, &id, segments, echoes, ended_at.is_some() && !partial)?;
+                reconcile_snapshot(v, &id, &rows, &echoes, ended_at.is_some() && !partial)?;
             } else {
-                v.append_transcript(&id, segments)?;
+                v.append_transcript(&id, &rows)?;
             }
         }
         if let Some(stopped_at) = ended_at {
             v.finish_recording_at(&id, partial, stopped_at)?;
         }
         Ok(())
-    })
+    }).map_err(err)
 }
 
 /// Espeja una sesión de `yogurt.db` en `vault.db` (mismo UUID, firma Ed25519 en segmentos)
 /// y opcionalmente la comparte con los contactos activos indicados (incluyendo resumen si existe).
-pub fn mirror_and_share_meeting(
-    meeting_id: &str,
-    title: &str,
-    language: &str,
-    started_at: i64,
-    ended_at: Option<i64>,
-    segments: &[RawSegment],
-    share_with_ids: &[String],
-    summary: Option<&str>,
-    summary_edited: bool,
-) -> Result<usize, String> {
-    let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido")?;
-    let contact_uuids: Vec<Uuid> = share_with_ids
-        .iter()
-        .map(|s| Uuid::parse_str(s).map_err(|_| "ID de contacto inválido".to_string()))
-        .collect::<Result<_, _>>()?;
-
+#[napi]
+pub fn sync_mirror_and_share(
+    meeting_id: String,
+    title: String,
+    language: String,
+    started_at: f64,
+    ended_at: Option<f64>,
+    segments_json: String,
+    share_with_ids: Vec<String>,
+    summary: Option<String>,
+    summary_edited: Option<bool>,
+) -> napi::Result<u32> {
+    let rows = parse_segments(&segments_json)?;
+    let uid = parse_id(&meeting_id, "ID de sesión inválido")?;
+    let contacts = share_with_ids.iter().map(|c| parse_id(c, "ID de contacto inválido")).collect::<napi::Result<Vec<_>>>()?;
     with_vault(|s| {
         let v = &s.vault;
-        let mut m = v.ensure_local_meeting_with_id(uid, title, language, started_at, ended_at)?;
+        let mut m = v.ensure_local_meeting_with_id(uid, &title, &language, started_at as i64, ended_at.map(|at| at as i64))?;
         if v.is_mine(&m) {
-            sync_title_into_vault(v, &m, title)?;
+            sync_title_into_vault(v, &m, &title)?;
             // Its callers wait for a finished transcript: what it no longer has was replaced.
-            reconcile_snapshot(v, &uid, segments, &[], true)?;
-            if !contact_uuids.is_empty() {
-                m = v.share_existing_meeting(&uid, &contact_uuids)?;
+            reconcile_snapshot(v, &uid, &rows, &[], true)?;
+            if !contacts.is_empty() {
+                m = v.share_existing_meeting(&uid, &contacts)?;
             }
-            sync_summary_into_vault(v, &uid, summary, summary_edited, !m.shared_with.is_empty())?;
+            let shared = !m.shared_with.is_empty();
+            sync_summary_into_vault(v, &uid, summary.as_deref(), summary_edited.unwrap_or(false), shared)?;
         }
-        Ok(v.verify_transcript(&uid)?)
-    })
+        Ok(v.verify_transcript(&uid)? as u32)
+    }).map_err(err)
 }
 
 /// Si una sesión YA fue compartida con contactos en `vault.db` y pertenece a esta bóveda,
@@ -331,16 +337,19 @@ pub fn mirror_and_share_meeting(
 /// y resúmenes generados/editados) hacia la bandeja de salida E2EE. No crea registros nuevos
 /// para sesiones privadas no compartidas: si ya tenían copia firmada, una transcripción
 /// completa reemplaza sus líneas.
+#[napi]
 pub fn sync_update_shared_meeting(
-    meeting_id: &str,
-    title: &str,
-    segments: &[RawSegment],
-    summary: Option<&str>,
-    summary_edited: bool,
-    ended_at: Option<i64>,
-    complete_transcript: bool,
-) -> Result<bool, String> {
-    let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido")?;
+    meeting_id: String,
+    title: String,
+    segments_json: String,
+    summary: Option<String>,
+    summary_edited: Option<bool>,
+    ended_at: Option<f64>,
+    complete_transcript: Option<bool>,
+) -> napi::Result<bool> {
+    let rows = parse_segments(&segments_json)?;
+    let uid = parse_id(&meeting_id, "ID de sesión inválido")?;
+    let complete_transcript = complete_transcript.unwrap_or(false);
     with_vault(|s| {
         let v = &s.vault;
         let Ok(m) = v.meeting(&uid) else {
@@ -349,28 +358,26 @@ pub fn sync_update_shared_meeting(
         if !v.is_mine(&m) || (!complete_transcript && m.shared_with.is_empty() && !m.division.resumed()) {
             return Ok(false);
         }
-        let mut changed = sync_title_into_vault(v, &m, title)?;
-        changed |= reconcile_snapshot(v, &uid, segments, &[], complete_transcript)?;
+        let mut changed = sync_title_into_vault(v, &m, &title)?;
+        changed |= reconcile_snapshot(v, &uid, &rows, &[], complete_transcript)?;
         // A delayed resume never announces Recording. It still needs the new
         // end time, including a stop for which no more words were recognized.
-        if let Some(at) = ended_at.filter(|at| m.ended_at.is_none_or(|old| *at > old)) {
+        if let Some(at) = ended_at.map(|at| at as i64).filter(|at| m.ended_at.is_none_or(|old| *at > old)) {
             v.finish_recording_at(&uid, false, at)?;
             changed = true;
         }
         if !m.shared_with.is_empty() {
-            changed |= sync_summary_into_vault(v, &uid, summary, summary_edited, true)?;
+            changed |= sync_summary_into_vault(v, &uid, summary.as_deref(), summary_edited.unwrap_or(false), true)?;
         }
         Ok(changed)
-    })
+    }).map_err(err)
 }
 
 /// Corrige turnos sin tocar el texto firmado, las voces no seleccionadas ni el audio.
-pub fn edit_speakers(
-    meeting_id: &str,
-    revision: u32,
-    changes: BTreeMap<u32, Vec<(usize, String)>>,
-) -> Result<(), String> {
-    let uid = Uuid::parse_str(meeting_id).map_err(|_| "Sesión inválida")?;
+#[napi]
+pub fn sync_edit_speakers(meeting_id: String, revision: u32, changes_json: String) -> napi::Result<()> {
+    let changes: BTreeMap<u32, Vec<(usize, String)>> = serde_json::from_str(&changes_json).map_err(err)?;
+    let uid = parse_id(&meeting_id, "Sesión inválida")?;
     with_vault(|s| {
         let v = &s.vault;
         let notes = v.speaker_notes(&uid)?;
@@ -402,11 +409,13 @@ pub fn edit_speakers(
         }
         v.edit_speakers(&uid, u64::from(revision), names, edited)?;
         Ok(())
-    })
+    }).map_err(err)
 }
 
-pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<Value>, String> {
-    let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido")?;
+#[napi]
+pub fn division_info(meeting_id: String, metadata_only: Option<bool>) -> napi::Result<Option<Value>> {
+    let uid = parse_id(&meeting_id, "ID de sesión inválido")?;
+    let metadata_only = metadata_only.unwrap_or(false);
     with_vault(|s| {
         let v = &s.vault;
         let Ok(m) = v.meeting(&uid) else {
@@ -434,7 +443,7 @@ pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<Val
             "pendingSplitRequest": pending,
             "segments": segments,
         })))
-    })
+    }).map_err(err)
 }
 
 // Network awaits release the vault. A new decision to pause must take
@@ -811,11 +820,15 @@ mod tests {
     fn a_private_copy_keeps_only_the_lines_of_the_last_complete_transcript() {
         let (dir, vault, b, contact) = paired();
         keep_open(vault, &dir, None).unwrap();
-        let line = |start_ms, text: &str| RawSegment { start_ms, end_ms: start_ms + 900, speaker: Some("me".into()), text: text.into() };
-        let old = [line(0, "Hola"), line(1_000, "Frase vieja")];
-        let new = [line(0, "Hola"), line(1_000, "Frase nueva"), line(2_000, "Y otra")];
-        let mirror = |id: &str, rows: &[RawSegment]| mirror_and_share_meeting(id, "Sesión", "es", 100, Some(9_000), rows, &[], None, false).unwrap();
-        let update = |id: &str, rows: &[RawSegment], complete| sync_update_shared_meeting(id, "Sesión", rows, None, false, Some(9_000), complete).unwrap();
+        let line = |start_ms: u64, text: &str| json!({ "startMs": start_ms, "endMs": start_ms + 900, "speaker": "me", "text": text });
+        let old = json!([line(0, "Hola"), line(1_000, "Frase vieja")]);
+        let new = json!([line(0, "Hola"), line(1_000, "Frase nueva"), line(2_000, "Y otra")]);
+        let mirror = |id: &str, rows: &Value, with: Vec<String>| {
+            sync_mirror_and_share(id.into(), "Sesión".into(), "es".into(), 100.0, Some(9_000.0), rows.to_string(), with, None, None).unwrap()
+        };
+        let update = |id: &str, rows: &Value, complete| {
+            sync_update_shared_meeting(id.into(), "Sesión".into(), rows.to_string(), None, None, Some(9_000.0), Some(complete)).unwrap()
+        };
         let shown = |id: &str| with_vault(|s| {
             let id = id.parse().unwrap();
             let hidden = s.vault.hidden_echoes(&id).unwrap();
@@ -828,7 +841,7 @@ mod tests {
         assert!(with_vault(|s| Ok(s.vault.meeting(&id).is_err())).unwrap());
 
         let id = id.to_string();
-        mirror(&id, &old);
+        mirror(&id, &old, vec![]);
         assert!(!update(&id, &new, false));
         assert_eq!(shown(&id), ["Hola", "Frase vieja"]);
         assert!(update(&id, &new, true));
@@ -837,13 +850,13 @@ mod tests {
 
         // One replaced before this fix: opening or sharing it leaves the old lines out too.
         let id = Uuid::new_v4().to_string();
-        mirror(&id, &old);
-        mirror(&id, &new);
+        mirror(&id, &old, vec![]);
+        mirror(&id, &new, vec![]);
         assert_eq!(shown(&id), ["Hola", "Frase nueva", "Y otra"]);
         assert!(with_vault(|s| Ok(s.vault.outbox().unwrap().is_empty())).unwrap());
 
         // Sharing it hands over nothing else, not even hidden: a replaced line can hold another patient's words.
-        mirror_and_share_meeting(&id, "Sesión", "es", 100, Some(9_000), &new, &[contact.to_string()], None, false).unwrap();
+        mirror(&id, &new, vec![contact.to_string()]);
         with_vault(|s| Ok(deliver(&s.vault, &b))).unwrap();
         let received: Vec<_> = b.segments(&id.parse().unwrap()).unwrap().into_iter().map(|x| x.text).collect();
         assert_eq!(received, ["Hola", "Frase nueva", "Y otra"]);

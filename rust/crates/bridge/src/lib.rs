@@ -24,7 +24,11 @@ use escriba_core::{
 };
 
 use qwen3::{Qwen3LoadOpts, Qwen3ReadyInfo, Qwen3Status, Qwen3TranscribeOpts, Qwen3TranscriptResult};
+// Lo que cada módulo exporta por su cuenta.
 pub use sqlcipher::{SqlCipherDb, SqlRunResult};
+pub use sync_bridge::{
+    division_info, sync_begin_live, sync_edit_speakers, sync_live_transcript, sync_mirror_and_share, sync_update_shared_meeting,
+};
 
 fn err(msg: impl ToString) -> Error {
     Error::new(Status::GenericFailure, msg.to_string())
@@ -60,7 +64,7 @@ fn to_json<T: Serialize>(result: std::result::Result<T, String>) -> Result<Value
     serde_json::to_value(result.map_err(err)?).map_err(err)
 }
 
-fn segments(json: &str) -> Result<Vec<RawSegment>> {
+fn parse_segments(json: &str) -> Result<Vec<RawSegment>> {
     serde_json::from_str(json).map_err(err)
 }
 
@@ -299,33 +303,6 @@ pub fn contact_delete(id: String) -> Result<bool> {
 }
 
 #[napi]
-pub fn sync_mirror_and_share(
-    meeting_id: String,
-    title: String,
-    language: String,
-    started_at: f64,
-    ended_at: Option<f64>,
-    segments_json: String,
-    share_with_ids: Vec<String>,
-    summary: Option<String>,
-    summary_edited: Option<bool>,
-) -> Result<u32> {
-    let n = sync_bridge::mirror_and_share_meeting(
-        &meeting_id,
-        &title,
-        &language,
-        started_at as i64,
-        ended_at.map(|v| v as i64),
-        &segments(&segments_json)?,
-        &share_with_ids,
-        summary.as_deref(),
-        summary_edited.unwrap_or(false),
-    )
-    .map_err(err)?;
-    Ok(n as u32)
-}
-
-#[napi]
 pub fn vault_delete_local_data(meeting_id: String, audio_only: bool) -> Result<()> {
     let id = session_id(&meeting_id)?;
     in_vault(|v| {
@@ -360,7 +337,7 @@ pub fn sync_remember_pause(
     segments_json: String,
 ) -> Result<()> {
     let id = session_id(&id)?;
-    let rows = segments(&segments_json)?;
+    let rows = parse_segments(&segments_json)?;
     vault_state::with_vault(|s| {
         let v = &s.vault;
         let m = v.ensure_local_meeting_with_id(id, &title, &language, started_at as i64, Some(closed as i64))?;
@@ -374,48 +351,11 @@ pub fn sync_remember_pause(
 }
 
 #[napi]
-pub fn sync_begin_live(id: String, title: String, language: String, started_at: f64, recipients: Vec<String>) -> Result<()> {
-    sync_bridge::begin_live(&id, &title, &language, started_at as i64, recipients).map_err(err)
-}
-
-#[napi]
-pub fn sync_live_transcript(
-    id: String, segments_json: String, snapshot: bool, ended_at: Option<f64>,
-    partial: Option<bool>, echoes_json: Option<String>,
-) -> Result<()> {
-    let segs = segments(&segments_json)?;
-    let echoes: Vec<sync_bridge::EchoTag> = serde_json::from_str(echoes_json.as_deref().unwrap_or("[]")).map_err(err)?;
-    sync_bridge::live_transcript(&id, &segs, snapshot, ended_at.map(|t| t as i64), partial.unwrap_or(false), &echoes).map_err(err)
-}
-
-#[napi]
 pub fn sync_open_live_ids() -> Result<Vec<String>> {
     in_vault(|v| {
         let live = v.meetings()?.into_iter().filter(|m| v.is_mine(m) && m.status == MeetingStatus::Recording);
         Ok(live.map(|m| m.id.to_string()).collect())
     })
-}
-
-#[napi]
-pub fn sync_update_shared_meeting(
-    meeting_id: String,
-    title: String,
-    segments_json: String,
-    summary: Option<String>,
-    summary_edited: Option<bool>,
-    ended_at: Option<f64>,
-    complete_transcript: Option<bool>,
-) -> Result<bool> {
-    sync_bridge::sync_update_shared_meeting(
-        &meeting_id,
-        &title,
-        &segments(&segments_json)?,
-        summary.as_deref(),
-        summary_edited.unwrap_or(false),
-        ended_at.map(|at| at as i64),
-        complete_transcript.unwrap_or(false),
-    )
-    .map_err(err)
 }
 
 #[napi]
@@ -430,17 +370,6 @@ pub fn sync_correct_transcript(meeting_id: String, revision: u32, seq: u32, befo
     let id = session_id(&meeting_id)?;
     let offsets: Vec<usize> = offsets.into_iter().map(|v| v as usize).collect();
     in_vault(|v| v.correct_transcript(&id, u64::from(revision), seq, &before, &text, &offsets))
-}
-
-#[napi]
-pub fn sync_edit_speakers(meeting_id: String, revision: u32, changes_json: String) -> Result<()> {
-    let changes = serde_json::from_str(&changes_json).map_err(err)?;
-    sync_bridge::edit_speakers(&meeting_id, revision, changes).map_err(err)
-}
-
-#[napi]
-pub fn division_info(meeting_id: String, metadata_only: Option<bool>) -> Result<Option<Value>> {
-    sync_bridge::division_info(&meeting_id, metadata_only.unwrap_or(false)).map_err(err)
 }
 
 #[napi]
