@@ -1004,23 +1004,16 @@ impl UnlockedVault {
             if text.is_empty() {
                 continue;
             }
-            let sig = self.identity.sign(&Segment::signing_bytes(
-                meeting_id,
-                seq,
-                r.start_ms,
-                r.end_ms,
-                r.speaker.as_deref(),
-                &text,
-            ));
-            let seg = Segment {
+            let mut seg = Segment {
                 seq,
                 start_ms: r.start_ms,
                 end_ms: r.end_ms,
                 speaker: r.speaker.clone(),
                 text,
                 author: m.owner,
-                sig,
+                sig: Vec::new(),
             };
+            seg.sig = self.identity.sign(&seg.signing_bytes(meeting_id));
             self.store_segment(meeting_id, &key, &seg)?;
             if let Some(Some(name)) = names.get(index) {
                 self.store_call_name(meeting_id, &key, seq, name)?;
@@ -1603,13 +1596,12 @@ fn verify_segment(m: &Meeting, s: &Segment) -> Result<()> {
         return Err(Error::BadSignature);
     }
     let (signed_id, offset) = m.division.signed_coordinates(m.id, s.seq);
-    let start = s.start_ms.checked_add(offset).ok_or(Error::BadSignature)?;
-    let end = s.end_ms.checked_add(offset).ok_or(Error::BadSignature)?;
-    identity::verify_with(
-        &m.owner,
-        &Segment::signing_bytes(&signed_id, s.seq, start, end, s.speaker.as_deref(), &s.text),
-        &s.sig,
-    )
+    let signed = Segment {
+        start_ms: s.start_ms.checked_add(offset).ok_or(Error::BadSignature)?,
+        end_ms: s.end_ms.checked_add(offset).ok_or(Error::BadSignature)?,
+        ..s.clone()
+    };
+    identity::verify_with(&m.owner, &signed.signing_bytes(&signed_id), &s.sig)
 }
 
 fn shared_view(m: &Meeting) -> SharedMeeting {

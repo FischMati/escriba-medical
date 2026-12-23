@@ -99,15 +99,15 @@ pub struct Segment {
 
 impl Segment {
     /// Bytes canónicos que se firman (incluye la sesión para que no se pueda mover).
-    pub fn signing_bytes(meeting_id: &Uuid, seq: u32, start_ms: u64, end_ms: u64, speaker: Option<&str>, text: &str) -> Vec<u8> {
+    pub fn signing_bytes(&self, meeting_id: &Uuid) -> Vec<u8> {
         serde_json::to_vec(&(
             "escriba/v1/segment",
             meeting_id,
-            seq,
-            start_ms,
-            end_ms,
-            speaker,
-            text,
+            self.seq,
+            self.start_ms,
+            self.end_ms,
+            &self.speaker,
+            &self.text,
         ))
         .expect("serializar tupla no falla")
     }

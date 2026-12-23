@@ -400,7 +400,7 @@ fn ataques_basicos_se_rechazan() {
     segs[0].text = "texto cambiado".into();
     assert!(escriba_core::identity::verify_with(
         &other.owner,
-        &Segment::signing_bytes(&other.id, 0, 0, 1, None, &segs[0].text),
+        &segs[0].signing_bytes(&other.id),
         &segs[0].sig
     )
     .is_err());

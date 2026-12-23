@@ -90,9 +90,7 @@ impl UnlockedVault {
             for (s, seq) in lines.iter_mut().zip(self.next_seq(&m)?..) {
                 number.insert(s.seq, seq);
                 s.seq = seq;
-                s.sig = self.identity.sign(&Segment::signing_bytes(
-                    id, seq, s.start_ms, s.end_ms, s.speaker.as_deref(), &s.text,
-                ));
+                s.sig = self.identity.sign(&s.signing_bytes(id));
             }
         }
         let rewritten = lines.len() < before.len() || number.iter().any(|(old, new)| old != new);
