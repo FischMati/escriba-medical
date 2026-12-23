@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { loadEscribaBridge } from '../../src/escriba/bridge'
-import { registerEscribaIpc } from '../../src/escriba/syncBridge'
+import { reconcileVaultIntoStore, registerEscribaIpc } from '../../src/escriba/syncBridge'
 import { createIndexer } from '../../src/main/library/indexer'
 import { Library } from '../../src/main/library/store'
 import { openStore } from '../../src/main/store'
@@ -63,6 +63,31 @@ it('también avisa si una frase quedó repartida entre dos voces', async () => {
   const { revision } = await s.call('review')
   s.ipc.applyAssignments(s.id, revision, { 0: [[0, 'Paula'], [10, 'Marta']] })
   expect((await s.call('details')).textCorrected).toBe(true)
+})
+
+it('también avisa por lo corregido con una versión que todavía no lo marcaba', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'escriba-anterior-'))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'yogurt.db')
+  const before = openStore(file)
+  const { id } = before.createMeeting({ title: 'Consulta', startedAt: 1, endedAt: 20_000, eventId: null, app: null, attendees: [], state: 'done' })
+  const line = (startMs: number, text: string) => ({ track: 'me' as const, startMs, endMs: startMs + 4000, text, speaker: 'me' })
+  const lines = [line(1000, 'Toma 25 mg por noche.'), line(6000, 'Seguimos igual.')]
+  before.addSegments(lines.map(row => ({ ...row, meetingId: id })))
+  before.db.exec('ALTER TABLE segments DROP COLUMN corrected')
+  before.close()
+
+  const signed = [{ ...line(1000, 'Toma 50 mg por noche.'), hidden: true }, lines[1], lines[0]]
+  const bridge = {
+    vaultExportLegacySessions: () => [{ id, title: 'Consulta', language: 'es', startedAt: 1, endedAt: 20_000, isMine: true, hasAudio: false, summary: null, summaryEdited: false, segments: signed.map((row, seq) => ({ hidden: false, ...row, seq })) }],
+    vaultExportLegacyAudioEnc: async () => false,
+  }
+  const store = openStore(file)
+  cleanups.push(() => store.close())
+  await reconcileVaultIntoStore(store, dir, bridge)
+  expect(store.hasCorrections(id)).toBe(true)
+  store.deleteSegments([store.segments(id)[0].id])
+  expect(store.hasCorrections(id)).toBe(false)
 })
 
 it('una sesión abierta para poner nombres y vuelta a transcribir se puede dividir en cualquier frase, y conserva la pausa sugerida', async () => {

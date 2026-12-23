@@ -17,6 +17,7 @@ export type EscribaIpcDeps = {
   isVaultActive: () => boolean
   onMeetingsChanged: (index?: boolean) => void
   onNotesChanged?: (id: string) => void
+  summarize?: (id: string) => void
   isVisible?: () => boolean
   broadcast: (channel: string, payload: unknown) => void
   bridgeLoader?: () => EscribaNativeBridge
@@ -38,6 +39,8 @@ export type ReconcileOptions = {
   transcriptOnly?: boolean
   ownerTitles?: ReadonlyMap<string, string>
   plans?: SessionPlans
+  /** Una sesión dividida cuyo resumen, que nadie editó, contaba lo de las dos. */
+  summarize?: (id: string) => void
 }
 
 // La pista de audio pertenece al dispositivo que grabó. Una corrección de voz
@@ -60,6 +63,16 @@ export function projectSpeakers(store: Store, m: LegacyMeetingExport): boolean {
   }
   if (changes.length) store.setSegmentSpeakers(changes)
   return !!changes.length
+}
+
+/** Lines corrected before the store told them apart: the vault still hides them as they were heard. */
+function markCorrections(store: Store, m: LegacyMeetingExport): void {
+  const place = (s: LegacySegmentExport) => [s.track, s.startMs, s.endMs].join()
+  const heard = new Map(m.segments.filter(s => s.hidden).map(s => [place(s), s.text]))
+  const mark = store.db.prepare('UPDATE segments SET corrected = 1 WHERE meeting_id = ? AND track = ? AND start_ms = ? AND end_ms = ? AND text = ?')
+  for (const s of m.segments) {
+    if (!s.hidden && (heard.get(place(s)) ?? s.text) !== s.text) mark.run(m.id, s.track, s.startMs, s.endMs, s.text)
+  }
 }
 
 const labels = (s: LegacySegmentExport): [number, string][] =>
@@ -126,9 +139,9 @@ export async function reconcileVaultIntoStore(
     if (!existing || existing.state === 'recording') continue
     if (opts?.affectedIds && !opts.affectedIds.has(m.id)) continue
 
-    if (m.isMine && projectSpeakers(store, m)) updated = true
-
     if (m.isMine) {
+      if (projectSpeakers(store, m)) updated = true
+      if (store.correctionsUnmarked && !opts?.affectedIds) markCorrections(store, m)
       if (opts?.ownerTitles?.has(m.id) && (existing.titleSource !== 'user' || opts.ownerTitles.get(m.id) === existing.title) && m.title !== existing.title) {
         store.updateMeeting(m.id, { title: m.title, titleSource: 'user' })
         updated = true
@@ -136,10 +149,11 @@ export async function reconcileVaultIntoStore(
       // Remove only rows demonstrably moved to an imported child. A recording
       // can have unsent lines, earlier hidden echoes and out-of-order tracks.
       if (!m.cuts?.length || (opts?.affectedIds && !opts.ownSplitIds?.has(m.id))) continue
+      opts?.plans?.keepCuts(m.id, m.cuts)
       const moved = new Map<string, number>()
       const identity = (start: number, end: number, text: string, hidden = false) => JSON.stringify([start, end, text.trim(), !!hidden])
       const count = (key: string) => moved.set(key, (moved.get(key) ?? 0) + 1)
-      for (const cut of m.cuts ?? []) {
+      for (const cut of m.cuts) {
         const child = byId.get(cut.child)
         if (!child || !store.meeting(child.id)) continue
         for (const s of child.segments) {
@@ -162,10 +176,18 @@ export async function reconcileVaultIntoStore(
         }
       }
       if (idsToDelete.length) {
+        const { child } = m.cuts.at(-1)!
+        const { enhanced, edited } = store.notes(m.id)
+        // Each session tells its own part. Stopped, as after a recording: a summary the app closes on is written at launch.
+        const owed = !edited && !existing.summaryManual && (existing.state === 'stopped' || enhanced?.trim()) ? [m.id, child] : []
         store.writeAtomically(() => {
           store.deleteSegments(idsToDelete)
           if (m.endedAt != null) store.updateMeeting(m.id, { endedAt: m.endedAt })
+          // Not its people: they could be someone else's.
+          store.updateMeeting(child, { app: existing.app, language: existing.language, summaryManual: existing.summaryManual })
+          for (const id of owed) store.updateMeeting(id, { state: 'stopped' })
         })
+        for (const id of owed) opts?.summarize?.(id)
         updated = true
       }
       continue
@@ -289,7 +311,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     const transcriptOnly = events.every(ev => ev.kind === 'segments') &&
       [...affectedIds].every(id => deps.store.meeting(id)?.source === 'escriba-live')
     const updated = await reconcileVaultIntoStore(deps.store, deps.meetingsDir(), getBridge(), {
-      affectedIds, ownSplitIds, ownerTitles, plans, transcriptOnly,
+      affectedIds, ownSplitIds, ownerTitles, plans, transcriptOnly, summarize: deps.summarize,
     })
     if (updated && !stopped && deps.isVaultActive()) {
       // Index completed sessions. Indexing every live fragment needlessly wakes the model.
@@ -673,13 +695,14 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     if (!deps.isVaultActive()) return null
     const id = String(args?.meetingId ?? '')
     prepareEdits(id)
-    return timeline(id)
+    const info = timeline(id), { enhanced, edited } = deps.store.notes(id)
+    return info && { ...info, summaryStays: !!enhanced?.trim() && (edited || !!deps.store.meeting(id)?.summaryManual) }
   })
   ipcMain.handle('escriba:division:split', async (_e, args: { meetingId: string; seq: number }) => {
     const id = String(args?.meetingId ?? '')
     const seq = args?.seq
     if (!Number.isSafeInteger(seq) || seq < 0) throw new Error('Elegí dónde empieza la segunda sesión.')
-    const parent = editableSession(id)
+    editableSession(id)
     const bridge = getBridge()
     const current = bridge.vaultExportLegacySessions([id], true).find(m => m.id === id)
     if (current?.isMine === false || current?.recording) throw new Error('Solo quien grabó puede dividir esta sesión.')
@@ -691,12 +714,10 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       if (!timeline(id)?.segments.some(row => row.boundary === seq)) throw new Error('Elegí otro punto de corte. Las voces se superponen.')
     }
     const childId = previous?.child ?? bridge.divisionSplit(id, seq).childId
-    const existed = !!deps.store.meeting(childId)
     await reconcileVaultIntoStore(deps.store, deps.meetingsDir(), bridge, {
-      affectedIds: new Set([id, childId]), ownSplitIds: new Set([id]), plans,
+      affectedIds: new Set([id, childId]), ownSplitIds: new Set([id]), plans, summarize: deps.summarize,
     })
     if (!deps.store.meeting(childId)) throw new Error('No se encontró la segunda sesión en la bóveda.')
-    if (!existed) deps.store.updateMeeting(childId, { app: parent.app, attendees: parent.attendees, language: parent.language })
     deps.broadcast('transcript:replaced', id)
     deps.onMeetingsChanged()
     void syncNow()

@@ -1,5 +1,5 @@
 import type { Store } from '../main/store'
-import type { EscribaNativeBridge } from './bridge'
+import type { EscribaNativeBridge, LegacyMeetingExport } from './bridge'
 
 const INACTIVE_MS = 5 * 60_000
 
@@ -31,7 +31,15 @@ export class SessionPlans {
         meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, seq INTEGER NOT NULL,
         assigned TEXT NOT NULL, original TEXT NOT NULL, PRIMARY KEY(meeting_id,seq)
       );
+      CREATE TABLE IF NOT EXISTS medical_cuts (
+        meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE, cuts TEXT NOT NULL
+      );
     `)
+  }
+
+  /** Qué parte del audio se llevó cada corte. La bóveda olvida una sesión borrada, pero su copia de seguridad trae el audio entero. */
+  keepCuts(id: string, cuts: NonNullable<LegacyMeetingExport['cuts']>) {
+    this.store.db.prepare('INSERT OR REPLACE INTO medical_cuts VALUES (?,?)').run(id, JSON.stringify(cuts))
   }
 
   // Silence cannot tell us whether the recorder is still there. Retire

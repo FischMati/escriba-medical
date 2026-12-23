@@ -92,6 +92,7 @@ export function SessionDivisionModal({
   return (
     <MedicalDialog title="Dividir sesión" testId="escriba-division-modal" onClose={onClose}>
       <p className="escriba-muted">Elegí dónde empieza la segunda sesión. Las notas quedan en la primera.
+        {info?.mine && info.summaryStays && ' El resumen también, tal como está: revisá si habla de las dos.'}
         {!!info?.participants.length && ' El corte se aplica en los dos equipos al sincronizar.'}</p>
 
       {info?.pendingSplitRequest && (

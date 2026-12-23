@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { loadEscribaBridge, type EscribaNativeBridge } from '../../src/escriba/bridge'
+import { SessionPlans } from '../../src/escriba/sessionPlans'
 import { ownAudio } from '../../src/escriba/splitAudio'
 import { registerEscribaIpc } from '../../src/escriba/syncBridge'
+import { mergeBackup } from '../../src/main/backup'
 import { createSavedTranscriptions } from '../../src/main/savedTranscription'
 import { openStore } from '../../src/main/store'
 
@@ -53,8 +55,10 @@ async function session() {
   bridge.syncSaveSettings(false, 'https://relay.invalid')
   const store = openStore(':memory:')
   const files = new Map<string, Partial<Record<'me' | 'them', Stretches>>>()
+  const summarized: string[] = []
   const ipc = registerEscribaIpc({
     store, userDataDir: () => dir, meetingsDir: () => join(dir, 'meetings'), isVaultActive: () => true, onMeetingsChanged() {}, broadcast() {},
+    summarize: id => { summarized.push(id) },
   })
   /** how sessions divided before the cut said which audio it took */
   const old: Pick<EscribaNativeBridge, 'vaultExportLegacySessions'> = {
@@ -80,10 +84,9 @@ async function session() {
   const add = (startMs: number, text: string, meetingId = id) => store.addSegments([{ meetingId, track: 'me', startMs, endMs: startMs + 4000, text, speaker: 'me' }])
   const lines = (key: string) => store.segments(key).map(({ startMs, text }): [number, string] => [startMs, text])
   const texts = (key: string) => lines(key).map(([, text]) => text)
-  const split = async (key: string, line = 1) => {
-    const info = await handlers.get('escriba:division:info')!({}, { meetingId: key })
-    return await handlers.get('escriba:division:split')!({}, { meetingId: key, seq: info.segments[line].boundary }) as string
-  }
+  const info = async (key: string) => handlers.get('escriba:division:info')!({}, { meetingId: key })
+  const split = async (key: string, line = 1) =>
+    await handlers.get('escriba:division:split')!({}, { meetingId: key, seq: (await info(key)).segments[line].boundary }) as string
   /** Goes on recording after dividing, to transcribe it at the end. `endedAt` null: the app was cut off. */
   const goOn = (key: string, startMs: number, recorded: Stretches, endedAt: number | null = Date.now() + 60_000) => {
     ipc.resumed(key, store.meeting(key)!.endedAt, startMs)
@@ -97,7 +100,7 @@ async function session() {
   }
   add(1000, 'Lo del primero')
   add(65_000, 'Lo del segundo')
-  return Object.assign(s, { id, store, bridge, old, files, add, lines, texts, split, goOn, read, readAgain: (key = id) => read(key, true) })
+  return Object.assign(s, { id, store, bridge, old, files, summarized, add, lines, texts, info, split, goOn, read, readAgain: (key = id) => read(key, true) })
 }
 
 it('volver a transcribir la primera sesión no trae nada de la que se separó, por más veces que se la lea', async () => {
@@ -185,6 +188,47 @@ it('una sesión dividida antes de que el corte guardara su audio: limpia la que 
   expect(await s.readAgain()).toBe('error')
   expect(log).toHaveBeenCalledOnce()
   expect(s.texts(s.id)).toEqual(['Primer paciente', 'Se despide el primero'])
+})
+
+it('borrada y recuperada de una copia de seguridad, sigue sin lo que se separó', async () => {
+  const s = await session()
+  await s.split(s.id)
+  s.bridge.vaultDeleteLocalData(s.id, false)
+  const restored = openStore(':memory:')
+  cleanups.push(() => restored.close())
+  new SessionPlans(restored, () => s.bridge)
+  mergeBackup(restored.db, s.store.db)
+  expect((await hear(ownAudio(s.id, restored, { me: recording() }, s.bridge).me!)).map(line => line.text))
+    .toEqual(['Primer paciente', 'Se despide el primero'])
+})
+
+it('al dividir, un resumen que nadie editó se escribe de nuevo en cada sesión, y la segunda no hereda los participantes', async () => {
+  const s = await session()
+  s.store.updateMeeting(s.id, { attendees: [{ name: 'Ana Prueba', email: 'ana@ejemplo.com' }], app: 'Zoom', language: 'es' })
+  s.store.setNotes(s.id, { enhanced: 'Lo del primero y lo del segundo.' })
+  expect((await s.info(s.id)).summaryStays).toBe(false)
+  const second = await s.split(s.id)
+  expect(s.summarized).toEqual([s.id, second])
+  // the app closed before writing them: they are written at launch
+  expect(s.store.unenhancedMeetings().map(m => m.id).sort()).toEqual([s.id, second].sort())
+  expect(s.store.meeting(second)).toMatchObject({ app: 'Zoom', language: 'es', attendees: [] })
+})
+
+it('al dividir no toca un resumen editado o que se escribe a pedido, y lo avisa antes; si no había, no lo empieza', async () => {
+  for (const [notes, summaryManual, stays] of [
+    [{ enhanced: 'Editado.', edited: true }, false, true], [{ enhanced: 'A pedido.' }, true, true], [{}, false, false],
+  ] as const) {
+    const s = await session()
+    s.store.updateMeeting(s.id, { summaryManual })
+    s.store.setNotes(s.id, notes)
+    expect((await s.info(s.id)).summaryStays).toBe(stays)
+    const second = await s.split(s.id)
+    expect(s.summarized).toEqual([])
+    expect(s.store.notes(s.id).enhanced).toBe('enhanced' in notes ? notes.enhanced : null)
+    expect([s.id, second].map(id => s.store.meeting(id)!.state)).toEqual(['done', 'done'])
+    expect(!!s.store.meeting(second)!.summaryManual).toBe(summaryManual)
+    for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+  }
 })
 
 it('la app lee así todas las grabaciones guardadas y anota desde dónde se sigue', () => {
