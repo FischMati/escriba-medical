@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { medicalAsr } from '../../src/escriba/medicalAsr'
 import { hookTranscription, settleTranscription, transcriptOpen, transcriptionBacklogMs, type RecordedOptions } from '../../src/main/asr'
 import { Capture, encodeFrame, hookCapture, recordingFinished, type CaptureProc } from '../../src/main/capture'
-import { initMeetings, onMeetingStart, onMeetingStop, startMeeting, stopMeeting } from '../../src/main/meeting'
+import { activeMeeting, initMeetings, onMeetingStart, onMeetingStop, startMeeting, stopMeeting } from '../../src/main/meeting'
 import { continueMeeting } from '../../src/main/recordingContinuity'
 import { createSavedTranscriptions } from '../../src/main/savedTranscription'
 import { openStore } from '../../src/main/store'
@@ -12,6 +12,8 @@ import { openStore } from '../../src/main/store'
 vi.mock('../../src/main/yogurt/aec3', () => ({ loadAec3: async () => {}, aec3: () => null }))
 const cleanup: Array<() => void> = []
 afterEach(async () => {
+  const left = activeMeeting()
+  if (left) { stopMeeting(left.id); await recordingFinished(left.id) }
   await settleTranscription(500)
   cleanup.splice(0).reverse().forEach(fn => fn())
   vi.restoreAllMocks()
@@ -28,14 +30,15 @@ function rig(read: (turn: number) => string | Promise<string>) {
   const onStart: typeof onMeetingStart = fn => { const off = onMeetingStart(fn); cleanup.push(off); return off }
   const onStop: typeof onMeetingStop = fn => { const off = onMeetingStop(fn); cleanup.push(off); return off }
   let turns = 0, at = 0
-  hookTranscription({ store, modelPath: () => undefined, send: vi.fn(), warn: vi.fn(), onStart, onStop,
+  const send = vi.fn(), refresh = vi.fn(), warn = vi.fn()
+  hookTranscription({ store, modelPath: () => undefined, send, refresh, warn, onStart, onStop,
     transcriber: async ({ track, startMs }) => {
       const text = await read(++turns)
       return [{ track, startMs, endMs: startMs + 1000, text }]
     } })
   hookCapture({ dirOf: () => '/unused', onStart, onStop, stopMeeting: id => { stopMeeting(id) }, start: () => new Capture(proc), join: async () => {} })
   return {
-    store,
+    store, send, refresh, warn,
     start: () => startMeeting({ title: 'Sesión de prueba', event: null, app: null }).id,
     /** The other side talks for two seconds, then the pause that closes the turn; `from`: where a continued recording starts. */
     say(from = at) {
@@ -104,4 +107,46 @@ it('a session continued with its whole transcript is still read live', async () 
   await r.stop(id)
   await settleTranscription(500)
   expect(await reread(r.store)).toEqual([])
+})
+
+it('a line that could not be saved goes in with the next one, in order, and the screens read the transcript again', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const r = rig(turn => `Turno ${turn}.`)
+  const write = vi.spyOn(r.store, 'addSegments')
+  const texts = (id: string) => r.store.segments(id).map(line => line.text)
+  const id = r.start()
+  r.say()
+  await vi.waitFor(() => expect(texts(id)).toEqual(['Turno 1.']))
+  write.mockImplementationOnce(() => { throw new Error('busy') })
+  r.say()
+  await vi.waitFor(() => expect(r.warn).toHaveBeenCalledExactlyOnceWith('transcribe-failed'))
+  expect(texts(id)).toEqual(['Turno 1.'])
+  r.say(); r.say()
+  await vi.waitFor(() => expect(texts(id)).toEqual(['Turno 1.', 'Turno 2.', 'Turno 3.', 'Turno 4.']))
+  expect(r.refresh).toHaveBeenCalledExactlyOnceWith(id)
+  expect(r.send.mock.calls.map(([line]) => [line.id, line.text])).toEqual(r.store.segments(id).filter(line => line.text !== 'Turno 2.').map(line => [line.id, line.text]))
+  expect(r.warn).toHaveBeenCalledOnce()
+  // the saved recording still gets the last word
+  await r.stop(id)
+  await settleTranscription(500)
+  expect(await reread(r.store)).toEqual([[id, { them: r.store.segments(id).at(-1)!.endMs }]])
+})
+
+it('nothing is saved past a line that was still missing at Stop: the saved recording is read from before it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  let finish = () => {}
+  const r = rig(turn => turn < 3 ? `Turno ${turn}.` : new Promise(resolve => { finish = () => resolve(`Turno ${turn}.`) }))
+  const write = vi.spyOn(r.store, 'addSegments')
+  const id = r.start()
+  r.say()
+  await vi.waitFor(() => expect(r.store.segments(id)).toHaveLength(1))
+  write.mockImplementationOnce(() => { throw new Error('busy') })
+  r.say(); r.say()
+  await vi.waitFor(() => expect(r.warn).toHaveBeenCalledOnce())
+  await r.stop(id)
+  finish()
+  await settleTranscription(500)
+  const [line, ...rest] = r.store.segments(id)
+  expect(rest).toEqual([])
+  expect(await reread(r.store)).toEqual([[id, { them: line.endMs }]])
 })
