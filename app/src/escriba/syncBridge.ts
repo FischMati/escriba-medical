@@ -131,7 +131,7 @@ export async function reconcileVaultIntoStore(
   if (missing.size) {
     for (const child of bridge.vaultExportLegacySessions([...missing])) byId.set(child.id, child)
   }
-  const imported = await importLegacySessionsIntoStore(store, meetingsDir, bridge, undefined, [...byId.values()])
+  const imported = await importLegacySessionsIntoStore(store, meetingsDir, bridge, byId.values())
   let updated = imported.importedMeetings > 0 || imported.importedAudio > 0
 
   for (const m of byId.values()) {

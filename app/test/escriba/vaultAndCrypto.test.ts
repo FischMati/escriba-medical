@@ -238,28 +238,33 @@ describe('Fase 2: Bóveda SQLCipher + Audio cifrado + Retrocompatibilidad', () =
         language: 'es',
         summary: '## Resumen histórico\n- Todo intacto.',
         summaryEdited: true,
-        hasAudio: false,
+        hasAudio: true,
         segments: [
           { seq: 0, track: 'me' as const, startMs: 0, endMs: 2000, text: 'Hola, empezamos.', speaker: 'me', hidden: false },
           { seq: 1, track: 'them' as const, startMs: 2500, endMs: 5000, text: 'Sí, gracias.', speaker: 'Paciente', hidden: false },
         ],
       },
     ]
-    const fakeBridge = {
-      vaultExportLegacySessions: () => legacy,
-      vaultExportLegacyAudioEnc: async () => false,
-    }
+    const audio = join(dir, 'meetings', legacy[0].id, 'me.wav.enc')
+    const fakeBridge = { vaultExportLegacyAudioEnc: async (_id: string, dest: string) => { writeFileSync(dest, 'cifrado'); return true } }
 
-    const first = await importLegacySessionsIntoStore(store, join(dir, 'meetings'), fakeBridge)
-    expect(first).toEqual({ importedMeetings: 1, skippedMeetings: 0, importedAudio: 0 })
+    const first = await importLegacySessionsIntoStore(store, join(dir, 'meetings'), fakeBridge, legacy)
+    expect(first).toEqual({ importedMeetings: 1, skippedMeetings: 0, importedAudio: 1 })
     expect(store.meeting(legacy[0].id)?.title).toBe('Sesión histórica de Escriba')
     expect(store.segments(legacy[0].id)).toHaveLength(2)
     expect(store.notes(legacy[0].id).enhanced).toContain('Todo intacto.')
 
     // Usuario edita el título localmente; una segunda corrida NO pisa ni duplica nada.
     store.updateMeeting(legacy[0].id, { title: 'Título editado por el usuario' })
-    const second = await importLegacySessionsIntoStore(store, join(dir, 'meetings'), fakeBridge)
+    const second = await importLegacySessionsIntoStore(store, join(dir, 'meetings'), fakeBridge, legacy)
     expect(second).toEqual({ importedMeetings: 0, skippedMeetings: 1, importedAudio: 0 })
+    expect(store.meeting(legacy[0].id)?.title).toBe('Título editado por el usuario')
+
+    // Si antes no llegó a copiarse el audio, se copia sin tocar la sesión.
+    rmSync(audio)
+    const third = await importLegacySessionsIntoStore(store, join(dir, 'meetings'), fakeBridge, legacy)
+    expect(third).toEqual({ importedMeetings: 0, skippedMeetings: 1, importedAudio: 1 })
+    expect(existsSync(audio)).toBe(true)
     expect(store.meeting(legacy[0].id)?.title).toBe('Título editado por el usuario')
     store.close()
   })

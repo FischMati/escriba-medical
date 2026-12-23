@@ -232,7 +232,7 @@ describe('Transcripción compartida', () => {
       segments: [{ seq: 0, track: 'them', speaker: 'Alex', text: 'una frase', startMs: 20, endMs: 40, hidden: false }] }
     const bridge = { vaultExportLegacySessions: vi.fn(() => [remote]), vaultExportLegacyAudioEnc: async () => false }
     vi.spyOn(store, 'setNotes').mockImplementationOnce(() => { throw new Error('disco') })
-    await expect(importLegacySessionsIntoStore(store, dir, bridge)).rejects.toThrow('disco')
+    await expect(importLegacySessionsIntoStore(store, dir, bridge, [remote])).rejects.toThrow('disco')
     expect(store.meeting('remote')).toBeUndefined()
     expect(store.segments('remote')).toHaveLength(0)
     await reconcileVaultIntoStore(store, dir, bridge, { affectedIds: new Set(['remote']) })
