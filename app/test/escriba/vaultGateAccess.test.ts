@@ -30,8 +30,8 @@ const unlock = vi.fn(async () => ({}))
 const vaultSealAccess = vi.fn(() => Buffer.from('sealed'))
 const vaultOpenAccess = vi.fn(async () => {})
 const vaultForgetAccess = vi.fn()
-const makeGate = () => createVaultGate(() => ({
-  vaultStatus: () => ({ exists: true, unlocked: false }),
+const makeGate = (exists = true) => createVaultGate(() => ({
+  vaultStatus: () => ({ exists, unlocked: false }), vaultCreate: async () => ({ recoveryCode: 'FICTICIO' }),
   vaultUnlock: unlock, vaultLock: vi.fn(), vaultSealAccess, vaultOpenAccess, vaultForgetAccess,
 } as unknown as EscribaNativeBridge))
 const call = async (name: string, arg?: unknown) => handlers.get('escriba:vault:' + name)!({ sender: {} }, arg)
@@ -307,6 +307,27 @@ it('al bloquear el equipo cierra y espera al sistema para reabrir sin pedir la c
   expect(vaultOpenAccess).toHaveBeenCalledOnce()
   expect(devicePrompt).not.toHaveBeenCalled()
   expectNoStorage()
+})
+
+it.each<[string, boolean, (window: { sender: unknown; closed: boolean }) => unknown]>([
+  ['toca «Empezar» o se recarga', true, window => handlers.get('escriba:vault:status')!(window)],
+  ['toca «Empezar» o se recarga', false, window => handlers.get('escriba:vault:status')!(window)],
+  ['se cierra', true, window => { window.closed = true }],
+  ['se cierra', false, window => { window.closed = true }],
+])('no cierra la bóveda mientras se ve el código de recuperación, hasta que la ventana %s (recordar: %s)', async (_, remember, leave) => {
+  const gate = makeGate(false)
+  const window = { closed: false, sender: { isDestroyed: (): boolean => window.closed } }
+  await handlers.get('escriba:vault:create')!(window, { displayName: 'Demo', passphrase: 'fictional', remember })
+  vi.mocked(powerMonitor.getSystemIdleState).mockReturnValue('locked')
+  powerMonitor.emit('lock-screen')
+  gate.markReady()
+  powerMonitor.emit('lock-screen')
+  await vi.advanceTimersByTimeAsync(60 * 60_000)
+  expect(gate.isVaultActive()).toBe(true)
+
+  await leave(window)
+  await vi.advanceTimersByTimeAsync(15 * 60_000 + 15_000)
+  expect(gate.isVaultActive()).toBe(false)
 })
 
 it('no corta una grabación si se bloquea la pantalla', async () => {

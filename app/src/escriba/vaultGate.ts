@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage, type WebContents } from 'electron'
 import { DeviceAccess } from './deviceAccess'
 import { devicePrompt } from './devicePrompt'
 import { isFake, userDataDir } from '../main/paths'
@@ -44,6 +44,9 @@ export function createVaultGate(
   let recordingCheck: () => boolean = () => false
   let locking = false
   let screenLocked = false
+  /** La ventana que muestra el código de recuperación. Se ve una sola vez: mientras siga ahí, la bóveda no se cierra sola. */
+  let codeWindow: WebContents | undefined
+  const showingCode = () => !!codeWindow && !codeWindow.isDestroyed()
   const deviceState = () => {
     if (screenLocked) return 'locked'
     try { return powerMonitor.getSystemIdleState(Math.max(1, Math.ceil(autoLockMs() / 1000))) }
@@ -86,7 +89,7 @@ export function createVaultGate(
   const startAutoLockWatch = () => {
     if (bypassed || autoLockTimer) return
     autoLockTimer = setInterval(() => {
-      if (!unlocked || locking) return
+      if (!unlocked || locking || showingCode()) return
       if (recordingCheck()) {
         lastActivity = Date.now()
         return
@@ -143,7 +146,14 @@ export function createVaultGate(
   }
 
   const registerIpc = () => {
-    ipcMain.handle('escriba:vault:status', () => getStatus())
+    ipcMain.handle('escriba:vault:status', (event) => {
+      // La ventana lo vuelve a pedir al tocar «Empezar» o si se recarga: el código ya no está a la vista.
+      if (codeWindow === event.sender) {
+        codeWindow = undefined
+        lastActivity = Date.now()
+      }
+      return getStatus()
+    })
     ipcMain.handle('escriba:vault:touch', () => {
       lastActivity = Date.now()
     })
@@ -188,11 +198,13 @@ export function createVaultGate(
       const consent = args?.remember === true
       return open(verified => saved.open(() => devicePrompt(win), unlock, consent ? verified : undefined), undefined, consent)
     })
-    ipcMain.handle('escriba:vault:create', (_e, args: { displayName: string; passphrase: string; remember?: boolean }) =>
+    ipcMain.handle('escriba:vault:create', (event, args: { displayName: string; passphrase: string; remember?: boolean }) =>
       open(async () => {
         if (getStatus().exists) throw new Error('La bóveda ya existe.')
         saved.forget()
-        return bridgeLoader().vaultCreate(userDataDir(), args.displayName, args.passphrase)
+        const created = await bridgeLoader().vaultCreate(userDataDir(), args.displayName, args.passphrase)
+        codeWindow = event.sender
+        return created
       }, args.remember === true ? args.passphrase : undefined))
     ipcMain.handle('escriba:vault:unlock', (_e, args: { passphrase: string; remember?: boolean }) =>
       open(() => unlock(args.passphrase), args.remember === true ? args.passphrase : undefined))
@@ -218,7 +230,7 @@ export function createVaultGate(
     powerMonitor.on('lock-screen', () => {
       screenLocked = true
       // Do not interrupt capture. The watch closes the vault once it finishes.
-      if (ready && saved.followsDevice() && !recordingCheck()) void lockNow('device')
+      if (ready && !showingCode() && saved.followsDevice() && !recordingCheck()) void lockNow('device')
     })
     powerMonitor.on('unlock-screen', () => { screenLocked = false })
   }
@@ -281,7 +293,7 @@ export function createVaultGate(
     markReady() {
       ready = true
       broadcast('escriba:vault:ready', getStatus())
-      if (screenLocked && saved.followsDevice() && !recordingCheck()) void lockNow('device')
+      if (screenLocked && !showingCode() && saved.followsDevice() && !recordingCheck()) void lockNow('device')
     },
     dbFactory() {
       return bypassed ? undefined : openVaultDatabase

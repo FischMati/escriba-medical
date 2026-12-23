@@ -8,16 +8,9 @@ function hardToGuess(value: string): boolean {
   return value.length >= 16 || (value.length >= 12 && classes >= 3)
 }
 
-/** El código se muestra una sola vez: mientras está a la vista, la bóveda no se bloquea por inactividad. */
 function RecoveryCode({ code, onContinue }: { code: string; onContinue: () => void }) {
   const [saved, setSaved] = useState(false)
   const [copied, setCopied] = useState(false)
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      void window.escriba.vault.touch().catch(() => {})
-    }, 60_000)
-    return () => window.clearInterval(timer)
-  }, [])
   return (
     <div className="escriba-stack">
       <h1>Tu código de recuperación</h1>
