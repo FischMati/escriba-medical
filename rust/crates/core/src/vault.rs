@@ -10,7 +10,10 @@
 //! tipo+id, para que no se puedan intercambiar entre filas. Borrar una sesión borra su
 //! clave: los restos que queden en el SSD son irrecuperables (crypto-shredding).
 
-use std::path::Path;
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    path::Path,
+};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -101,7 +104,7 @@ impl Vault {
         profile: Profile,
         kdf: KdfParams,
     ) -> Result<(UnlockedVault, String)> {
-        check_passphrase(passphrase)?;
+        Self::check_passphrase(passphrase)?;
         if path.exists() {
             return Err(Error::AlreadyExists);
         }
@@ -142,7 +145,10 @@ impl Vault {
 
     /// Comprueba que una contraseña cumpla el largo mínimo antes de tocar el llavero o el disco.
     pub fn check_passphrase(passphrase: &str) -> Result<()> {
-        check_passphrase(passphrase)
+        if passphrase.chars().count() < MIN_PASSPHRASE_CHARS {
+            return Err(Error::WeakPassphrase);
+        }
+        Ok(())
     }
 
     /// Comprueba un código de recuperación sin modificar nada (ni el disco ni el llavero).
@@ -160,7 +166,7 @@ impl Vault {
 
     /// Recupera con el código impreso (p. ej. si se perdió el llavero) y fija una nueva contraseña.
     pub fn recover(path: &Path, recovery_code: &str, new_passphrase: &str, device_secret: &[u8]) -> Result<UnlockedVault> {
-        check_passphrase(new_passphrase)?;
+        Self::check_passphrase(new_passphrase)?;
         if !path.exists() {
             return Err(Error::NotFound("bóveda"));
         }
@@ -173,13 +179,6 @@ impl Vault {
         vault.change_passphrase(new_passphrase, device_secret)?;
         Ok(vault)
     }
-}
-
-fn check_passphrase(p: &str) -> Result<()> {
-    if p.chars().count() < MIN_PASSPHRASE_CHARS {
-        return Err(Error::WeakPassphrase);
-    }
-    Ok(())
 }
 
 fn derive_kek(passphrase: &str, device_secret: &[u8], salt: &[u8], kdf: KdfParams) -> Result<SecretKey> {
@@ -286,7 +285,7 @@ fn is_loopback(host: &url::Host<&str>) -> bool {
 pub struct UnlockedVault {
     // Electron can privately resume an ended meeting. No recording event
     // may leave this device, but incoming splits must wait for the final text.
-    local_captures: std::cell::RefCell<std::collections::HashSet<Uuid>>,
+    local_captures: std::cell::RefCell<HashSet<Uuid>>,
     conn: Connection,
     mk: SecretKey,
     k_records: SecretKey,
@@ -376,7 +375,7 @@ impl UnlockedVault {
 
     /// Re-envuelve la clave maestra con una nueva contraseña (la MK no cambia).
     pub fn change_passphrase(&self, new_passphrase: &str, device_secret: &[u8]) -> Result<()> {
-        check_passphrase(new_passphrase)?;
+        Vault::check_passphrase(new_passphrase)?;
         let mut header = read_header(&self.conn)?;
         header.salt = crypto::random_array()?;
         let kek = derive_kek(new_passphrase, device_secret, &header.salt, header.kdf)?;
@@ -449,6 +448,14 @@ impl UnlockedVault {
         self.get("contact", &id.to_string())?.ok_or(Error::NotFound("contacto"))
     }
 
+    fn active_contact(&self, id: &Uuid) -> Result<Contact> {
+        let c = self.contact(id)?;
+        if c.status != ContactStatus::Active {
+            return Err(Error::Forbidden("el contacto todavía no confirmó la vinculación"));
+        }
+        Ok(c)
+    }
+
     fn contact_by_sign_pk(&self, pk: &[u8; 32]) -> Result<Option<Contact>> {
         Ok(self.list::<Contact>("contact")?.into_iter().find(|c| &c.identity.sign_pk == pk))
     }
@@ -471,7 +478,7 @@ impl UnlockedVault {
         for mut m in self.meetings()? {
             if self.is_mine(&m) && m.shared_with.contains(id) {
                 m.shared_with.retain(|x| x != id);
-                self.put("meeting", &m.id.to_string(), &m)?;
+                self.save_meeting(&m)?;
             }
         }
         if let Some(mb) = mailbox {
@@ -484,7 +491,7 @@ impl UnlockedVault {
         for kind in ["sent-name", "pending-name", "received-name", "pair-name", "contact-alias"] {
             self.delete(kind, &id.to_string())?;
         }
-        self.forget_requests_from(*id)?;
+        self.forget_split_requests(|contact, _| contact == *id)?;
         self.forget_split_deliveries(*id)?;
         self.delete("contact", &id.to_string())?;
         tx.commit()?;
@@ -526,7 +533,7 @@ impl UnlockedVault {
 
     pub fn invite_code(&self, invite_id: &str) -> Result<Option<String>> {
         let record: Option<InviteRecord> = self.get("invite", invite_id)?;
-        Ok(record.map(|invite| crate::codes::group(&invite.code)))
+        Ok(record.map(|invite| codes::group(&invite.code)))
     }
 
     pub fn invites(&self) -> Result<Vec<InviteRecord>> {
@@ -585,45 +592,9 @@ impl UnlockedVault {
     // ---------- sesiones ----------
 
     pub fn create_meeting(&self, title: &str, language: &str, share_with: &[Uuid]) -> Result<Meeting> {
-        let mut contacts = Vec::new();
-        for id in share_with {
-            let c = self.contact(id)?;
-            if c.status != ContactStatus::Active {
-                return Err(Error::Forbidden("el contacto todavía no confirmó la vinculación"));
-            }
-            contacts.push(c);
-        }
-        let meeting = Meeting {
-            id: Uuid::new_v4(),
-            title: clean_name(title),
-            created_at: now_ms(),
-            started_at: None,
-            ended_at: None,
-            owner: self.identity.public().sign_pk,
-            shared_with: share_with.to_vec(),
-            language: language.to_string(),
-            status: MeetingStatus::Draft,
-            partial_transcript: false,
-            input_gaps: Vec::new(),
-            division: Default::default(),
-            revision: 0,
-        };
-        let key = SecretKey::random()?;
-        self.store_meeting_key(&meeting.id, &key)?;
-        self.put("meeting", &meeting.id.to_string(), &meeting)?;
-        for c in &contacts {
-            let mut key_copy = key.expose().to_vec();
-            let r = self.queue(
-                c,
-                Body::MeetingShare {
-                    meeting: shared_view(&meeting),
-                    meeting_key: key_copy.clone(),
-                },
-            );
-            key_copy.zeroize();
-            r?;
-        }
-        Ok(meeting)
+        let id = Uuid::new_v4();
+        self.ensure_local_meeting_with_id(id, title, language, now_ms(), None)?;
+        self.share_existing_meeting(&id, share_with)
     }
 
     /// Crea (o recupera si ya existe) una sesión local en `vault.db` usando un UUID específico
@@ -659,7 +630,7 @@ impl UnlockedVault {
         };
         let key = SecretKey::random()?;
         self.store_meeting_key(&meeting.id, &key)?;
-        self.put("meeting", &meeting.id.to_string(), &meeting)?;
+        self.save_meeting(&meeting)?;
         tx.commit()?;
         Ok(meeting)
     }
@@ -675,7 +646,7 @@ impl UnlockedVault {
 
     /// El alta, el permiso y la primera entrega deben quedar confirmados juntos.
     /// Reanudar requiere confirmar exactamente los destinatarios que ya tienen la clave.
-    pub fn start_live_share(&self, id: &Uuid, recipients: &[Uuid]) -> Result<Meeting> {
+    pub fn start_live_share(&self, id: &Uuid, recipients: &[Uuid]) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         let m = self.meeting(id)?;
         if !self.is_mine(&m) || recipients.is_empty()
@@ -686,20 +657,16 @@ impl UnlockedVault {
             return Err(Error::Forbidden("confirmá con quién compartís la sesión"));
         }
         for cid in recipients {
-            if self.contact(cid)?.status != ContactStatus::Active {
-                return Err(Error::Forbidden("el contacto todavía no confirmó la vinculación"));
-            }
+            self.active_contact(cid)?;
         }
         if m.status != MeetingStatus::Recording {
             self.start_in_transaction(id)?;
         }
-        let meeting = if m.shared_with.is_empty() {
-            self.share_in_transaction(id, recipients)?
-        } else {
-            self.meeting(id)?
-        };
+        if m.shared_with.is_empty() {
+            self.share_in_transaction(id, recipients)?;
+        }
         tx.commit()?;
-        Ok(meeting)
+        Ok(())
     }
 
     fn share_in_transaction(&self, meeting_id: &Uuid, contact_ids: &[Uuid]) -> Result<Meeting> {
@@ -710,24 +677,19 @@ impl UnlockedVault {
         }
         let key = self.meeting_key(meeting_id)?;
         let segs = self.segments(meeting_id)?;
-        let mut notes = self.speaker_notes(meeting_id)?;
-        let call_names: Vec<_> = std::mem::take(&mut notes.call_names).into_iter().collect();
+        let notes = self.speaker_notes(meeting_id)?;
+        let call_names: Vec<_> = notes.call_names.clone().into_iter().collect();
 
         let mut added = Vec::new();
         for cid in contact_ids {
-            if meeting.shared_with.contains(cid) || added.iter().any(|c: &Contact| c.id == *cid) {
+            if meeting.shared_with.contains(cid) {
                 continue;
             }
-            let c = self.contact(cid)?;
-            if c.status != ContactStatus::Active {
-                return Err(Error::Forbidden("el contacto todavía no confirmó la vinculación"));
-            }
+            let c = self.active_contact(cid)?;
+            meeting.shared_with.push(c.id);
             added.push(c);
         }
-        for c in &added {
-            meeting.shared_with.push(c.id);
-        }
-        self.put("meeting", &meeting.id.to_string(), &meeting)?;
+        self.save_meeting(&meeting)?;
 
         for c in &added {
             let mut key_copy = key.expose().to_vec();
@@ -742,7 +704,7 @@ impl UnlockedVault {
             r?;
             self.queue_segments(c, meeting_id, &segs, &call_names)?;
             if !notes.hidden.is_empty() {
-                self.queue(c, Self::meeting_update(&meeting, &notes.hidden))?;
+                self.queue_meeting_update(c, &meeting)?;
             }
             if notes.revision > 0 {
                 self.queue_speaker_notes(c, meeting_id, &notes)?;
@@ -769,12 +731,25 @@ impl UnlockedVault {
         self.get("meeting", &id.to_string())?.ok_or(Error::NotFound("sesión"))
     }
 
+    fn save_meeting(&self, m: &Meeting) -> Result<()> {
+        self.put("meeting", &m.id.to_string(), m)
+    }
+
+    /// La sesión de la que habla un sobre: si todavía no llegó, el sobre espera.
+    fn received_meeting(&self, id: &Uuid) -> Result<Meeting> {
+        if self.is_deleted(id)? {
+            return Err(Error::Forbidden("sesión borrada en este equipo"));
+        }
+        self.get("meeting", &id.to_string())?.ok_or(Error::Deferred)
+    }
+
     pub fn is_mine(&self, m: &Meeting) -> bool {
         m.owner == self.identity.public().sign_pk
     }
 
-    fn meeting_update(m: &Meeting, hidden: &std::collections::BTreeSet<u32>) -> Body {
-        Body::MeetingUpdate {
+    fn queue_meeting_update(&self, to: &Contact, m: &Meeting) -> Result<()> {
+        let hidden = self.hidden_echoes(&m.id)?;
+        self.queue(to, Body::MeetingUpdate {
             revision: m.revision,
             meeting_id: m.id,
             title: m.title.clone(),
@@ -785,17 +760,16 @@ impl UnlockedVault {
             long_resumes: m.division.resumes.iter()
                 .filter(|(_, r)| r.pause_ms() >= LONG_PAUSE_MS)
                 .map(|(&seq, r)| (seq, r.clone())).collect(),
-            hidden_echoes: Some(hidden.iter().copied().filter(|&seq| !m.division.was_moved(seq)).collect()),
-        }
+            hidden_echoes: Some(hidden.into_iter().filter(|&seq| !m.division.was_moved(seq)).collect()),
+        })
     }
 
     fn save_meeting_and_notify(&self, m: &mut Meeting) -> Result<()> {
         m.revision += 1;
-        self.put("meeting", &m.id.to_string(), m)?;
-        if self.is_mine(m) && !m.shared_with.is_empty() {
-            let hidden = self.hidden_echoes(&m.id)?;
+        self.save_meeting(m)?;
+        if self.is_mine(m) {
             for id in &m.shared_with {
-                self.queue(&self.contact(id)?, Self::meeting_update(m, &hidden))?;
+                self.queue_meeting_update(&self.contact(id)?, m)?;
             }
         }
         Ok(())
@@ -850,7 +824,7 @@ impl UnlockedVault {
             return Err(Error::Forbidden("la sesión debe ser propia y estar terminada"));
         }
         m.division.pauses.push(pause);
-        self.put("meeting", &id.to_string(), &m)?;
+        self.save_meeting(&m)?;
         tx.commit()?;
         Ok(())
     }
@@ -903,7 +877,7 @@ impl UnlockedVault {
         self.meeting(id)?;
         let sid = id.to_string();
         let tx = self.conn.unchecked_transaction()?;
-        self.forget_meeting_requests(*id)?;
+        self.forget_split_requests(|_, source| source == *id)?;
         self.delete("summary-selection", &sid)?;
         self.delete("voice-profiles", &sid)?;
         for s in self.summaries(id)? {
@@ -991,7 +965,7 @@ impl UnlockedVault {
         // Una pausa que todavía no tiene texto esperaba ese número.
         if let Some(pause) = m.division.resumes.remove(&replacement[0].seq) {
             m.division.resumes.insert(replacement[0].seq + 1, pause);
-            self.put("meeting", &id.to_string(), &m)?;
+            self.save_meeting(&m)?;
         }
         if let Some(mut turns) = notes.turns.get(&seq).cloned() {
             if turns.len() != offsets.len() {
@@ -1003,7 +977,6 @@ impl UnlockedVault {
         notes.hidden.insert(seq);
         notes.revision += 1;
         notes.updated_at = now_ms();
-        notes.call_names.clear();
         self.store_speaker_notes(id, &key, &notes)?;
         if self.arrange_in_transaction(id)? {
             m = self.meeting(id)?;
@@ -1056,10 +1029,8 @@ impl UnlockedVault {
             out.push(seg);
             seq += 1;
         }
-        if !out.is_empty() && !m.shared_with.is_empty() {
-            for id in &m.shared_with {
-                self.queue_segments(&self.contact(id)?, meeting_id, &out, &call_names)?;
-            }
+        for id in &m.shared_with {
+            self.queue_segments(&self.contact(id)?, meeting_id, &out, &call_names)?;
         }
         Ok(out)
     }
@@ -1463,7 +1434,7 @@ impl UnlockedVault {
                     division: Default::default(),
                     revision: 0,
                 };
-                self.put("meeting", &m.id.to_string(), &m)?;
+                self.save_meeting(&m)?;
                 Ok(Incoming::MeetingShared { meeting: m, from: contact })
             }
             Body::RequestPendingSplits { include_call_names, include_speakers } => {
@@ -1514,7 +1485,7 @@ impl UnlockedVault {
                     return Ok(Incoming::TitleUpdated { meeting_id, previous });
                 }
                 // También confirmamos el título vigente si el pedido llegó tarde.
-                self.queue(&contact, Self::meeting_update(&m, &self.hidden_echoes(&meeting_id)?))?;
+                self.queue_meeting_update(&contact, &m)?;
                 Ok(Incoming::DeliveryConfirmed)
             }
             Body::MeetingUpdate {
@@ -1528,10 +1499,7 @@ impl UnlockedVault {
                 hidden_echoes,
                 partial_transcript,
             } => {
-                if self.is_deleted(&meeting_id)? {
-                    return Err(Error::Forbidden("sesión borrada en este equipo"));
-                }
-                let mut m: Meeting = self.get("meeting", &meeting_id.to_string())?.ok_or(Error::Deferred)?;
+                let mut m = self.received_meeting(&meeting_id)?;
                 if m.owner != sender.sign_pk {
                     return Err(Error::Forbidden("solo el autor actualiza la sesión"));
                 }
@@ -1552,15 +1520,12 @@ impl UnlockedVault {
                 m.division.resumes = long_resumes.into_iter()
                     .filter(|(seq, resume)| !m.division.was_moved(*seq) && resume.pause_ms() >= LONG_PAUSE_MS)
                     .collect();
-                self.put("meeting", &m.id.to_string(), &m)?;
+                self.save_meeting(&m)?;
                 Ok(Incoming::MeetingUpdated { meeting_id })
             }
             Body::Segments { meeting_id, segments, call_names } => {
-                let call_names: std::collections::BTreeMap<_, _> = call_names.into_iter().collect();
-                if self.is_deleted(&meeting_id)? {
-                    return Err(Error::Forbidden("sesión borrada en este equipo"));
-                }
-                let m: Meeting = self.get("meeting", &meeting_id.to_string())?.ok_or(Error::Deferred)?;
+                let call_names: BTreeMap<_, _> = call_names.into_iter().collect();
+                let m = self.received_meeting(&meeting_id)?;
                 if m.owner != sender.sign_pk {
                     return Err(Error::Forbidden("solo el autor envía segmentos"));
                 }
@@ -1593,15 +1558,9 @@ impl UnlockedVault {
                 updated_at,
                 names,
                 turns,
-            } => self.receive_speakers_update(&contact, &sender, meeting_id, revision, updated_at, names, turns),
+            } => self.receive_speakers_update(&contact, meeting_id, revision, updated_at, names, turns),
             Body::SummaryShare { mut summary } => {
-                if self.is_deleted(&summary.meeting_id)? {
-                    return Err(Error::Forbidden("sesión borrada en este equipo"));
-                }
-                let m: Meeting = self
-                    .get("meeting", &summary.meeting_id.to_string())?
-                    .ok_or(Error::Deferred)?;
-                if !m.shared_with.contains(&contact.id) {
+                if !self.received_meeting(&summary.meeting_id)?.shared_with.contains(&contact.id) {
                     return Err(Error::Forbidden("no participa de esa sesión"));
                 }
                 if let Some(existing) = self.get::<Summary>("summary", &summary.id.to_string())?

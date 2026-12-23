@@ -1,11 +1,18 @@
 //! Un corte local y su bandeja de salida se confirman juntos. En el otro
 //! equipo, process_incoming abarca el corte completo y el recibo del sobre.
 use super::*;
-use std::collections::BTreeMap;
 use crate::{
     division::{Cut, DivisionState, Origin, SharedSplit},
     speakers::{SpeakerNotes, Turn, voice_aliases},
 };
+
+/// Las dos líneas que separa `first`, si queda texto de los dos lados.
+pub(super) fn boundary(segments: &[Segment], first: u32) -> Result<&[Segment]> {
+    segments
+        .windows(2)
+        .find(|pair| pair[1].seq == first)
+        .ok_or(Error::Format("Elegí un límite que deje texto en ambas sesiones.".into()))
+}
 
 impl UnlockedVault {
     pub fn dismiss_split(&self, id: &Uuid, seq: u32) -> Result<()> {
@@ -20,7 +27,7 @@ impl UnlockedVault {
             return Err(Error::Format("Ese límite no tiene una sugerencia".into()));
         }
         m.division.dismissed.insert(seq);
-        self.put("meeting", &id.to_string(), &m)?;
+        self.save_meeting(&m)?;
         tx.commit()?;
         Ok(())
     }
@@ -38,12 +45,7 @@ impl UnlockedVault {
             return Err(Error::Forbidden("terminá la grabación antes de dividir"));
         }
         let segments = self.segments(id)?;
-        segments
-            .windows(2)
-            .find(|pair| pair[1].seq == first)
-            .ok_or(Error::Format(
-                "Elegí un límite que deje texto en ambas sesiones.".into(),
-            ))?;
+        boundary(&segments, first)?;
         let child = self.split_at_boundary(source, first, segments)?;
         tx.commit()?;
         Ok(child)
@@ -59,7 +61,7 @@ impl UnlockedVault {
                 cut.to = Some(start_ms);
             }
         }
-        self.put("meeting", &id.to_string(), &m)
+        self.save_meeting(&m)
     }
 
     /// Deja la copia firmada de una sesión propia como se lee, que es como se divide: cada pausa, delante de lo primero
@@ -124,7 +126,7 @@ impl UnlockedVault {
         if !rewritten && !placed {
             return Ok(false);
         }
-        self.put("meeting", &id.to_string(), &m)?;
+        self.save_meeting(&m)?;
         Ok(true)
     }
 
@@ -167,14 +169,11 @@ impl UnlockedVault {
         // The split supersedes the source close if they arrive out of order.
         // Re-announce the current visibility. The child's normal delivery
         // dependency holds its update until the peer acknowledges the split.
-        if !recipients.is_empty() {
-            for id in [split.source, split.child] {
-                let hidden = self.hidden_echoes(&id)?;
-                if !hidden.is_empty() {
-                    let update = Self::meeting_update(&self.meeting(&id)?, &hidden);
-                    for cid in &recipients {
-                        self.queue(&self.contact(cid)?, update.clone())?;
-                    }
+        for id in [split.source, split.child] {
+            if !self.hidden_echoes(&id)?.is_empty() {
+                let m = self.meeting(&id)?;
+                for cid in &recipients {
+                    self.queue_meeting_update(&self.contact(cid)?, &m)?;
                 }
             }
         }
@@ -321,7 +320,7 @@ impl UnlockedVault {
             self.split_audio(&source.id, &child.id, offset)?;
             let profiles = self.voice_profiles(&source.id)?;
             if !profiles.is_empty() {
-                let mut used = std::collections::BTreeSet::new();
+                let mut used = BTreeSet::new();
                 for segment in moved {
                     if let Some(label) = segment.speaker.as_deref() {
                         let base = label.strip_suffix(crate::speakers::PROVISIONAL).unwrap_or(label);
@@ -427,9 +426,8 @@ impl UnlockedVault {
             source.ended_at = split.left_end;
             source.revision = split.revision;
         }
-        self.put("meeting", &source.id.to_string(), &source)?;
-        self.put("meeting", &child.id.to_string(), &child)?;
-        Ok(())
+        self.save_meeting(&source)?;
+        self.save_meeting(&child)
     }
 }
 
@@ -437,7 +435,7 @@ impl UnlockedVault {
 // que dependía de evidencia en la otra mitad conserva su lectura anterior.
 fn partition_notes(
     notes: &SpeakerNotes,
-    before: &std::collections::BTreeMap<String, String>,
+    before: &BTreeMap<String, String>,
     segments: &[&Segment],
 ) -> SpeakerNotes {
     let after = voice_aliases(segments.iter().filter_map(|s| s.speaker.as_deref()));

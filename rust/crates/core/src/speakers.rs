@@ -64,7 +64,8 @@ pub struct SpeakerNotes {
     pub updated_at: i64,
     pub names: BTreeMap<String, String>,
     pub turns: BTreeMap<u32, Vec<Turn>>,
-    #[serde(default, rename = "callNames", skip_serializing_if = "BTreeMap::is_empty")]
+    /// Se guardan aparte, uno por fragmento (`call_names`).
+    #[serde(default, rename = "callNames", skip_serializing)]
     pub call_names: BTreeMap<u32, String>,
     /// Ecos que el dueño oculta al cerrar. El texto firmado se conserva.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

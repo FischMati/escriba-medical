@@ -126,12 +126,8 @@ impl DivisionState {
         audio_gap.max(real_gap)
     }
 
-    pub fn moved_to(&self, seq: u32) -> Option<&Cut> {
-        self.cuts.iter().find(|c| (c.first..=c.last).contains(&seq))
-    }
-
     pub(crate) fn was_moved(&self, seq: u32) -> bool {
-        self.moved_to(seq).is_some()
+        self.cuts.iter().any(|c| (c.first..=c.last).contains(&seq))
     }
 
     /// Los números que se llevó un corte, o que se firmaron en otra sesión, no se vuelven a usar.
@@ -180,6 +176,34 @@ pub struct SharedSplit {
     pub left_end: Option<i64>,
     pub left_title: String,
     pub left_start: Option<i64>,
+}
+
+/// El sobre autentica al solicitante. Estas dos firmas identifican el límite
+/// que vio, incluso si mientras tanto el autor renombró o prolongó la sesión.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SplitRequest {
+    pub id: Uuid,
+    pub source: Uuid,
+    pub prior_cuts: usize,
+    pub first: u32,
+    #[serde(with = "crate::model::b64")]
+    pub left_signature: Vec<u8>,
+    #[serde(with = "crate::model::b64")]
+    pub right_signature: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RequestStatus {
+    Queued,
+    Recording,
+    Unavailable,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SplitRequestView {
+    pub first: u32,
+    pub status: RequestStatus,
 }
 
 #[cfg(test)]
@@ -231,32 +255,4 @@ mod tests {
         assert_eq!(state.pause_ms(&left, &right), LONG_PAUSE_MS);
         assert_eq!(state.resumes.len(), 1);
     }
-}
-
-/// El sobre autentica al solicitante. Estas dos firmas identifican el límite
-/// que vio, incluso si mientras tanto el autor renombró o prolongó la sesión.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SplitRequest {
-    pub id: Uuid,
-    pub source: Uuid,
-    pub prior_cuts: usize,
-    pub first: u32,
-    #[serde(with = "crate::model::b64")]
-    pub left_signature: Vec<u8>,
-    #[serde(with = "crate::model::b64")]
-    pub right_signature: Vec<u8>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RequestStatus {
-    Queued,
-    Recording,
-    Unavailable,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SplitRequestView {
-    pub first: u32,
-    pub status: RequestStatus,
 }

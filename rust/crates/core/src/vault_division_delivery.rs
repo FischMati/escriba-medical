@@ -3,9 +3,9 @@
 //! haberla aplicado. Mientras tanto, los envíos de la sesión nueva esperan.
 use super::*;
 use crate::division::SharedSplit;
-use std::collections::HashSet;
 
 const PENDING: &str = "pending-meeting-split";
+
 pub(super) fn next_retry(now: i64, attempts: u8) -> i64 {
     let delay = (60_000_i64 << attempts.min(11)).min(86_400_000);
     now.saturating_add(delay)
@@ -137,10 +137,7 @@ impl UnlockedVault {
 
     fn retry_split(&self, contact: &Contact, p: &mut PendingSplit, now: i64) -> Result<()> {
         // Un envío que todavía está en la bandeja ya se reintenta al sincronizar.
-        if self
-            .get::<OutboxItem>("outbox", &p.item.to_string())?
-            .is_none()
-        {
+        if !self.outbox_pending(&p.item)? {
             p.item = self.queue_item(
                 contact,
                 Body::MeetingSplit {
