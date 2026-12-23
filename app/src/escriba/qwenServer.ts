@@ -151,6 +151,8 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech, cpu = 
             // Yogurt starts a word at a leading space.
             if (!primary) { segments.push({ start, end, text: ' ' + part.reading.text }); continue }
             const said = qwenTokens(part.reading, start, end)
+            // Cut short for repeating itself: the rest is missing, so Whisper reads it again.
+            if (part.reading.looped) for (const token of said) token.logprob = -1
             if (tokens.length) said[0].text = ' ' + said[0].text.trimStart()
             tokens.push(...said)
           }
@@ -159,7 +161,8 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech, cpu = 
         const heard = { spoken, languages: [...new Set(parts.filter(part => part.reading.text).map(part => part.reading.language ?? part.language))] }
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
         res.end(JSON.stringify(primary ? { text, tokens, ...heard } : { segments, ...heard }))
-      } catch {
+      } catch (error) {
+        if (!stop.signal.aborted) console.error('ESCRIBA ASR', 'Qwen did not read a chunk:', error instanceof Error ? error.message : error)
         if (!res.destroyed) res.writeHead(500).end()
       } finally { active.delete(stop) }
     })
@@ -204,7 +207,8 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech, cpu = 
     get cpuRtf() { return cpu() && ratios.length ? average() : null },
     get tooSlow() { return cpu() && (timedOut || (ratios.length >= 2 && average() > LIVE_CPU_RTF)) },
     timeoutMs(samples) {
-      const base = requestTimeoutMs(samples)
+      // On the graphics card, time to start a hung worker again and read the chunk once more (qwen3Asr.ts).
+      const base = requestTimeoutMs(samples) * (cpu() ? 1 : 3)
       return cpu() && ratios.length ? Math.max(base, Math.round(samples / 16 * Math.max(...ratios) * 4)) : base
     },
     gpuAgain: () => false,

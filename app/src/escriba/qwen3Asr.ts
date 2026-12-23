@@ -94,16 +94,28 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
 
   const infer = async (input: Qwen3TranscribeOpts, signal: AbortSignal) => {
     inFlight++
-    try {
+    const version = generation
+    let asked = false
+    const check = () => {
       signal.throwIfAborted()
-      const version = generation
-      const bridge = await ensureLoaded()
       if (version !== generation) throw new Error('Qwen load cancelled')
-      signal.throwIfAborted()
-      return await bridge.qwen3AsrTranscribe(input)
-    } catch (err) {
-      if (!signal.aborted) loadedKey = undefined
-      throw err
+    }
+    const attempt = async () => {
+      check()
+      const bridge = await ensureLoaded()
+      check()
+      asked = true
+      return bridge.qwen3AsrTranscribe(input)
+    }
+    try {
+      return await attempt().catch(err => {
+        if (!signal.aborted) loadedKey = undefined
+        if (!asked) throw err
+        // El puente ya cerró el proceso que falló o se colgó. Se lee otra vez con uno nuevo: al segundo fallo seguido de un
+        // lado, Yogurt le deja a Whisper el resto de la reunión.
+        console.warn('ESCRIBA ASR', 'Qwen3-ASR falló y se vuelve a cargar:', err instanceof Error ? err.message : err)
+        return attempt()
+      })
     } finally {
       inFlight--
       if (!inFlight && pendingRelease) {

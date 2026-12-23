@@ -344,3 +344,28 @@ it('does not resurrect the worker when the vault closes before the model starts 
     expect(bridge.qwen3AsrTranscribe).not.toHaveBeenCalled()
   } finally { unblock(); server.kill() }
 })
+
+it('starts the worker again and reads the same audio once more when it dies or hangs', async () => {
+  let loaded = false
+  const transcript = { text: 'Hola.', pieces: ['Hola', '.'], logprobs: [-.1, -.1], language: 'es', elapsedMs: 1, audioMs: 1000 }
+  const bridge: Qwen3Bridge = {
+    bridgeInfo: vi.fn(), qwen3Hint: vi.fn(), qwen3AsrStatus: () => ({ loaded }),
+    qwen3AsrLoad: vi.fn(async () => { loaded = true; return { model: 'local', nCtx: 4096, info: 'gpu', sandboxed: true, pid: 1 } }),
+    // the bridge closes a worker that failed
+    qwen3AsrTranscribe: vi.fn(async () => { loaded = false; throw new Error('El worker Qwen3-ASR terminó durante la transcripción') }),
+    qwen3AsrUnload: vi.fn(async () => true),
+  }
+  const asr = createQwen3Asr({ paths: () => ({ model: 'local', mmproj: 'local' }), bridge, workerPath: () => 'test-worker', detect: async () => [{ start: 0, end: 16000 }] })
+  const server = asr.server()
+  const read = createTranscriber({ url: server.url, language: () => 'es' })
+  const chunk = { track: 'me' as const, startMs: 0, samples: new Float32Array(16000).fill(.1) }
+  try {
+    await expect(read(chunk)).rejects.toThrow('500')
+    expect(bridge.qwen3AsrLoad).toHaveBeenCalledTimes(2)
+    expect(bridge.qwen3AsrTranscribe).toHaveBeenCalledTimes(2)
+    const dies = vi.mocked(bridge.qwen3AsrTranscribe).getMockImplementation()!
+    vi.mocked(bridge.qwen3AsrTranscribe).mockImplementation(async () => transcript).mockImplementationOnce(dies)
+    expect((await read(chunk)).map(line => line.text)).toEqual(['Hola.'])
+    expect(bridge.qwen3AsrLoad).toHaveBeenCalledTimes(4)
+  } finally { server.kill() }
+})

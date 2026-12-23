@@ -280,7 +280,12 @@ pub fn transcribe_blocking(
         .ok_or_else(|| "Qwen3-ASR no está cargado".to_string())?;
 
     let req_id = next_req_id();
-    let timeout = Duration::from_secs(if partial { 60 } else { 180 });
+    // Con aceleración, lo que Yogurt espera antes de dar por colgado a un motor: 4 veces el audio, 30 s como mínimo.
+    let timeout = if loaded.gpu {
+        Duration::from_millis((audio_ms * 4).max(30_000))
+    } else {
+        Duration::from_secs(if partial { 60 } else { 180 })
+    };
     let limit = max_tokens.unwrap_or(if partial { 192 } else { 384 });
 
     let result = {
