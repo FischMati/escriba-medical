@@ -621,15 +621,13 @@ impl UnlockedVault {
     pub fn start_live_share(&self, id: &Uuid, recipients: &[Uuid]) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         let m = self.meeting(id)?;
-        if !self.is_mine(&m) || recipients.is_empty()
-            || (m.shared_with.is_empty() && recipients.len() != 1)
-            || (!m.shared_with.is_empty() && (m.shared_with.len() != recipients.len()
-                || !m.shared_with.iter().all(|c| recipients.contains(c))))
-        {
+        let confirmed = if m.shared_with.is_empty() {
+            recipients.len() == 1
+        } else {
+            m.shared_with.len() == recipients.len() && m.shared_with.iter().all(|c| recipients.contains(c))
+        };
+        if !self.is_mine(&m) || !confirmed {
             return Err(Error::Forbidden("confirmá con quién compartís la sesión"));
-        }
-        for cid in recipients {
-            self.active_contact(cid)?;
         }
         if m.status != MeetingStatus::Recording {
             self.start_in_transaction(id)?;
