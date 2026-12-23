@@ -114,7 +114,8 @@ impl Segment {
 }
 
 /// Segmento recién salido del transcriptor, antes de numerar y firmar.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RawSegment {
     pub start_ms: u64,
     pub end_ms: u64,

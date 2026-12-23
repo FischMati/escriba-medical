@@ -22,6 +22,8 @@ use napi::{
 };
 use napi_derive::napi;
 
+use escriba_core::model::RawSegment;
+
 pub use sqlcipher::{SqlCipherDb, SqlRunResult};
 
 fn err(msg: impl ToString) -> Error {
@@ -460,7 +462,7 @@ pub fn sync_mirror_and_share(
     summary: Option<String>,
     summary_edited: Option<bool>,
 ) -> Result<u32> {
-    let segs: Vec<sync_bridge::MirrorSegmentInput> =
+    let segs: Vec<RawSegment> =
         serde_json::from_str(&segments_json).map_err(err)?;
     let n = sync_bridge::mirror_and_share_meeting(
         &meeting_id,
@@ -512,7 +514,7 @@ pub fn sync_remember_pause(
     segments_json: String,
 ) -> Result<()> {
     let id = uuid::Uuid::parse_str(&id).map_err(err)?;
-    let rows = serde_json::from_str::<Vec<sync_bridge::MirrorSegmentInput>>(&segments_json).map_err(err)?;
+    let rows = serde_json::from_str::<Vec<RawSegment>>(&segments_json).map_err(err)?;
     vault_state::with_vault(|s| {
         let v = &s.vault;
         let m = v.ensure_local_meeting_with_id(id, &title, &language, started_at as i64, Some(closed as i64))?;
@@ -535,7 +537,7 @@ pub fn sync_live_transcript(
     id: String, segments_json: String, snapshot: bool, ended_at: Option<f64>,
     partial: Option<bool>, echoes_json: Option<String>,
 ) -> Result<()> {
-    let segs: Vec<sync_bridge::MirrorSegmentInput> = serde_json::from_str(&segments_json).map_err(err)?;
+    let segs: Vec<RawSegment> = serde_json::from_str(&segments_json).map_err(err)?;
     let echoes: Vec<sync_bridge::EchoTag> = serde_json::from_str(echoes_json.as_deref().unwrap_or("[]")).map_err(err)?;
     sync_bridge::live_transcript(&id, &segs, snapshot, ended_at.map(|t| t as i64), partial.unwrap_or(false), &echoes).map_err(err)
 }
@@ -555,7 +557,7 @@ pub fn sync_update_shared_meeting(
     ended_at: Option<f64>,
     complete_transcript: Option<bool>,
 ) -> Result<bool> {
-    let segs: Vec<sync_bridge::MirrorSegmentInput> =
+    let segs: Vec<RawSegment> =
         serde_json::from_str(&segments_json).map_err(err)?;
     sync_bridge::sync_update_shared_meeting(
         &meeting_id,

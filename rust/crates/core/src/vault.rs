@@ -1128,6 +1128,13 @@ impl UnlockedVault {
         self.get("summary-selection", &meeting_id.to_string())
     }
 
+    /// El elegido o, si no hay, el último.
+    pub fn current_summary(&self, meeting_id: &Uuid) -> Result<Option<Summary>> {
+        let all = self.summaries(meeting_id)?;
+        let selected = self.selected_summary(meeting_id).ok().flatten();
+        Ok(all.iter().find(|s| Some(s.id) == selected).or(all.last()).cloned())
+    }
+
     pub fn edit_summary(&self, id: &Uuid, text: &str) -> Result<Summary> {
         let tx = self.conn.unchecked_transaction()?;
         let source = self.summary(id)?;

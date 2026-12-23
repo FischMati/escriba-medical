@@ -423,12 +423,7 @@ pub fn export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: bool) -
             let (latest_summary, has_audio) = if transcript_only {
                 (None, false)
             } else {
-                let summaries = v.summaries(&m.id).unwrap_or_default();
-                let selected_id = v.selected_summary(&m.id).ok().flatten();
-                let latest_summary = selected_id
-                    .and_then(|sid| summaries.iter().find(|x| x.id == sid).cloned())
-                    .or_else(|| summaries.into_iter().max_by_key(|x| x.created_at));
-                (latest_summary, v.has_audio(&m.id).unwrap_or(false))
+                (v.current_summary(&m.id).unwrap_or_default(), v.has_audio(&m.id).unwrap_or(false))
             };
             out.push(LegacyMeetingExport {
                 recording: m.status == escriba_core::model::MeetingStatus::Recording,
