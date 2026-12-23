@@ -6,7 +6,7 @@ use chacha20poly1305::{
 };
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit as _, Mac};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
@@ -99,6 +99,10 @@ pub fn open(key: &SecretKey, aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<
         .decrypt(nonce.into(), Payload { msg, aad })
         .map(Zeroizing::new)
         .map_err(|_| Error::Decrypt)
+}
+
+pub(crate) fn open_json<T: DeserializeOwned>(key: &SecretKey, aad: &[u8], sealed: &[u8]) -> Result<T> {
+    Ok(serde_json::from_slice(&open(key, aad, sealed)?)?)
 }
 
 pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {

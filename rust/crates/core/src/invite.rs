@@ -64,8 +64,7 @@ impl InviteSecrets {
     }
 
     pub fn open_offer(&self, sealed: &[u8]) -> Result<InviteOffer> {
-        let plain = crypto::open(&self.offer_key, self.offer_aad().as_bytes(), sealed)?;
-        Ok(serde_json::from_slice(&plain)?)
+        crypto::open_json(&self.offer_key, self.offer_aad().as_bytes(), sealed)
     }
 
     /// Prueba de posesión del código, atada a la identidad de quien se une.

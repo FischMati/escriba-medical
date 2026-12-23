@@ -388,14 +388,11 @@ impl UnlockedVault {
     fn list<T: DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>> {
         // rowid = orden de inserción (la bandeja de salida depende de esto).
         let mut stmt = self.conn.prepare("SELECT id, body FROM records WHERE kind = ?1 ORDER BY rowid")?;
-        let rows = stmt.query_map(params![kind], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, body) = row?;
-            let plain = crypto::open(&self.k_records, &record_aad(kind, &id), &body)?;
-            out.push(serde_json::from_slice(&plain)?);
-        }
-        Ok(out)
+        stmt.query_and_then([kind], |row| {
+            let (id, body): (String, Vec<u8>) = (row.get(0)?, row.get(1)?);
+            crypto::open_json(&self.k_records, &record_aad(kind, &id), &body)
+        })?
+        .collect()
     }
 
     fn delete(&self, kind: &str, id: &str) -> Result<()> {
@@ -1013,14 +1010,11 @@ impl UnlockedVault {
         let mut stmt = self
             .conn
             .prepare("SELECT seq, body FROM segments WHERE meeting_id = ?1 ORDER BY seq")?;
-        let rows = stmt.query_map(params![meeting_id.to_string()], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (seq, body) = row?;
-            let plain = crypto::open(&key, &segment_aad(meeting_id, seq), &body)?;
-            out.push(serde_json::from_slice(&plain)?);
-        }
-        Ok(out)
+        stmt.query_and_then([meeting_id.to_string()], |row| {
+            let (seq, body): (u32, Vec<u8>) = (row.get(0)?, row.get(1)?);
+            crypto::open_json(&key, &segment_aad(meeting_id, seq), &body)
+        })?
+        .collect()
     }
 
     /// Verifica que cada segmento esté firmado por quien transcribió la sesión.

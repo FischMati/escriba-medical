@@ -27,18 +27,8 @@ impl UnlockedVault {
                 |r| r.get(0),
             )
             .optional()?;
-        let notes = match body {
-            None => SpeakerNotes::default(),
-            Some(body) => {
-                let plain = crypto::open(
-                    &self.meeting_key(id)?,
-                    &record_aad("speaker-notes", &id.to_string()),
-                    &body,
-                )?;
-                serde_json::from_slice(&plain)?
-            }
-        };
-        Ok(notes)
+        let Some(body) = body else { return Ok(SpeakerNotes::default()) };
+        crypto::open_json(&self.meeting_key(id)?, &record_aad("speaker-notes", &id.to_string()), &body)
     }
 
     pub fn speaker_notes(&self, id: &Uuid) -> Result<SpeakerNotes> {
@@ -222,8 +212,7 @@ impl UnlockedVault {
         let body: Vec<u8> = self.conn.query_row(
             "SELECT body FROM segments WHERE meeting_id=?1 AND seq=?2", params![id.to_string(), seq], |row| row.get(0),
         )?;
-        let plain = crypto::open(key, &segment_aad(id, seq), &body)?;
-        Ok(serde_json::from_slice(&plain)?)
+        crypto::open_json(key, &segment_aad(id, seq), &body)
     }
 
     /// Un contacto puede haber recibido el texto con una versión que ignoraba los
