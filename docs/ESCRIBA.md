@@ -19,9 +19,9 @@ Esta base es un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) 
   - `rust/crates/relay`: cliente HTTPS (`RelayClient`) y servidor autoalojable opcional (Axum + SQLite).
 - **Doble capa en reposo:** `vault.db` (identidad, contactos, protocolo E2EE, firmas) + `yogurt.db` cifrada con **SQLCipher 4** (clave raw hex 256 bits derivada por HKDF en Rust, nunca cruza a JS) + audio cifrado chunked AEAD `64 KiB` (`escriba/v2/audio-chunk`).
 - **IA local:**
-  - **Transcripción:** `Qwen3-ASR-1.7B.Q8_0.gguf` (`2,17 GB`) + `mmproj` (`0,36 GB`) en `escriba-llm-worker` sin red (con reutilización automática de archivos descargados en `v0.1.x` y descarga explícita `unload()` al terminar la grabación).
+  - **Transcripción:** `Qwen3-ASR-1.7B.Q8_0.gguf` (`2,17 GB`) + `mmproj` (`0,36 GB`) en `escriba-llm-worker` sin red (con reutilización automática de archivos descargados en `v0.1.x` y descarga explícita `unload()` al terminar la grabación). `Whisper Turbo Q8_0` (`0,87 GB`, `whisper-server` local de Yogurt) vuelve a escuchar los trozos que Qwen repite, no reconoce o lee en otro idioma. Se baja aparte, después de Qwen, y sin él Qwen trabaja solo (`qwenServer.ts`, `medicalReader.ts`, `whisperBackup.ts`).
   - **Resúmenes y Preguntar:** catálogo local de Yogurt vía `node-llama-cpp` (`gemma-4-e4b` Q4_0 `5,15 GB` o `compact` `3,86 GB`) con el **prompt verbatim de Yogurt** (sin selector de plantillas propias).
-  - **Hablantes en llamadas:** captura dual-track (`me`/`them`) + cancelación de eco AEC3 + lectores de nombres (Zoom, Meet, Teams). Whisper, Parakeet, `sherpa-onnx` y diarización presencial fueron retirados.
+  - **Hablantes en llamadas:** captura dual-track (`me`/`them`) + cancelación de eco AEC3 + lectores de nombres (Zoom, Meet, Teams). Parakeet, `sherpa-onnx` y la diarización presencial fueron retirados.
 - **Superficies upstream desactivadas por defecto:** Calendario, Granola, MCP general de Yogurt, Auto-Export en texto plano y Companion LAN (`capabilities.ts`, `disabledSurfaces.ts`, `offSurfaces.ts` y `sections.ts` en `app/src/escriba/`).
 
 ---
