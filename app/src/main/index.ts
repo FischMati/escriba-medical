@@ -9,6 +9,7 @@ import { loadWindowState, placeWindow, saveWindowState } from './windowState'
 import { trustSystemCertificates } from './systemCerts'
 import { createSavedTranscriptions } from './savedTranscription'
 import { incomingTranscriptOpen, transcriptionBusy } from '../shared/transcription'
+import { localeTag } from '../shared/dates'
 import { hookAudioUploads } from './audioUploadIpc'
 import { uploadedAudio } from './audioUpload'
 import { hookRendererErrors } from './rendererErrors'
@@ -1325,7 +1326,7 @@ app.whenReady().then(async () => {
   // Both Ask surfaces share saved conversations and the same recording-first model queue.
   const conversations = hookConversations({
     betaEnabled: () => true,
-    locale: () => app.getSystemLocale(),
+    locale: () => localeTag(app.getSystemLocale()) ?? new Intl.DateTimeFormat().resolvedOptions().locale,
     // test mode's stand-in model makes no tool calls: it answers the one-shot way
     agentEnabled: () => !isFake() && agentEnabled(true, bundledCatalog.models.find(m => m.builds.some(b => basename(setup.notesPath() ?? '') === b.url.split('/').pop()))?.id),
     store, library, indexer, embedder, queue, model,
