@@ -27,46 +27,22 @@ CREATE INDEX IF NOT EXISTS envelopes_by_mailbox ON envelopes (mailbox, seq);
 CREATE TABLE IF NOT EXISTS slots (id TEXT PRIMARY KEY, data BLOB NOT NULL, delete_hash TEXT NOT NULL, created_at INTEGER NOT NULL);
 ";
 
-pub struct Config {
-    pub max_body: usize,
-    pub max_slot: usize,
-    pub message_ttl_ms: i64,
-    pub slot_ttl_ms: i64,
-    /// Un buzón que nadie lee en este tiempo se borra con todo lo que tenga.
-    pub mailbox_ttl_ms: i64,
-    pub max_mailbox_messages: i64,
-    pub max_mailbox_bytes: i64,
-    pub max_fetch_bytes: usize,
-    pub writes_per_minute: u32,
-    /// Tomar la IP del cliente de `X-Forwarded-For` (solo detrás de un proxy de confianza).
-    pub trust_proxy: bool,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Config {
-            max_body: MAX_MESSAGE_BYTES,
-            max_slot: MAX_SLOT_BYTES,
-            message_ttl_ms: 30 * 24 * 3600 * 1000,
-            slot_ttl_ms: 7 * 24 * 3600 * 1000,
-            mailbox_ttl_ms: 90 * 24 * 3600 * 1000,
-            max_mailbox_messages: MAX_MAILBOX_MESSAGES,
-            max_mailbox_bytes: MAX_MAILBOX_BYTES,
-            max_fetch_bytes: MAX_FETCH_BYTES,
-            writes_per_minute: 600,
-            trust_proxy: false,
-        }
-    }
-}
+const DAY_MS: i64 = 24 * 3600 * 1000;
+const MESSAGE_TTL_MS: i64 = 30 * DAY_MS;
+const SLOT_TTL_MS: i64 = 7 * DAY_MS;
+/// Un buzón que nadie lee en este tiempo se borra con todo lo que tenga.
+const MAILBOX_TTL_MS: i64 = 90 * DAY_MS;
+const WRITES_PER_MINUTE: u32 = 600;
 
 pub struct Relay {
     db: Mutex<Connection>,
-    cfg: Config,
+    trust_proxy: bool,
     buckets: Mutex<HashMap<IpAddr, (Instant, u32)>>,
 }
 
 impl Relay {
-    pub fn open(db_path: Option<&Path>, cfg: Config) -> rusqlite::Result<Arc<Self>> {
+    /// `trust_proxy`: tomar la IP del cliente de `X-Forwarded-For` (solo detrás de un proxy de confianza).
+    pub fn open(db_path: Option<&Path>, trust_proxy: bool) -> rusqlite::Result<Arc<Self>> {
         let conn = match db_path {
             Some(p) => Connection::open(p)?,
             None => Connection::open_in_memory()?,
@@ -75,17 +51,17 @@ impl Relay {
         conn.execute_batch(SCHEMA)?;
         Ok(Arc::new(Relay {
             db: Mutex::new(conn),
-            cfg,
+            trust_proxy,
             buckets: Mutex::new(HashMap::new()),
         }))
     }
 
-    pub fn purge_expired(&self) {
+    fn purge_expired(&self) {
         let now = now_ms();
         let db = self.db.lock().unwrap();
-        let _ = db.execute("DELETE FROM envelopes WHERE created_at < ?1", params![now - self.cfg.message_ttl_ms]);
-        let _ = db.execute("DELETE FROM slots WHERE created_at < ?1", params![now - self.cfg.slot_ttl_ms]);
-        let _ = db.execute("DELETE FROM mailboxes WHERE last_seen < ?1", params![now - self.cfg.mailbox_ttl_ms]);
+        let _ = db.execute("DELETE FROM envelopes WHERE created_at < ?1", params![now - MESSAGE_TTL_MS]);
+        let _ = db.execute("DELETE FROM slots WHERE created_at < ?1", params![now - SLOT_TTL_MS]);
+        let _ = db.execute("DELETE FROM mailboxes WHERE last_seen < ?1", params![now - MAILBOX_TTL_MS]);
         let _ = db.execute("DELETE FROM envelopes WHERE mailbox NOT IN (SELECT mailbox FROM mailboxes)", []);
         let _ = db.execute(
             "UPDATE mailboxes SET bytes = (SELECT COALESCE(SUM(LENGTH(data)), 0) FROM envelopes e WHERE e.mailbox = mailboxes.mailbox),
@@ -96,7 +72,7 @@ impl Relay {
     }
 
     fn client_ip(&self, addr: SocketAddr, headers: &HeaderMap) -> IpAddr {
-        if self.cfg.trust_proxy
+        if self.trust_proxy
             && let Some(v) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
             && let Some(ip) = v.split(',').next().and_then(|s| s.trim().parse().ok())
         {
@@ -112,7 +88,27 @@ impl Relay {
             *e = (Instant::now(), 0);
         }
         e.1 += 1;
-        e.1 <= self.cfg.writes_per_minute
+        e.1 <= WRITES_PER_MINUTE
+    }
+
+    /// Una página del buzón, acotada por bytes (siempre al menos un mensaje).
+    fn page(&self, mailbox: &str) -> rusqlite::Result<Vec<StoredMessage>> {
+        let db = self.db.lock().unwrap();
+        Self::touch_mailbox(&db, mailbox)?;
+        let mut stmt = db.prepare("SELECT id, data FROM envelopes WHERE mailbox = ?1 ORDER BY seq LIMIT ?2")?;
+        let rows = stmt.query_map(params![mailbox, MAX_FETCH_MESSAGES], |row| {
+            Ok(StoredMessage { id: row.get(0)?, data: row.get(1)? })
+        })?;
+        let mut total = 0;
+        let mut page: Vec<StoredMessage> = Vec::new();
+        for m in rows.filter_map(|x| x.ok()) {
+            if !page.is_empty() && total + m.data.len() > MAX_FETCH_BYTES {
+                break;
+            }
+            total += m.data.len();
+            page.push(m);
+        }
+        Ok(page)
     }
 
     fn touch_mailbox(db: &Connection, mailbox: &str) -> rusqlite::Result<()> {
@@ -125,14 +121,13 @@ impl Relay {
     }
 }
 
-pub fn router(relay: Arc<Relay>) -> Router {
-    let limit = relay.cfg.max_body;
+fn router(relay: Arc<Relay>) -> Router {
     Router::new()
         .route("/v1/health", get(|| async { "ok" }))
         .route("/v1/slots/{id}", put(put_slot).get(get_slot).delete(delete_slot))
         .route("/v1/mailboxes/{mailbox}", post(post_message).get(list_messages))
         .route("/v1/mailboxes/{mailbox}/{msg_id}", delete(delete_message))
-        .layer(DefaultBodyLimit::max(limit))
+        .layer(DefaultBodyLimit::max(MAX_MESSAGE_BYTES))
         .with_state(relay)
 }
 
@@ -163,7 +158,7 @@ async fn put_slot(
     if !r.allow_write(r.client_ip(addr, &headers)) {
         return StatusCode::TOO_MANY_REQUESTS;
     }
-    if body.is_empty() || body.len() > r.cfg.max_slot {
+    if body.is_empty() || body.len() > MAX_SLOT_BYTES {
         return StatusCode::PAYLOAD_TOO_LARGE;
     }
     let Some(hash) = header(&headers, HDR_DELETE_HASH).filter(|h| h.len() == 64) else {
@@ -245,7 +240,7 @@ async fn post_message(
     let Some((bytes, count)) = usage else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if count >= r.cfg.max_mailbox_messages || bytes + len > r.cfg.max_mailbox_bytes {
+    if count >= MAX_MAILBOX_MESSAGES || bytes + len > MAX_MAILBOX_BYTES {
         return StatusCode::INSUFFICIENT_STORAGE.into_response();
     }
     let id = random_id();
@@ -272,37 +267,10 @@ async fn list_messages(State(r): State<R>, UrlPath(mailbox): UrlPath<String>, he
     if let Err(code) = check_auth(&headers, "GET", &path, &mailbox) {
         return code.into_response();
     }
-    let rows: Vec<StoredMessage> = {
-        let db = r.db.lock().unwrap();
-        if Relay::touch_mailbox(&db, &mailbox).is_err() {
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-        let mut stmt = match db.prepare("SELECT id, data FROM envelopes WHERE mailbox = ?1 ORDER BY seq LIMIT ?2") {
-            Ok(s) => s,
-            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-        };
-        let it = match stmt.query_map(params![mailbox, MAX_FETCH_MESSAGES], |row| {
-            Ok(StoredMessage {
-                id: row.get(0)?,
-                data: row.get(1)?,
-            })
-        }) {
-            Ok(it) => it,
-            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-        };
-        // Página acotada por bytes (siempre al menos un mensaje).
-        let mut total = 0usize;
-        let mut out = Vec::new();
-        for m in it.filter_map(|x| x.ok()) {
-            if !out.is_empty() && total + m.data.len() > r.cfg.max_fetch_bytes {
-                break;
-            }
-            total += m.data.len();
-            out.push(m);
-        }
-        out
-    };
-    Json(rows).into_response()
+    match r.page(&mailbox) {
+        Ok(rows) => Json(rows).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 async fn delete_message(

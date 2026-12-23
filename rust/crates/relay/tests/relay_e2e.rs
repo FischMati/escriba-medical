@@ -8,7 +8,7 @@ use escriba_core::{
 };
 use escriba_relay::{
     client::{ClientError, RelayClient},
-    server::{Config, Relay, serve},
+    server::{Relay, serve},
 };
 
 /// Con ESCRIBA_RELAY_TEST_URL se prueban otras implementaciones (p. ej. relay-cf).
@@ -16,7 +16,7 @@ async fn start_relay() -> String {
     if let Ok(url) = std::env::var("ESCRIBA_RELAY_TEST_URL") {
         return url;
     }
-    let relay = Relay::open(None, Config::default()).unwrap();
+    let relay = Relay::open(None, false).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(serve(listener, relay));
@@ -61,7 +61,6 @@ async fn receive(c: &RelayClient, relay: &str, v: &UnlockedVault) -> Vec<Incomin
 async fn vinculacion_y_sesion_compartida_por_relay() {
     let relay = start_relay().await;
     let c = RelayClient::new();
-    c.health(&relay).await.unwrap();
     let doc = vault("Laura Ruiz");
     let pat = vault("Ana");
     // Cada persona activa su buzón al conectarse por primera vez (lectura firmada).
