@@ -19,11 +19,8 @@ impl UnlockedVault {
         let tx = self.conn.unchecked_transaction()?;
         let mut m = self.meeting(id)?;
         let segments = self.segments(id)?;
-        let boundary = segments
-            .windows(2)
-            .find(|pair| pair[1].seq == seq)
-            .ok_or(Error::NotFound("límite de la transcripción"))?;
-        if m.division.pause_ms(&boundary[0], &boundary[1]) < LONG_PAUSE_MS {
+        let pair = boundary(&segments, seq).map_err(|_| Error::NotFound("límite de la transcripción"))?;
+        if m.division.pause_ms(&pair[0], &pair[1]) < LONG_PAUSE_MS {
             return Err(Error::Format("Ese límite no tiene una sugerencia".into()));
         }
         m.division.dismissed.insert(seq);
