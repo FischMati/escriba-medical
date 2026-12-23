@@ -120,7 +120,6 @@ export type LicenseStatusDto = {
   daysLeft: number | null
   name: string | null
   plan: string | null
-  expiresAt: number | null
   notice: string | null
   allowsUse: boolean
 }
@@ -128,18 +127,14 @@ export type LicenseStatusDto = {
 export type ContactDto = {
   id: string
   displayName: string
-  relayUrl: string
   status: 'pending' | 'active'
   verified: boolean
-  pairedAt: number
   safetyNumber: string
 }
 
 export type InviteDto = {
   inviteId: string
   label: string | null
-  createdAt: number
-  expiresAt: number
 }
 
 export type SyncStatusDto = {
@@ -165,7 +160,6 @@ export type DivisionSegmentDto = {
 }
 
 export type DivisionInfoDto = {
-  meetingId: string
   mine: boolean
   recording?: boolean
   participants: Array<{ id: string; name: string }>
@@ -173,7 +167,7 @@ export type DivisionInfoDto = {
   dismissed: number[]
   hiddenEchoes?: number[]
   resumes: Record<number, number>
-  pendingSplitRequest?: { seq: number; status: 'queued' | 'recording' | 'unavailable'; author: string | null } | null
+  pendingSplitRequest?: { status: 'queued' | 'recording' | 'unavailable' } | null
   segments: DivisionSegmentDto[]
 }
 

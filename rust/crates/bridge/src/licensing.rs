@@ -32,7 +32,6 @@ pub struct LicenseStatus {
     pub days_left: Option<i64>,
     pub name: Option<String>,
     pub plan: Option<String>,
-    pub expires_at: Option<i64>,
     pub notice: Option<String>,
     pub allows_use: bool,
 }
@@ -122,7 +121,6 @@ fn status_from_license(lic: License, now: i64) -> LicenseStatus {
         days_left: lic.expires_at.map(|exp| days(exp.saturating_sub(now))),
         name: Some(lic.name),
         plan: Some(lic.plan),
-        expires_at: lic.expires_at,
         notice: None,
         allows_use: !expired,
     }
@@ -144,7 +142,6 @@ pub fn status(data_dir: &Path, override_pubkey_hex: Option<&str>) -> LicenseStat
         days_left: Some(days(left)),
         name: None,
         plan: None,
-        expires_at: None,
         notice,
         allows_use: left > 0,
     }

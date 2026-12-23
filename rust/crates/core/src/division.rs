@@ -225,9 +225,8 @@ pub enum RequestStatus {
     Unavailable,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct SplitRequestView {
-    pub first: u32,
     pub status: RequestStatus,
 }
 

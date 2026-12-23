@@ -74,16 +74,16 @@ struct Header {
 #[derive(Debug)]
 pub enum Incoming {
     DeliveryConfirmed,
-    ContactNameChanged { contact_id: Uuid },
+    ContactNameChanged,
     /// Alguien usó una invitación nuestra: contacto agregado. Borrar la oferta del relay.
     Paired { contact: Contact, invite_id: String, delete_token: String },
     PairConfirmed { contact: Contact },
-    MeetingShared { meeting: Meeting, from: Contact },
+    MeetingShared { meeting_id: Uuid },
     MeetingUpdated { meeting_id: Uuid },
     SpeakersUpdated { meeting_id: Uuid },
     TitleUpdated { meeting_id: Uuid, previous: String },
-    Segments { meeting_id: Uuid, count: usize },
-    SummaryShared { meeting_id: Uuid, from: Contact },
+    Segments { meeting_id: Uuid },
+    SummaryShared { meeting_id: Uuid },
 }
 
 pub struct CreatedInvite {
@@ -1329,7 +1329,7 @@ impl UnlockedVault {
                 }
                 Ok(Incoming::DeliveryConfirmed)
             }
-            Body::MeetingShare { meeting, meeting_key } => self.receive_meeting(contact, meeting, meeting_key),
+            Body::MeetingShare { meeting, meeting_key } => self.receive_meeting(&contact, meeting, meeting_key),
             Body::RequestPendingSplits { include_call_names, include_speakers } => {
                 self.resend_pending_splits(&contact)?;
                 self.retry_split_requests(now_ms(), Some(contact.id))?;
@@ -1406,7 +1406,7 @@ impl UnlockedVault {
             Body::SpeakersUpdate { meeting_id, revision, updated_at, names, turns } => {
                 self.receive_speakers_update(&contact, meeting_id, revision, updated_at, names, turns)
             }
-            Body::SummaryShare { summary } => self.receive_summary(contact, summary),
+            Body::SummaryShare { summary } => self.receive_summary(&contact, summary),
         }
     }
 
@@ -1494,10 +1494,10 @@ impl UnlockedVault {
         contact.display_name = name;
         self.save_contact(&contact)?;
         self.queue(&contact, Body::ProfileNameApplied { request_id })?;
-        Ok(Incoming::ContactNameChanged { contact_id: contact.id })
+        Ok(Incoming::ContactNameChanged)
     }
 
-    fn receive_meeting(&self, contact: Contact, meeting: SharedMeeting, mut meeting_key: Vec<u8>) -> Result<Incoming> {
+    fn receive_meeting(&self, contact: &Contact, meeting: SharedMeeting, mut meeting_key: Vec<u8>) -> Result<Incoming> {
         if self.is_deleted(&meeting.id)? {
             meeting_key.zeroize();
             return Err(Error::Forbidden("sesión borrada en este equipo"));
@@ -1509,7 +1509,7 @@ impl UnlockedVault {
         let key = SecretKey::from_slice(&meeting_key);
         meeting_key.zeroize();
         self.store_meeting_key(&meeting.id, &key?)?;
-        let m = Meeting {
+        self.save_meeting(&Meeting {
             id: meeting.id,
             title: clean_name(&meeting.title),
             created_at: meeting.created_at,
@@ -1523,9 +1523,8 @@ impl UnlockedVault {
             input_gaps: Vec::new(),
             division: Default::default(),
             revision: 0,
-        };
-        self.save_meeting(&m)?;
-        Ok(Incoming::MeetingShared { meeting: m, from: contact })
+        })?;
+        Ok(Incoming::MeetingShared { meeting_id: meeting.id })
     }
 
     fn receive_title_request(&self, contact: &Contact, meeting_id: Uuid, previous: String, title: &str) -> Result<Incoming> {
@@ -1560,12 +1559,8 @@ impl UnlockedVault {
         for s in segments {
             verify_segment(&m, s)?;
         }
-        let mut count = 0;
         for s in segments.iter().filter(|s| !m.division.was_moved(s.seq)) {
             let inserted = self.store_segment(&meeting_id, &key, s)?;
-            if inserted {
-                count += 1;
-            }
             if let Some(name) = call_names.get(&s.seq)
                 && !name.trim().is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control)
                 && (inserted || self.stored_segment(&meeting_id, &key, s.seq)? == *s)
@@ -1573,10 +1568,10 @@ impl UnlockedVault {
                 self.store_call_name(&meeting_id, &key, s.seq, name)?;
             }
         }
-        Ok(Incoming::Segments { meeting_id, count })
+        Ok(Incoming::Segments { meeting_id })
     }
 
-    fn receive_summary(&self, contact: Contact, summary: Summary) -> Result<Incoming> {
+    fn receive_summary(&self, contact: &Contact, summary: Summary) -> Result<Incoming> {
         let meeting_id = summary.meeting_id;
         if !self.received_meeting(&meeting_id)?.shared_with.contains(&contact.id) {
             return Err(Error::Forbidden("no participa de esa sesión"));
@@ -1589,7 +1584,7 @@ impl UnlockedVault {
         }
         let received = Summary { speaker_revision: None, author, shared: true, ..summary };
         self.put("summary", &received.id.to_string(), &received)?;
-        Ok(Incoming::SummaryShared { meeting_id, from: contact })
+        Ok(Incoming::SummaryShared { meeting_id })
     }
 }
 

@@ -11,7 +11,7 @@ use std::{
 };
 
 use escriba_core::{
-    division::{LONG_PAUSE_MS, RequestStatus},
+    division::{LONG_PAUSE_MS, SplitRequestView},
     identity::Identity,
     invite::InviteSecrets,
     model::{Contact, ContactStatus, Meeting, MeetingStatus, OutboxItem, RawSegment, Segment},
@@ -68,10 +68,8 @@ fn relay_client() -> &'static RelayClient {
 pub struct ContactDto {
     pub id: Uuid,
     pub display_name: String,
-    pub relay_url: String,
     pub status: ContactStatus,
     pub verified: bool,
-    pub paired_at: i64,
     pub safety_number: String,
 }
 
@@ -80,10 +78,8 @@ fn to_contact_dto(v: &UnlockedVault, c: Contact) -> ContactDto {
         safety_number: v.safety_number(&c),
         id: c.id,
         display_name: c.display_name,
-        relay_url: c.relay_url,
         status: c.status,
         verified: c.verified,
-        paired_at: c.paired_at,
     }
 }
 
@@ -92,8 +88,6 @@ fn to_contact_dto(v: &UnlockedVault, c: Contact) -> ContactDto {
 pub struct InviteDto {
     pub invite_id: String,
     pub label: Option<String>,
-    pub created_at: i64,
-    pub expires_at: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -110,15 +104,15 @@ pub struct SyncStatusDto {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum SyncEventDto {
-    Paired { name: String, contact_id: Uuid },
-    PairConfirmed { name: String, contact_id: Uuid },
-    ContactNameChanged { contact_id: Uuid },
-    MeetingShared { meeting_id: Uuid, title: String, from: String },
+    Paired,
+    PairConfirmed,
+    ContactNameChanged,
+    MeetingShared { meeting_id: Uuid },
     MeetingUpdated { meeting_id: Uuid },
     SpeakersUpdated { meeting_id: Uuid },
     TitleUpdated { meeting_id: Uuid, previous: String },
-    Segments { meeting_id: Uuid, count: usize },
-    SummaryShared { meeting_id: Uuid, from: String },
+    Segments { meeting_id: Uuid },
+    SummaryShared { meeting_id: Uuid },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -131,7 +125,6 @@ pub struct SyncTickResult {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DivisionInfoDto {
-    pub meeting_id: Uuid,
     pub mine: bool,
     pub recording: bool,
     pub participants: Vec<ParticipantDto>,
@@ -139,7 +132,7 @@ pub struct DivisionInfoDto {
     pub dismissed: Vec<u32>,
     pub hidden_echoes: Vec<u32>,
     pub resumes: BTreeMap<u32, u64>,
-    pub pending_split_request: Option<PendingSplitDto>,
+    pub pending_split_request: Option<SplitRequestView>,
     pub segments: Vec<DivisionSegmentDto>,
 }
 
@@ -148,14 +141,6 @@ pub struct DivisionInfoDto {
 pub struct ParticipantDto {
     pub id: Uuid,
     pub name: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PendingSplitDto {
-    pub seq: u32,
-    pub status: RequestStatus,
-    pub author: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -218,12 +203,7 @@ pub fn invites_list() -> Result<Vec<InviteDto>, String> {
     with_vault(|s| {
         Ok(s.vault.invites()?
             .into_iter()
-            .map(|i| InviteDto {
-                invite_id: i.invite_id,
-                label: i.label,
-                created_at: i.created_at,
-                expires_at: i.created_at + 7 * 86_400_000,
-            })
+            .map(|i| InviteDto { invite_id: i.invite_id, label: i.label })
             .collect())
     })
 }
@@ -557,30 +537,22 @@ pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<Div
         let Ok(m) = s.vault.meeting(&uid) else {
             return Ok(None);
         };
-        let mine = s.vault.is_mine(&m);
-        let participants: Vec<ParticipantDto> = m
-            .shared_with
-            .iter()
-            .filter_map(|cid| s.vault.contact(cid).ok())
-            .map(|c| ParticipantDto { id: c.id, name: c.display_name })
-            .collect();
-        let pending_split_request = s.vault.split_request_view(&uid)?.map(|req| PendingSplitDto {
-            seq: req.first,
-            status: req.status,
-            author: participants.first().filter(|_| !mine).map(|p| p.name.clone()),
-        });
         Ok(Some(DivisionInfoDto {
-            meeting_id: m.id,
-            mine,
+            mine: s.vault.is_mine(&m),
             recording: m.status == MeetingStatus::Recording,
-            participants,
+            participants: m
+                .shared_with
+                .iter()
+                .filter_map(|cid| s.vault.contact(cid).ok())
+                .map(|c| ParticipantDto { id: c.id, name: c.display_name })
+                .collect(),
             threshold_ms: LONG_PAUSE_MS,
             dismissed: m.division.dismissed.iter().copied().collect(),
             hidden_echoes: if metadata_only { Vec::new() } else {
                 s.vault.hidden_echoes(&uid)?.into_iter().collect()
             },
             resumes: m.division.resumes.iter().map(|(&seq, r)| (seq, r.pause_ms())).collect(),
-            pending_split_request,
+            pending_split_request: s.vault.split_request_view(&uid)?,
             segments: if metadata_only { Vec::new() } else { division_segments(&s.vault, &uid)? },
         }))
     })
@@ -651,21 +623,15 @@ fn inactive_ids(contacts: &[Contact], failed: &HashSet<(String, String)>) -> Vec
 fn to_event(incoming: Incoming) -> Option<SyncEventDto> {
     Some(match incoming {
         Incoming::DeliveryConfirmed => return None,
-        Incoming::ContactNameChanged { contact_id } => SyncEventDto::ContactNameChanged { contact_id },
-        Incoming::Paired { contact, .. } => SyncEventDto::Paired { name: contact.display_name, contact_id: contact.id },
-        Incoming::PairConfirmed { contact } => {
-            SyncEventDto::PairConfirmed { name: contact.display_name, contact_id: contact.id }
-        }
-        Incoming::MeetingShared { meeting, from } => {
-            SyncEventDto::MeetingShared { meeting_id: meeting.id, title: meeting.title, from: from.display_name }
-        }
+        Incoming::ContactNameChanged => SyncEventDto::ContactNameChanged,
+        Incoming::Paired { .. } => SyncEventDto::Paired,
+        Incoming::PairConfirmed { .. } => SyncEventDto::PairConfirmed,
+        Incoming::MeetingShared { meeting_id } => SyncEventDto::MeetingShared { meeting_id },
         Incoming::TitleUpdated { meeting_id, previous } => SyncEventDto::TitleUpdated { meeting_id, previous },
         Incoming::SpeakersUpdated { meeting_id } => SyncEventDto::SpeakersUpdated { meeting_id },
         Incoming::MeetingUpdated { meeting_id } => SyncEventDto::MeetingUpdated { meeting_id },
-        Incoming::Segments { meeting_id, count } => SyncEventDto::Segments { meeting_id, count },
-        Incoming::SummaryShared { meeting_id, from } => {
-            SyncEventDto::SummaryShared { meeting_id, from: from.display_name }
-        }
+        Incoming::Segments { meeting_id } => SyncEventDto::Segments { meeting_id },
+        Incoming::SummaryShared { meeting_id } => SyncEventDto::SummaryShared { meeting_id },
     })
 }
 
@@ -1264,7 +1230,7 @@ mod tests {
         for item in va.outbox().unwrap() {
             match vb.process_incoming(&item.envelope).unwrap() {
                 Incoming::MeetingUpdated { .. } => saw_update = true,
-                Incoming::Segments { count, .. } => saw_segs = count == 1,
+                Incoming::Segments { .. } => saw_segs = true,
                 Incoming::SummaryShared { .. } => saw_summary = true,
                 _ => {}
             }

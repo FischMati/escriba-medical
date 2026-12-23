@@ -41,10 +41,7 @@ impl UnlockedVault {
     pub fn split_request_view(&self, source: &Uuid) -> Result<Option<SplitRequestView>> {
         Ok(self
             .get::<Outgoing>(OUTGOING, &source.to_string())?
-            .map(|p| SplitRequestView {
-                first: p.request.first,
-                status: p.status,
-            }))
+            .map(|p| SplitRequestView { status: p.status }))
     }
 
     pub fn request_meeting_split(&self, source: &Uuid, first: u32) -> Result<()> {

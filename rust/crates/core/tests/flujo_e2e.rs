@@ -754,7 +754,7 @@ fn cambiar_nombre_preserva_historial_identidad_verificacion_y_envios_futuros() {
     a.update_profile_name(" Matias ").unwrap();
     a.update_profile_name("Matias").unwrap();
     assert_eq!(a.outbox().unwrap().len(), 1);
-    assert!(matches!(deliver(&a, &b)[0], Incoming::ContactNameChanged { contact_id } if contact_id == to_a.id));
+    assert!(matches!(deliver(&a, &b)[0], Incoming::ContactNameChanged));
     assert!(matches!(deliver(&b, &a)[0], Incoming::DeliveryConfirmed));
     let contact = b.contact(&to_a.id).unwrap();
     assert_eq!(contact.display_name, "Matias");
