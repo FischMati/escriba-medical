@@ -162,7 +162,7 @@ export function SessionLink({ id, state }: { id: string; state: string }) {
     <span>{label}</span>
     {ids.length > 0 && !!pending && <span className="medical-status" aria-label="Revisar sincronización" />}
   </button>
-    {!!session && !session.live && !session.inactive && state !== 'recording' && (session.hasTranscript || !!session.voices.length) && <button className="note-chip medical-session-link" data-testid="session-voices"
+    {!!session && !session.live && !session.inactive && state !== 'recording' && session.hasTranscript && <button className="note-chip medical-session-link" data-testid="session-voices"
       title="Corregir voces" aria-label="Corregir voces" aria-haspopup="dialog" onClick={() => medical?.open({ kind: 'session', id, voices: true })}>
       <AudioLines size={14} /><span>Voces</span>
     </button>}
@@ -260,7 +260,7 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
             </>}
           </div>
         </details>}
-      {!recording && !session.live && (session.hasTranscript || !!session.voices.length) && <button className="medical-review-link" onClick={() => setReview(true)}>
+      {!recording && !session.live && session.hasTranscript && <button className="medical-review-link" onClick={() => setReview(true)}>
         <AudioLines size={17} /><span>Corregir voces</span><ChevronRight size={15} />
       </button>}
       <details className="medical-section medical-attendees">
