@@ -8,9 +8,10 @@ import type { Store } from '../main/store'
 import { configureAntigravity } from './antigravityConfig'
 import { editTools, listTurns, proposal, type Editor, type EditSnapshot } from './mcpEdits'
 import { protectedDocument, protectedServer } from './protectedReading'
+import { signedLines } from './syncBridge'
 import { incomingTranscriptOpen, transcriptionBusy } from '../shared/transcription'
 import type { McpProposal, McpReview } from './preload'
-import { loadEscribaBridge } from './bridge'
+import { loadEscribaBridge, signedSession } from './bridge'
 
 export function medicalMcp(store: Store, profile: string, active: () => boolean, editor: Editor,
   display: (value: McpProposal | null) => void, isMain: (sender: Electron.WebContents) => boolean) {
@@ -46,28 +47,22 @@ export function medicalMcp(store: Store, profile: string, active: () => boolean,
     if (!meeting || !review) return null
     // The voice editor works on the signed session. Do not share an older
     // snapshot if local transcription or sync advanced during confirmation.
-    const session = loadEscribaBridge().vaultExportLegacySessions([id], true).find(s => s.id === id)
-    if (!session || session.recording || (session.speakerRevision ?? 0) !== review.revision) return null
+    const session = signedSession(loadEscribaBridge(), id)
+    if (!session || session.recording || session.speakerRevision !== review.revision) return null
     const signed = session.segments.filter(s => !s.hidden && s.text.trim())
     const local = store.segments(id).filter(s => s.text.trim())
     if (local.length !== signed.length) return null
     // The signed sequence number changes after a correction, even when two tracks have equal timestamps.
-    const key = (s: { startMs: number; endMs: number; text: string }) => JSON.stringify([s.startMs, s.endMs, s.text.trim()])
-    const buckets = new Map<string, typeof signed>()
-    for (const line of signed) {
-      const k = key(line)
-      if (!buckets.has(k)) buckets.set(k, [])
-      buckets.get(k)!.push(line)
-    }
+    const signedLine = signedLines(signed)
     const rows: EditSnapshot['rows'] = []
     for (const line of local) {
-      const source = buckets.get(key(line))?.shift()
+      const source = signedLine(line)
       if (!source) return null
       rows.push({ ...source, text: line.text, localId: line.id })
     }
     const doc = protectedDocument(rows, review.otherNames, { title: meeting.title, summary: store.notes(id).enhanced })
     const shared = !!loadEscribaBridge().divisionInfo(id, true)?.participants.length
-    return doc && { ...doc, rows, title: meeting.title, mine: session.isMine === true, shared }
+    return doc && { ...doc, rows, title: meeting.title, mine: session.isMine, shared }
   }
   function current() {
     if (!grant) return null
@@ -165,8 +160,8 @@ export function medicalMcp(store: Store, profile: string, active: () => boolean,
           for (const person of bridge.divisionInfo(id, true)?.participants ?? []) if (person.name) suggestions.add(person.name)
         } catch { /* A local recording may not have a shared session. */ }
       }
-      const text = session && id && (action === 'preview' || action === 'allow')
-        ? preview(id, review)?.text ?? null : previous && previous.id === id ? previous.text : null
+      let text = previous && previous.id === id ? previous.text : null
+      if (session && id && (action === 'preview' || action === 'allow')) text = preview(id, review)?.text ?? null
       if (action === 'allow') {
         if (!installed || !id || !review || !text || text !== reviewed) throw new Error()
         await start()

@@ -8,7 +8,7 @@ import { PassThrough } from 'node:stream'
 import { createCaptureStorage, discardAbandonedJoins } from '../../src/escriba/captureStorage'
 import { loadEscribaBridge } from '../../src/escriba/bridge'
 import { openVaultDatabase } from '../../src/escriba/encryptedDb'
-import { createEncryptedAudioHandler, encryptMeetingAudio } from '../../src/escriba/encryptedAudio'
+import { createEncryptedAudioHandler } from '../../src/escriba/encryptedAudio'
 import { exportBackup } from '../../src/main/backup'
 import { Capture, hookCapture, joinParts, recordingFinished, type CaptureOpts } from '../../src/main/capture'
 import { deleteRecording } from '../../src/main/deleteRecording'
@@ -157,7 +157,7 @@ it('retains both inputs if encryption of the second joined track fails, and retr
 it('never offers a partial decryption to the helper and keeps the previous playback copy', async () => {
   parts(dir)
   writeFileSync(join(dir, 'me-clean.wav'), first[0])
-  await encryptMeetingAudio(dir, ['wav'])
+  await storage().close(dir)
   const prepare = vi.fn()
   let temp = ''
   const audio = storage({ prepare, bridge: {
@@ -180,7 +180,7 @@ it('never offers a partial decryption to the helper and keeps the previous playb
 
 it('excludes legacy hard links, partial and joined files from the ZIP even before startup repair', async () => {
   parts(dir)
-  await encryptMeetingAudio(dir, ['wav'])
+  await storage().close(dir)
   mkdirSync(join(dir, 'original'))
   mkdirSync(join(dir, '.resume-a12345'))
   writeFileSync(join(dir, '.resume-a12345', 'me.wav'), first[0])

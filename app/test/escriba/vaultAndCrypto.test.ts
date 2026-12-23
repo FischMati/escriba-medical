@@ -8,16 +8,9 @@ import { Library } from '../../src/main/library/store'
 import { exportBackup, importBackup } from '../../src/main/backup'
 import { AUDIO_SCHEME } from '../../src/main/audio'
 import { loadEscribaBridge } from '../../src/escriba/bridge'
+import { createCaptureStorage } from '../../src/escriba/captureStorage'
 import { openVaultDatabase } from '../../src/escriba/encryptedDb'
-import {
-  createEncryptedAudioHandler,
-  decryptedTrackIterable,
-  decryptMeetingAudioForAppend,
-  encryptedPlaybackFile,
-  encryptedTrackFile,
-  encryptFinishedMeetingsInDir,
-  encryptMeetingAudio,
-} from '../../src/escriba/encryptedAudio'
+import { createEncryptedAudioHandler, decryptedTrackIterable, encryptedPlaybackFile, encryptedTrackFile } from '../../src/escriba/encryptedAudio'
 import { importLegacySessionsIntoStore } from '../../src/escriba/legacyMigration'
 
 const dirs: string[] = []
@@ -155,8 +148,7 @@ describe('Fase 2: Bóveda SQLCipher + Audio cifrado + Retrocompatibilidad', () =
       fs.writeFileSync(cleanPath, plainClean)
     })
 
-    const encryptedCount = await encryptMeetingAudio(dir, ['wav'])
-    expect(encryptedCount).toBe(2)
+    await createCaptureStorage({ meetingsDir: join(dataDir, 'meetings'), encrypted: true, format: 'wav' }).close(dir)
     expect(existsSync(mePath)).toBe(false)
     expect(existsSync(cleanPath)).toBe(false)
     expect(encryptedTrackFile(dir, 'me', ['wav'])).toBe(`${mePath}.enc`)
@@ -246,33 +238,40 @@ describe('Fase 2: Bóveda SQLCipher + Audio cifrado + Retrocompatibilidad', () =
         language: 'es',
         summary: '## Resumen histórico\n- Todo intacto.',
         summaryEdited: true,
-        hasAudio: false,
+        hasAudio: true,
+        isMine: true,
+        speakerRevision: 0, cuts: [], recording: false, partial: false,
         segments: [
           { seq: 0, track: 'me' as const, startMs: 0, endMs: 2000, text: 'Hola, empezamos.', speaker: 'me', hidden: false },
           { seq: 1, track: 'them' as const, startMs: 2500, endMs: 5000, text: 'Sí, gracias.', speaker: 'Paciente', hidden: false },
         ],
       },
     ]
-    const fakeBridge = {
-      vaultExportLegacySessions: () => legacy,
-      vaultExportLegacyAudioEnc: async () => false,
-    }
+    const audio = join(dir, 'meetings', legacy[0].id, 'me.wav.enc')
+    const fakeBridge = { vaultExportLegacyAudioEnc: async (_id: string, dest: string) => { writeFileSync(dest, 'cifrado'); return true } }
 
-    const first = await importLegacySessionsIntoStore(store, join(dir, 'meetings'), fakeBridge)
-    expect(first).toEqual({ importedMeetings: 1, skippedMeetings: 0, importedAudio: 0 })
+    const first = await importLegacySessionsIntoStore(store, join(dir, 'meetings'), fakeBridge, legacy)
+    expect(first).toEqual({ importedMeetings: 1, skippedMeetings: 0, importedAudio: 1 })
     expect(store.meeting(legacy[0].id)?.title).toBe('Sesión histórica de Escriba')
     expect(store.segments(legacy[0].id)).toHaveLength(2)
     expect(store.notes(legacy[0].id).enhanced).toContain('Todo intacto.')
 
     // Usuario edita el título localmente; una segunda corrida NO pisa ni duplica nada.
     store.updateMeeting(legacy[0].id, { title: 'Título editado por el usuario' })
-    const second = await importLegacySessionsIntoStore(store, join(dir, 'meetings'), fakeBridge)
+    const second = await importLegacySessionsIntoStore(store, join(dir, 'meetings'), fakeBridge, legacy)
     expect(second).toEqual({ importedMeetings: 0, skippedMeetings: 1, importedAudio: 0 })
+    expect(store.meeting(legacy[0].id)?.title).toBe('Título editado por el usuario')
+
+    // Si antes no llegó a copiarse el audio, se copia sin tocar la sesión.
+    rmSync(audio)
+    const third = await importLegacySessionsIntoStore(store, join(dir, 'meetings'), fakeBridge, legacy)
+    expect(third).toEqual({ importedMeetings: 0, skippedMeetings: 1, importedAudio: 1 })
+    expect(existsSync(audio)).toBe(true)
     expect(store.meeting(legacy[0].id)?.title).toBe('Título editado por el usuario')
     store.close()
   })
 
-  it('cierra huecos de audio plano: importación them.wav en macOS, barrido tras crash y re-cifrado tras fallo de resume', async () => {
+  it('cierra huecos de audio plano: importación them.wav en macOS, barrido tras crash y reanudación fallida', async () => {
     const bridge = loadEscribaBridge()
     const dataDir = tempDir('escriba-p2-audio-gaps-')
     await bridge.vaultCreate(dataDir, 'Matías', 'clave-gaps-audio-2026')
@@ -282,6 +281,8 @@ describe('Fase 2: Bóveda SQLCipher + Audio cifrado + Retrocompatibilidad', () =
     const crashedId = '22222222-2222-4222-8222-222222222222'
     const recordingId = '33333333-3333-4333-8333-333333333333'
     const uploadsTmp = join(meetingsRoot, '.uploads')
+    const storage = createCaptureStorage({ meetingsDir: meetingsRoot, encrypted: true, format: 'm4a',
+      prepare: async () => { throw new Error('no se pudo reanudar') } })
 
     for (const d of [join(meetingsRoot, uploadedId), join(meetingsRoot, crashedId), join(meetingsRoot, recordingId), uploadsTmp]) {
       mkdirSync(d, { recursive: true })
@@ -290,8 +291,7 @@ describe('Fase 2: Bóveda SQLCipher + Audio cifrado + Retrocompatibilidad', () =
     // 1) Audio importado siempre guarda `them.wav`, incluso en macOS donde exts=['m4a'].
     const uploadedWav = join(meetingsRoot, uploadedId, 'them.wav')
     writeFileSync(uploadedWav, Buffer.from('RIFF....WAVEfmt uploaded audio secret'))
-    const nUp = await encryptMeetingAudio(join(meetingsRoot, uploadedId), ['m4a'])
-    expect(nUp).toBe(1)
+    await storage.close(join(meetingsRoot, uploadedId))
     expect(existsSync(uploadedWav)).toBe(false)
     expect(existsSync(`${uploadedWav}.enc`)).toBe(true)
     expect(encryptedTrackFile(join(meetingsRoot, uploadedId), 'them', ['m4a'])).toBe(`${uploadedWav}.enc`)
@@ -300,25 +300,21 @@ describe('Fase 2: Bóveda SQLCipher + Audio cifrado + Retrocompatibilidad', () =
     const crashedM4a = join(meetingsRoot, crashedId, 'me.m4a')
     const recordingM4a = join(meetingsRoot, recordingId, 'me.m4a')
     const stagingWav = join(uploadsTmp, 'audio.wav')
-    writeFileSync(crashedM4a, Buffer.from('ftypM4A crashed audio secret'))
+    writeFileSync(crashedM4a, Buffer.from('ftyp moov crashed audio secret'))
     writeFileSync(recordingM4a, Buffer.from('ftypM4A live recording'))
     writeFileSync(stagingWav, Buffer.from('RIFF staging'))
 
-    const swept = await encryptFinishedMeetingsInDir(meetingsRoot, (id) => id !== recordingId, ['m4a'])
-    expect(swept).toBe(1)
+    await storage.recover(() => true, (id) => id === recordingId)
     expect(existsSync(crashedM4a)).toBe(false)
     expect(existsSync(`${crashedM4a}.enc`)).toBe(true)
     expect(existsSync(recordingM4a)).toBe(true)
     expect(existsSync(stagingWav)).toBe(true)
 
-    // 3) Simulación de fallo en `meetings:resume`: descifra para append y en `finally` re-cifra sin dejar plano.
-    await decryptMeetingAudioForAppend(join(meetingsRoot, crashedId), ['m4a'])
-    expect(existsSync(crashedM4a)).toBe(true)
-    expect(existsSync(`${crashedM4a}.enc`)).toBe(false)
-    // Resume falla -> bloque `finally` vuelve a cifrar.
-    await encryptMeetingAudio(join(meetingsRoot, crashedId), ['m4a'])
+    // 3) Si falla la reanudación, la pista sigue cifrada y no queda ninguna copia en claro.
+    const sealed = readFileSync(`${crashedM4a}.enc`)
+    await expect(storage.prepareAppend(join(meetingsRoot, crashedId))).rejects.toThrow('no se pudo reanudar')
     expect(existsSync(crashedM4a)).toBe(false)
-    expect(existsSync(`${crashedM4a}.enc`)).toBe(true)
+    expect(readFileSync(`${crashedM4a}.enc`).equals(sealed)).toBe(true)
   })
 
   it('rechaza con mensaje claro en español un backup ZIP cifrado con otra bóveda distinta', async () => {

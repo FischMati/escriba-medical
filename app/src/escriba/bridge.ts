@@ -67,7 +67,6 @@ export type NativeSqlCipherDb = {
   allQuery(sql: string, params: unknown[]): Record<string, unknown>[]
   snapshotTo(destPath: string): void
   openSibling(siblingPath: string, readOnly?: boolean): NativeSqlCipherDb
-  isEncrypted(): boolean
   close(): void
 }
 
@@ -98,12 +97,11 @@ export type LegacySegmentExport = {
 }
 
 export type LegacyMeetingExport = {
-  speakerRevision?: number
-  splitCount?: number
+  speakerRevision: number
   /** from, to: which part of the first one's audio it took. Splits from before that was written down have none */
-  cuts?: Array<{ at: number; child: string; first: number; last: number; offset: number; from?: number | null; to?: number | null }>
-  recording?: boolean
-  partial?: boolean
+  cuts: Array<{ at: number; child: string; first: number; last: number; offset: number; from?: number | null; to?: number | null }>
+  recording: boolean
+  partial: boolean
   id: string
   title: string
   startedAt: number
@@ -112,7 +110,7 @@ export type LegacyMeetingExport = {
   summary: string | null
   summaryEdited: boolean
   hasAudio: boolean
-  isMine?: boolean
+  isMine: boolean
   segments: LegacySegmentExport[]
 }
 
@@ -158,9 +156,12 @@ export type SyncStatusDto = {
   at: number
 }
 
+/** previous: el título anterior, en `titleUpdated`. */
+export type SyncEvent = { kind: string; meetingId?: string; previous?: string }
+
 export type SyncTickResult = {
   status: SyncStatusDto
-  events: Array<{ kind: string; [k: string]: unknown }>
+  events: SyncEvent[]
 }
 
 export type DivisionSegmentDto = {
@@ -210,7 +211,7 @@ export type EscribaNativeBridge = {
   vaultForgetAccess(dataDir: string): void
   vaultOpenAccess(dataDir: string, sealed: Buffer): Promise<void>
   vaultLock(): boolean
-  openVaultStoreDb(dbPath: string, readOnly?: boolean): NativeSqlCipherDb
+  openVaultStoreDb(dbPath: string): NativeSqlCipherDb
   syncRequestTitle(id: string, contact: string, previous: string, title: string): void
   syncCorrectTranscript(meetingId: string, revision: number, seq: number, before: string, text: string, offsets: number[]): void
   syncEditSpeakers(meetingId: string, revision: number, changesJson: string): void
@@ -303,4 +304,9 @@ export function loadEscribaBridge(): EscribaNativeBridge {
   }
   cached = require(path) as EscribaNativeBridge
   return cached
+}
+
+/** La sesión como está firmada en la bóveda, sin descifrar su resumen ni mirar su audio. */
+export function signedSession(bridge: Pick<EscribaNativeBridge, 'vaultExportLegacySessions'>, id: string): LegacyMeetingExport | undefined {
+  return bridge.vaultExportLegacySessions([id], true).find(m => m.id === id)
 }

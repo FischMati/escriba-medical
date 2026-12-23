@@ -63,7 +63,7 @@ async function session() {
   /** how sessions divided before the cut said which audio it took */
   const old: Pick<EscribaNativeBridge, 'vaultExportLegacySessions'> = {
     vaultExportLegacySessions: (ids, transcriptOnly) => bridge.vaultExportLegacySessions(ids, transcriptOnly)
-      .map(m => ({ ...m, cuts: m.cuts?.map(cut => ({ ...cut, from: null, to: null })) })),
+      .map(m => ({ ...m, cuts: m.cuts.map(cut => ({ ...cut, from: null, to: null })) })),
   }
   const s = { reads: bridge as typeof old }
   const saved = createSavedTranscriptions({

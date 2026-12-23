@@ -1,9 +1,9 @@
 import type { Track } from '../main/capture'
 import type { Store } from '../main/store'
-import { loadEscribaBridge, type EscribaNativeBridge, type LegacyMeetingExport } from './bridge'
+import { loadEscribaBridge, signedSession, type EscribaNativeBridge, type LegacyMeetingExport } from './bridge'
 
 type Tracks = Partial<Record<Track, AsyncIterable<Float32Array>>>
-type Cut = NonNullable<LegacyMeetingExport['cuts']>[number]
+type Cut = LegacyMeetingExport['cuts'][number]
 
 /**
  * Dividing a session moves its lines, not its audio: the first one's recording still holds the others, maybe another
@@ -14,19 +14,18 @@ export function ownAudio(
   id: string, store: Pick<Store, 'db' | 'meeting' | 'segments'>, tracks: Tracks,
   bridge: Pick<EscribaNativeBridge, 'vaultExportLegacySessions'> = loadEscribaBridge(),
 ): Tracks {
-  const session = (key: string) => bridge.vaultExportLegacySessions([key], true).find(m => m.id === key)
   // brought back from a backup, the vault no longer knows it
   const kept = store.db.prepare('SELECT cuts FROM medical_cuts WHERE meeting_id = ?').get(id)
-  const cuts: Cut[] = session(id)?.cuts ?? JSON.parse(String(kept?.cuts ?? '[]'))
+  const cuts: Cut[] = signedSession(bridge, id)?.cuts ?? JSON.parse(String(kept?.cuts ?? '[]'))
   if (!cuts.length) return tracks
   /** Where the lines that left end, those divided again since too. */
   const endOf = (cut: Cut): number => {
-    const moved = session(cut.child)
+    const moved = signedSession(bridge, cut.child)
     // Deleted. A failed reading keeps the transcript there is, a guess could bring its words back.
     if (!moved) throw new Error('No se sabe dónde termina la sesión separada.')
     return cut.offset + Math.max(0,
       ...moved.segments.filter(s => s.seq <= cut.last).map(s => s.endMs),
-      ...(moved.cuts ?? []).filter(c => c.first <= cut.last).map(endOf))
+      ...moved.cuts.filter(c => c.first <= cut.last).map(endOf))
   }
   const meeting = store.meeting(id), lines = store.segments(id)
   // Words nobody caught in the pause could be from either: each half stays with the line next to it.

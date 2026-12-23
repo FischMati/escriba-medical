@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Store } from '../main/store'
-import { loadEscribaBridge, type EscribaNativeBridge, type LegacyMeetingExport } from './bridge'
+import type { EscribaNativeBridge, LegacyMeetingExport } from './bridge'
 
 const LANG_CODE_TO_WHISPER: Record<string, string> = {
   es: 'spanish',
@@ -24,68 +24,49 @@ export const localSegment = (meetingId: string, s: LegacyMeetingExport['segments
   ...(s.hidden ? { hidden: true } : {}),
 })
 
-export type LegacyImportResult = {
-  importedMeetings: number
-  skippedMeetings: number
-  importedAudio: number
-}
-
 /**
- * Importa de forma idempotente todas las sesiones existentes en `vault.db` (bóveda previa de Escriba
- * o sesiones sincronizadas vía E2EE) hacia `yogurt.db` cifrado con SQLCipher.
+ * Importa de forma idempotente sesiones de `vault.db` (bóveda previa de Escriba o sesiones
+ * sincronizadas vía E2EE) hacia `yogurt.db` cifrado con SQLCipher.
  *
  * REGLA ESTRICTA: jamás borra ni sobrescribe una sesión que ya exista en `store`.
  */
 export async function importLegacySessionsIntoStore(
   store: Store,
   meetingsDir: string,
-  bridge: Pick<EscribaNativeBridge, 'vaultExportLegacySessions' | 'vaultExportLegacyAudioEnc'> = loadEscribaBridge(),
-  onExisting?: (store: Store, m: LegacyMeetingExport) => void,
-  sessions: LegacyMeetingExport[] = bridge.vaultExportLegacySessions(),
-): Promise<LegacyImportResult> {
+  bridge: Pick<EscribaNativeBridge, 'vaultExportLegacyAudioEnc'>,
+  sessions: Iterable<LegacyMeetingExport>,
+): Promise<{ importedMeetings: number; skippedMeetings: number; importedAudio: number }> {
   let importedMeetings = 0
   let skippedMeetings = 0
   let importedAudio = 0
 
   for (const m of sessions) {
-    const existing = store.meeting(m.id)
-    if (existing) {
-      skippedMeetings++
-      if (existing.state === 'done') onExisting?.(store, m)
-      // Si la sesión ya existía pero faltaba migrar su audio cifrado legacy, lo copiamos sin tocar la sesión.
-      if (m.hasAudio) {
-        const dest = join(meetingsDir, m.id, 'me.wav.enc')
-        if (!existsSync(dest)) {
-          mkdirSync(join(meetingsDir, m.id), { recursive: true })
-          if (await bridge.vaultExportLegacyAudioEnc(m.id, dest)) importedAudio++
-        }
-      }
-      continue
+    const existing = !!store.meeting(m.id)
+    if (existing) skippedMeetings++
+    else {
+      // A half-imported meeting would be skipped on next unlock. Commit its card,
+      // transcript and note together, before exporting the optional audio.
+      store.writeAtomically(() => {
+        const receiving = !m.isMine && m.recording
+        store.createMeeting({
+          title: m.title || 'Sesión', startedAt: m.startedAt,
+          endedAt: receiving ? null : m.endedAt ?? m.startedAt,
+          eventId: null, app: null, attendees: [], state: 'done',
+          language: normalizeLanguage(m.language), titleSource: 'user',
+          source: receiving ? 'escriba-live' : 'escriba-vault',
+        }, m.id)
+        if (m.segments.length) store.addSegments(m.segments.map(s => localSegment(m.id, s)))
+        if (m.summary?.trim()) store.setNotes(m.id, { enhanced: m.summary, edited: m.isMine && m.summaryEdited })
+      })
+      importedMeetings++
     }
 
-    // A half-imported meeting would be skipped on next unlock. Commit its card,
-    // transcript and note together, before exporting the optional audio.
-    store.writeAtomically(() => {
-      const receiving = m.isMine === false && !!m.recording
-      store.createMeeting({
-        title: m.title || 'Sesión', startedAt: m.startedAt,
-        endedAt: receiving ? null : m.endedAt ?? m.startedAt,
-        eventId: null, app: null, attendees: [], state: 'done',
-        language: normalizeLanguage(m.language), titleSource: 'user',
-        source: receiving ? 'escriba-live' : 'escriba-vault',
-      }, m.id)
-      if (m.segments.length) store.addSegments(m.segments.map(s => localSegment(m.id, s)))
-      if (m.summary?.trim()) store.setNotes(m.id, { enhanced: m.summary, edited: m.isMine !== false && m.summaryEdited })
-    })
-
-    if (m.hasAudio) {
-      const destDir = join(meetingsDir, m.id)
-      const dest = join(destDir, 'me.wav.enc')
-      mkdirSync(destDir, { recursive: true })
-      if (await bridge.vaultExportLegacyAudioEnc(m.id, dest)) importedAudio++
+    // Una sesión importada antes pudo quedar sin su audio.
+    const audio = join(meetingsDir, m.id, 'me.wav.enc')
+    if (m.hasAudio && !(existing && existsSync(audio))) {
+      mkdirSync(dirname(audio), { recursive: true })
+      if (await bridge.vaultExportLegacyAudioEnc(m.id, audio)) importedAudio++
     }
-
-    importedMeetings++
   }
 
   if (importedMeetings > 0 || importedAudio > 0) {

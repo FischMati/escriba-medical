@@ -9,7 +9,7 @@ import { LiveSharing } from '../../src/escriba/liveSharing'
 import { SessionPlans } from '../../src/escriba/sessionPlans'
 import { importLegacySessionsIntoStore } from '../../src/escriba/legacyMigration'
 import { projectSpeakers, reconcileVaultIntoStore } from '../../src/escriba/syncBridge'
-import { decryptMeetingAudioForAppend, encryptFinishedMeetingsInDir } from '../../src/escriba/encryptedAudio'
+import { createCaptureStorage } from '../../src/escriba/captureStorage'
 import { openStore } from '../../src/main/store'
 import { deleteRecording } from '../../src/main/deleteRecording'
 import { deleteMeeting } from '../../src/main/deleteMeeting'
@@ -206,13 +206,13 @@ describe('Transcripción compartida', () => {
   })
 
   it('corrige y mueve la frase visible aunque un eco idéntico se guardara primero', async () => {
-    const { dir, store, id, add, stop } = sample()
+    const { dir, store, id, plans, add, stop } = sample()
     add(0, 'Antes')
     add(100, 'Sí', true)
     store.addSegments([{ meetingId: id, startMs: 100, endMs: 150, track: 'them', text: 'Sí', speaker: null }])
     stop()
     const line = { seq: 1, track: 'them' as const, speaker: 'Alex', text: 'Sí', startMs: 100, endMs: 150, hidden: false, corrected: true }
-    const session: LegacyMeetingExport = { id, title: 'Prueba', language: 'es', isMine: true, recording: false,
+    const session: LegacyMeetingExport = { id, title: 'Prueba', language: 'es', isMine: true, speakerRevision: 0, cuts: [], recording: false, partial: false,
       startedAt: 1, endedAt: 100, summary: null, summaryEdited: false, hasAudio: false, segments: [line] }
     expect(projectSpeakers(store, session)).toBe(true)
     expect(store.segments(id).at(-1)?.speaker).toBe('Alex')
@@ -220,36 +220,36 @@ describe('Transcripción compartida', () => {
     session.segments = []
     session.cuts = [{ at: 0, child: child.id, first: 1, last: 1, offset: 100 }]
     const bridge = { vaultExportLegacySessions: () => [session, child], vaultExportLegacyAudioEnc: async () => false }
-    await reconcileVaultIntoStore(store, dir, bridge, { affectedIds: new Set([id, child.id]), ownSplitIds: new Set([id]) })
+    await reconcileVaultIntoStore(store, dir, bridge, { plans, affectedIds: new Set([id, child.id]), ownSplitIds: new Set([id]) })
     expect(store.segments(id).map(row => row.text)).toEqual(['Antes'])
     expect(store.segments(child.id).map(row => row.text)).toEqual(['Sí'])
   })
 
   it('la importación de ficha, texto y resumen es indivisible y puede repetirse', async () => {
-    const { dir, store } = sample()
-    const remote: LegacyMeetingExport = { id: 'remote', title: 'Prueba', language: 'es', isMine: false,
+    const { dir, store, plans } = sample()
+    const remote: LegacyMeetingExport = { id: 'remote', title: 'Prueba', language: 'es', isMine: false, speakerRevision: 0, cuts: [], partial: false,
       recording: true, startedAt: 100, endedAt: null, summary: 'Resumen', summaryEdited: false, hasAudio: false,
       segments: [{ seq: 0, track: 'them', speaker: 'Alex', text: 'una frase', startMs: 20, endMs: 40, hidden: false }] }
     const bridge = { vaultExportLegacySessions: vi.fn(() => [remote]), vaultExportLegacyAudioEnc: async () => false }
     vi.spyOn(store, 'setNotes').mockImplementationOnce(() => { throw new Error('disco') })
-    await expect(importLegacySessionsIntoStore(store, dir, bridge)).rejects.toThrow('disco')
+    await expect(importLegacySessionsIntoStore(store, dir, bridge, [remote])).rejects.toThrow('disco')
     expect(store.meeting('remote')).toBeUndefined()
     expect(store.segments('remote')).toHaveLength(0)
-    await reconcileVaultIntoStore(store, dir, bridge, { affectedIds: new Set(['remote']) })
+    await reconcileVaultIntoStore(store, dir, bridge, { plans, affectedIds: new Set(['remote']) })
     expect(bridge.vaultExportLegacySessions).toHaveBeenLastCalledWith(['remote'], false)
     expect(store.meeting('remote')).toMatchObject({ state: 'done', source: 'escriba-live', endedAt: null })
     store.setNotes('remote', { mine: 'privada', enhanced: 'corregido', edited: true })
     remote.segments.push({ ...remote.segments[0], seq: 1, startMs: 0, endMs: 10, text: 'tarde' })
     vi.spyOn(store, 'addSegments').mockImplementationOnce(() => { throw new Error('sin espacio') })
-    await expect(reconcileVaultIntoStore(store, dir, bridge)).rejects.toThrow('sin espacio')
+    await expect(reconcileVaultIntoStore(store, dir, bridge, { plans })).rejects.toThrow('sin espacio')
     expect(store.segments('remote').map(s => s.text)).toEqual(['una frase'])
-    await reconcileVaultIntoStore(store, dir, bridge)
-    await reconcileVaultIntoStore(store, dir, bridge, { affectedIds: new Set(['remote']), transcriptOnly: true })
+    await reconcileVaultIntoStore(store, dir, bridge, { plans })
+    await reconcileVaultIntoStore(store, dir, bridge, { plans, affectedIds: new Set(['remote']), transcriptOnly: true })
     expect(bridge.vaultExportLegacySessions).toHaveBeenLastCalledWith(['remote'], true)
     remote.recording = false
     remote.endedAt = 300
-    expect(await reconcileVaultIntoStore(store, dir, bridge)).toBe(true)
-    expect(await reconcileVaultIntoStore(store, dir, bridge)).toBe(false)
+    expect(await reconcileVaultIntoStore(store, dir, bridge, { plans })).toBe(true)
+    expect(await reconcileVaultIntoStore(store, dir, bridge, { plans })).toBe(false)
     expect(store.meeting('remote')).toMatchObject({ source: 'escriba-vault', endedAt: 300 })
     expect(store.segments('remote').map(s => s.text)).toEqual(['tarde', 'una frase'])
     expect(store.notes('remote')).toMatchObject({ mine: 'privada', enhanced: 'corregido' })
@@ -259,33 +259,22 @@ describe('Transcripción compartida', () => {
 describe('Archivos de la bóveda', () => {
   it('limpia un intento de reanudación interrumpido sin tocar originales ni carpetas ajenas', async () => {
     const { id, dir } = sample()
-    const folder = join(dir, id)
+    const meetingsDir = join(dir, 'meetings')
+    const folder = join(meetingsDir, id)
     mkdirSync(join(folder, '.resume-a12345'), { recursive: true })
     mkdirSync(join(folder, 'otra'))
     writeFileSync(join(folder, 'me.wav.enc'), 'original')
     writeFileSync(join(folder, '.resume-a12345', 'me.wav'), 'incompleto')
     writeFileSync(join(folder, 'otra', 'me.wav'), 'otro')
     const encryptAudioFile = vi.fn()
-    await encryptFinishedMeetingsInDir(dir, () => false, ['wav'], { encryptAudioFile })
+    const storage = createCaptureStorage({ meetingsDir, encrypted: true, format: 'wav', bridge: { encryptAudioFile, decryptAudioToFile: vi.fn() } })
+    await storage.recover(() => true, () => true)
     expect(existsSync(join(folder, '.resume-a12345'))).toBe(true)
-    await encryptFinishedMeetingsInDir(dir, () => true, ['wav'], { encryptAudioFile })
+    await storage.recover(() => true, () => false)
     expect(existsSync(join(folder, '.resume-a12345'))).toBe(false)
     expect(readFileSync(join(folder, 'me.wav.enc'), 'utf8')).toBe('original')
     expect(readFileSync(join(folder, 'otra', 'me.wav'), 'utf8')).toBe('otro')
     expect(encryptAudioFile).not.toHaveBeenCalled()
-  })
-
-  it('conserva los dos originales cifrados si falla la segunda pista al reanudar', async () => {
-    const { dir } = sample()
-    for (const f of ['me.wav.enc', 'them.wav.enc', 'me-clean.wav.enc', 'otra.wav']) writeFileSync(join(dir, f), 'original')
-    const decryptAudioToFile = vi.fn(async (file: string, dest: string) => {
-      writeFileSync(dest, 'archivo incompleto')
-      if (file.endsWith('them.wav.enc')) throw new Error('bloque inválido')
-      return { plainSize: 123, ext: 'wav', chunkSize: 64 }
-    })
-    await expect(decryptMeetingAudioForAppend(dir, ['wav'], { decryptAudioToFile })).rejects.toThrow('bloque inválido')
-    expect(readdirSync(dir).sort()).toEqual(['me-clean.wav.enc', 'me.wav.enc', 'otra.wav', 'them.wav.enc'])
-    for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f), 'utf8')).toBe('original')
   })
 
   it('borra las pistas cifradas y la copia migrada, sin tocar el texto ni perder partes pendientes', async () => {

@@ -3,7 +3,11 @@ import { join } from 'node:path'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { configureAntigravity } from '../../src/escriba/antigravityConfig'
-import { protectedReading, protectedServer } from '../../src/escriba/protectedReading'
+import { protectedDocument, protectedServer } from '../../src/escriba/protectedReading'
+
+const protectedReading = (lines: Parameters<typeof protectedDocument>[0], otherNames: string[] = []) =>
+  protectedDocument(lines, otherNames, { title: 'Ensayo', summary: null })?.text.replace('Título\nEnsayo\n\nTranscripción\n', '') ?? null
+const noEdits = { tools: [], call: () => null }
 
 describe('Lectura protegida en Antigravity', () => {
   it('entrega la conversación en orden y solo cambia nombres de participantes', () => {
@@ -19,6 +23,8 @@ describe('Lectura protegida en Antigravity', () => {
       'M: vos sos F y sos un buen psicólogo', 'F: M, no. No me ayudó. ¿Me siento mejor?',
       'F: ' + text, 'M: Sin palabras clave.',
     ].join('\n'))
+    expect(protectedDocument([lines[0]], ['Laura'], { title: 'Matías y Laura', summary: 'Farid citó a Laura.' })?.text)
+      .toBe('Título\nM y L\n\nResumen\nFarid citó a L.\n\nTranscripción\nM: vos sos Farid y sos un buen psicólogo')
     expect(lines[0].text).toContain('Farid')
     expect(protectedReading([lines[3]])).toBeNull()
   })
@@ -59,7 +65,7 @@ describe('Lectura protegida en Antigravity', () => {
     const text = protectedReading([...Array(2500).fill(first), last])
     expect(text?.length).toBeGreaterThan(1024 * 1024)
     expect(text?.endsWith('\nM: F, el jueves a las seis.')).toBe(true)
-    expect(await protectedServer(() => text).handle({
+    expect(await protectedServer(() => text, noEdits).handle({
       jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'leer_sesion_protegida' },
     })).toMatchObject({ result: { isError: false, content: [{ text }] } })
   })
@@ -67,7 +73,7 @@ describe('Lectura protegida en Antigravity', () => {
   it('conserva cada sección y recupera la misma vista por partes si el cliente recorta respuestas', async () => {
     const text = 'a'.repeat(7999) + '👋' + 'b'.repeat(7999) + 'Fin'
     let allowed = true
-    const mcp = protectedServer(() => allowed ? text : null)
+    const mcp = protectedServer(() => allowed ? text : null, noEdits)
     const part = (parte: number) => mcp.handle({ jsonrpc: '2.0', id: 1, method: 'tools/call',
       params: { name: 'leer_sesion_protegida', arguments: { parte } } })
     for (const i of [0, -1, 1.1, Infinity]) expect(await part(i)).toHaveProperty('error')
@@ -80,7 +86,7 @@ describe('Lectura protegida en Antigravity', () => {
 
   it('rechaza accesos arbitrarios, excepciones internas y búsquedas de personas', async () => {
     const read = vi.fn(() => { throw new Error('secreto') })
-    const mcp = protectedServer(read)
+    const mcp = protectedServer(read, noEdits)
     const rpc = (method: string, params = {}) => mcp.handle({ jsonrpc: '2.0', id: 1, method, params })
     const name = 'leer_sesion_protegida'
     expect(await rpc('tools/list')).toMatchObject({ result: { tools: [{ name }] } })

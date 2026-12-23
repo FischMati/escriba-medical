@@ -5,11 +5,15 @@ import { t } from '../../../shared/i18n'
 import { Check, Lock, Mic, Plus } from '../components/Icons'
 import { toasts } from '../components/TrashToast'
 import { MedicalDialog } from './MedicalDialog'
-import { MedicalContext, type ShareChoice } from './MedicalTools'
+import { MedicalContext, sessionChanged, syncOff, type ShareChoice } from './MedicalTools'
 
-export function contactDetail(c: EscribaContact) {
-  const status = c.status === 'pending' ? 'Pendiente' : c.verified ? 'Verificado' : 'Sin verificar'
-  return status + ' · Seguridad ' + c.safetyNumber.split(' ').slice(0, 2).join(' ')
+export function ContactSummary({ contact: c }: { contact: EscribaContact }) {
+  const trust = c.verified ? 'Verificado' : 'Sin verificar'
+  const detail = (c.status === 'pending' ? 'Pendiente' : trust) + ' · Seguridad ' + c.safetyNumber.split(' ').slice(0, 2).join(' ')
+  return <>
+    <span className="directory-initial">{c.displayName.slice(0, 1).toUpperCase()}</span>
+    <span><strong>{c.displayName}</strong><small>{detail}</small></span>
+  </>
 }
 
 function useStartWithPrivacy() {
@@ -27,7 +31,7 @@ function useStartWithPrivacy() {
         try {
           if (choice.when === 'live') await window.escriba.session.live(result.id, choice.recipients)
           else await window.escriba.session.plan(result.id, choice.recipients[0])
-          window.dispatchEvent(new Event('medical:session'))
+          sessionChanged()
         } catch {
           toasts.add({ title: 'No se pudo confirmar el envío. Revisá con quién compartís la grabación.' })
         }
@@ -40,9 +44,11 @@ function useStartWithPrivacy() {
 export function useSessionStart() {
   const start = useStartWithPrivacy()
   return (eventId: string | null, folder?: string, initial?: string, prepared?: string, existing?: string) =>
-    start(() => prepared ? window.yogurt.meetings.startPrepared(prepared)
-      : existing ? window.yogurt.meetings.start(eventId, folder, existing) : window.yogurt.meetings.start(eventId, folder),
-      { initial, prepared, existing: !!existing })
+    start(() => {
+      const { meetings } = window.yogurt
+      if (prepared) return meetings.startPrepared(prepared)
+      return existing ? meetings.start(eventId, folder, existing) : meetings.start(eventId, folder)
+    }, { initial, prepared, existing: !!existing })
 }
 
 /** Listen only after the Medical vault has opened. A new main window can miss the original notification. */
@@ -91,8 +97,7 @@ export function Recipients({ contacts, selected, select, allowPrivate = true }: 
     </label>}
     {contacts.map(c => <label key={c.id}>
       <input type="radio" name="recipient" checked={selected === c.id} onChange={() => select(c.id)} />
-      <span className="directory-initial">{c.displayName.slice(0,1).toUpperCase()}</span>
-      <span><strong>{c.displayName}</strong><small>{contactDetail(c)}</small></span>
+      <ContactSummary contact={c} />
       <Check size={16} />
     </label>)}
   </fieldset>
@@ -105,6 +110,8 @@ export type Choice = { initial?: string; resume?: string[]; resolve: (answer: Sh
 export function ShareTiming({ live, onChange, deferred, disabled, name, started = false }: {
   live: boolean; onChange: (live: boolean) => void; deferred: boolean; disabled: boolean; name: string; started?: boolean
 }) {
+  let what = ' recibirá la sesión cuando esté lista la transcripción.'
+  if (live) what = started ? ' podrá leer lo que ya se transcribió y seguir la charla en vivo.' : ' podrá leer la transcripción mientras hablás.'
   return <div className="medical-timing">
     <fieldset aria-label="Cuándo compartir la transcripción">
       <label><input type="radio" name="share-time" data-testid="share-live" disabled={deferred || disabled}
@@ -113,10 +120,7 @@ export function ShareTiming({ live, onChange, deferred, disabled, name, started 
         checked={!live} onChange={() => onChange(false)} />Al terminar</label>
     </fieldset>
     <div className="medical-scope" aria-live="polite">
-      <p>{live
-        ? started ? name + ' podrá leer lo que ya se transcribió y seguir la charla en vivo.'
-          : name + ' podrá leer la transcripción mientras hablás.'
-        : name + ' recibirá la sesión cuando esté lista la transcripción.'}</p>
+      <p>{name + what}</p>
       {deferred && <p>Para compartir en vivo, elegí transcribir durante la grabación en Ajustes antes de empezar.</p>}
       {disabled && <p>El envío quedará pendiente hasta que actives la sincronización en Contactos.</p>}
       <p>{scope}</p>
@@ -145,7 +149,7 @@ export function StartDialog({ choice, finish }: { choice: Choice; finish: Choice
   const recipients = choice.resume ?? (selected ? [selected] : [])
   const people = contacts?.filter(c => recipients.includes(c.id)) ?? []
   const name = people.map(c => c.displayName).join(', ')
-  const disabled = !!sync?.disabled && !!sync.at
+  const disabled = syncOff(sync)
   const live = wantsLive && !deferred && !disabled
   const action = choice.resume ? 'Reanudar' : 'Grabar'
   return <MedicalDialog title={choice.resume ? 'Reanudar sesión compartida' : 'Nueva grabación'} testId="medical-start" onClose={() => finish(undefined)}>
@@ -168,7 +172,7 @@ export function StartDialog({ choice, finish }: { choice: Choice; finish: Choice
       <button className="escriba-btn escriba-btn-primary" data-testid="medical-confirm-start"
         disabled={!!recipients.length && (people.length !== recipients.length || deferred == null)}
         onClick={() => finish(recipients.length ? { recipients, when: live ? 'live' : 'end' } : null)}>
-        <Mic size={15} />{!recipients.length ? 'Grabar en privado' : live ? action + ' y compartir en vivo' : action + ' y enviar al terminar'}
+        <Mic size={15} />{recipients.length ? action + (live ? ' y compartir en vivo' : ' y enviar al terminar') : 'Grabar en privado'}
       </button>
     </div>
   </MedicalDialog>

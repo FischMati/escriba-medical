@@ -29,8 +29,8 @@ export function hookPreferences(d: { file: string; permissions: Permissions; ask
   usedGranola?: boolean
   recordingIndicatorChanged?(value: RecordingIndicator): void
   notchAvailable?(): boolean
-  /** a beta feature was turned on or off (shared/beta.ts) */
   hideWhenSharingChanged?(on: boolean): void
+  /** a beta feature was turned on or off (shared/beta.ts) */
   betaChanged?(key: BetaKey, on: boolean): void
   /** the spoken language changed: the meeting being recorded follows it where it can */
   onSpoken?: (v: Spoken) => void

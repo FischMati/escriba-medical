@@ -1,5 +1,6 @@
 import { dismissPause, pauseLength } from './SessionPause'
 import { MedicalDialog } from './MedicalDialog'
+import { cleanError, Messages, useAction } from './MedicalTools'
 import { useCallback, useEffect, useState } from 'react'
 import type { EscribaDivisionInfo } from '../../../escriba/preload'
 
@@ -13,9 +14,10 @@ function fmtTs(ms: number): string {
     : `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
 }
 
-function cleanError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err)
-  return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
+function pendingCut(status: string) {
+  if (status === 'unavailable') return 'No se pudo aplicar el corte. Elegí otro punto.'
+  if (status === 'recording') return 'El corte espera a que termine la grabación.'
+  return 'El corte se aplicará cuando sincronice quien grabó la sesión.'
 }
 
 export function SessionDivisionModal({
@@ -31,9 +33,8 @@ export function SessionDivisionModal({
 }) {
   const [info, setInfo] = useState<EscribaDivisionInfo | null>(null)
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const { busy, error, setError, run } = useAction()
+  const [requested, setRequested] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -51,6 +52,7 @@ export function SessionDivisionModal({
     void load()
   }, [load])
 
+  const confirmLabel = info?.mine ? 'Confirmar división' : 'Solicitar división'
   const selected = info?.segments.find(row => selectedSeq !== null && row.boundary === selectedSeq)
   useEffect(() => {
     if (initialSeq != null && selected?.boundary === initialSeq) {
@@ -58,26 +60,13 @@ export function SessionDivisionModal({
     }
   }, [initialSeq, selected])
 
-  async function confirmSplit() {
-    if (selectedSeq === null || !info || busy) return
-    setBusy(true)
-    setError('')
-    try {
-      if (!info.mine) {
-        await window.escriba.division.requestSplit(meetingId, selectedSeq)
-        setNotice('Solicitud de división enviada. Se aplicará cuando ambos equipos sincronicen.')
-        setSelectedSeq(null)
-        await load()
-      } else {
-        const childId = await window.escriba.division.split(meetingId, selectedSeq, false)
-        onSplitDone(childId)
-      }
-    } catch (err) {
-      setError(cleanError(err))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const confirmSplit = (seq: number) => run(async () => {
+    if (info?.mine) return onSplitDone(await window.escriba.division.split(meetingId, seq))
+    await window.escriba.division.requestSplit(meetingId, seq)
+    setRequested(true)
+    setSelectedSeq(null)
+    await load()
+  })
 
   async function dismiss(seq: number) {
     try {
@@ -95,30 +84,13 @@ export function SessionDivisionModal({
         {info?.mine && info.summaryStays && ' El resumen también, tal como está: revisá si habla de las dos.'}
         {!!info?.participants.length && ' El corte se aplica en los dos equipos al sincronizar.'}</p>
 
-      {info?.pendingSplitRequest && (
-        <div className="escriba-notice" role="status">
-          {info.pendingSplitRequest.status === 'unavailable' ? 'No se pudo aplicar el corte. Elegí otro punto.'
-            : info.pendingSplitRequest.status === 'recording' ? 'El corte espera a que termine la grabación.'
-              : 'El corte se aplicará cuando sincronice quien grabó la sesión.'}
-        </div>
-      )}
+      {info?.pendingSplitRequest && <div className="escriba-notice" role="status">{pendingCut(info.pendingSplitRequest.status)}</div>}
 
-      {error && (
-        <div className="escriba-alert" role="alert">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="escriba-notice" role="status">
-          {notice}
-        </div>
-      )}
+      <Messages error={error} notice={requested ? 'Solicitud de división enviada. Se aplicará cuando ambos equipos sincronicen.' : ''} />
 
-      {!info ? (
-        !error && <p className="escriba-muted">Cargando transcripción…</p>
-      ) : info.segments.length < 2 ? (
-        <p className="escriba-muted">Se necesitan dos fragmentos de transcripción para dividir la sesión.</p>
-      ) : (
+      {!info && !error && <p className="escriba-muted">Cargando transcripción…</p>}
+      {info && info.segments.length < 2 && <p className="escriba-muted">Se necesitan dos fragmentos de transcripción para dividir la sesión.</p>}
+      {info && info.segments.length > 1 && (
         <div className="escriba-stack" style={{ maxHeight: '46vh', overflowY: 'auto' }}>
           {info.segments.map(seg => {
             const gap = seg.pauseMs
@@ -150,7 +122,7 @@ export function SessionDivisionModal({
                   className="escriba-list-item escriba-row between"
                   style={
                     isSelected
-                      ? { borderColor: 'var(--escriba-sello)', background: 'var(--escriba-sello-tenue)' }
+                      ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' }
                       : undefined
                   }
                 >
@@ -195,9 +167,9 @@ export function SessionDivisionModal({
               type="button"
               className="escriba-btn escriba-btn-primary escriba-btn-sm"
               disabled={busy}
-              onClick={() => void confirmSplit()}
+              onClick={() => void confirmSplit(selected.boundary!)}
             >
-              {busy ? 'Dividiendo…' : info?.mine ? 'Confirmar división' : 'Solicitar división'}
+              {busy ? 'Dividiendo…' : confirmLabel}
             </button>
           </div>
         </div>

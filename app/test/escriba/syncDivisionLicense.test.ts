@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { loadEscribaBridge, type LegacyMeetingExport } from '../../src/escriba/bridge'
 import { openVaultDatabase } from '../../src/escriba/encryptedDb'
+import { SessionPlans } from '../../src/escriba/sessionPlans'
 import { projectSpeakers, reconcileVaultIntoStore, voiceChanges, voiceGroups } from '../../src/escriba/syncBridge'
 import { enhancePrompt, transcriptHead } from '../../src/main/notes/enhance'
 import { openStore } from '../../src/main/store'
@@ -65,7 +66,7 @@ it('aplica el nombre al grupo exacto en cada turno, incluidos los segmentos con 
   const row = { track: 'them' as const, speaker: 'Voz 1', hidden: false, startMs: 0, endMs: 100, text: 'Sí. No.' }
   const session: LegacyMeetingExport = {
     id: 'ejemplo', title: 'Prueba', startedAt: 0, endedAt: 500, language: 'es', summary: null,
-    summaryEdited: false, hasAudio: false,
+    summaryEdited: false, hasAudio: false, isMine: true, speakerRevision: 0, cuts: [], recording: false, partial: false,
     segments: [
       { ...row, seq: 0 },
       { ...row, seq: 1, speaker: 'Voz 1 / Voz 2', turns: [[0, 'Voz 1'], [4, 'Voz 2']] },
@@ -188,6 +189,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       expect(info!.segments).toHaveLength(4)
 
       const original = bridge.vaultExportLegacySessions().find(x => x.id === m.id)!
+      expect(original).toMatchObject({ isMine: true, speakerRevision: 0, cuts: [], recording: false, partial: false })
       const ids = store.segments(m.id).map(x => x.id)
       const changes = voiceChanges(original, { 'Micrófono': 'Paula', 'Lucía': 'Julia' })
       bridge.syncEditSpeakers(m.id, 0, JSON.stringify(changes))
@@ -257,6 +259,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
   it('reconcileVaultIntoStore proyecta divisiones remotas (acorta padre sin duplicar) y actualizaciones de resumen/título respetando ediciones locales', async () => {
     const dir = tempDir('escriba-reconcile-')
     const store = openStore(join(dir, 'yogurt.db'))
+    const plans = new SessionPlans(store, loadEscribaBridge)
     try {
       const parentId = 'aaaaaaaa-1111-4111-8111-111111111111'
       const childId = 'bbbbbbbb-2222-4222-8222-222222222222'
@@ -271,6 +274,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
           summaryEdited: false,
           hasAudio: false,
           isMine: false,
+          speakerRevision: 0, cuts: [], recording: false, partial: false,
           segments: [
             { seq: 0, track: 'me' as const, startMs: 0, endMs: 2000, text: 'Parte 1A', speaker: 'me', hidden: false },
             { seq: 1, track: 'them' as const, startMs: 2500, endMs: 4500, text: 'Parte 1B', speaker: 'Dra. Paz', hidden: false },
@@ -285,7 +289,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       }
 
       // 1) Llegada inicial de la sesión compartida.
-      expect(await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge)).toBe(true)
+      expect(await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge, { plans })).toBe(true)
       expect(store.segments(parentId).map((s) => s.text)).toEqual(['Parte 1A', 'Parte 1B', 'Parte 2A', 'Parte 2B'])
       expect(store.notes(parentId).enhanced).toBe('## Resumen v1')
       store.setNotes(parentId, { mine: 'Mis apuntes privados del padre' })
@@ -308,6 +312,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
           summaryEdited: false,
           hasAudio: false,
           isMine: false,
+          speakerRevision: 0, cuts: [], recording: false, partial: false,
           segments: [
             { seq: 0, track: 'me' as const, startMs: 0, endMs: 2000, text: 'Parte 2A', speaker: 'me', hidden: false },
             { seq: 1, track: 'them' as const, startMs: 2500, endMs: 5000, text: 'Parte 2B', speaker: 'Dra. Paz', hidden: false },
@@ -315,7 +320,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
         },
       ]
 
-      expect(await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge)).toBe(true)
+      expect(await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge, { plans })).toBe(true)
       // El padre quedó acortado SIN segmentos duplicados, conservó apuntes privados y tomó título + resumen v2.
       expect(store.meeting(parentId)?.title).toBe('Sesión parte 1 (renombrada)')
       expect(store.segments(parentId).map((s) => s.text)).toEqual(['Parte 1A', 'Parte 1B'])
@@ -328,7 +333,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       // 3) Si el receptor edita manualmente su copia del resumen, nuevas versiones remotas NO pisan su edición.
       store.setNotes(parentId, { enhanced: '## Mi edición manual local', edited: true })
       remoteVaultState[0] = { ...remoteVaultState[0], summary: '## Resumen v3 remoto' }
-      await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge)
+      await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge, { plans })
       expect(store.notes(parentId).enhanced).toBe('## Mi edición manual local')
     } finally {
       store.close()
@@ -338,6 +343,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
   it('reconcileVaultIntoStore jamás borra segmentos ni ecos ocultos de una sesión propia salvo ante meetingUpdated explícito', async () => {
     const dir = tempDir('escriba-own-race-')
     const store = openStore(join(dir, 'yogurt.db'))
+    const plans = new SessionPlans(store, loadEscribaBridge)
     try {
       const own = store.createMeeting({
         title: 'Mi sesión propia compartida',
@@ -368,6 +374,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
           summaryEdited: false,
           hasAudio: false,
           isMine: true,
+          speakerRevision: 0, cuts: [], recording: false, partial: false,
           segments: [
             { seq: 0, track: 'me', startMs: 0, endMs: 1000, text: 'Visible 1', speaker: 'me', hidden: false },
             { seq: 1, track: 'them', startMs: 2000, endMs: 4000, text: 'Visible 2', speaker: 'Paciente', hidden: false },
@@ -383,7 +390,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       const otherId = 'cccccccc-3333-4333-8333-333333333333'
       expect(
         await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge, {
-          affectedIds: new Set([otherId]),
+          plans, affectedIds: new Set([otherId]),
           ownSplitIds: new Set(),
         }),
       ).toBe(false)
@@ -392,7 +399,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       // 2) Incluso sin filtro de affectedIds o con otro evento sobre la sesión (sin ownSplitIds), NO borra nada.
       expect(
         await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge, {
-          affectedIds: new Set([own.id]),
+          plans, affectedIds: new Set([own.id]),
           ownSplitIds: new Set(),
         }),
       ).toBe(false)
@@ -403,7 +410,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       // del tramo padre + una sesión hija nueva, recorta SOLO el segmento posterior y conserva el eco oculto previo.
       const childId = 'dddddddd-4444-4444-8444-444444444444'
       vaultState = [
-        { ...vaultState[0], splitCount: 1, cuts: [{ at: 0, child: childId, first: 2, last: 2, offset: 1_800_000 }] },
+        { ...vaultState[0], cuts: [{ at: 0, child: childId, first: 2, last: 2, offset: 1_800_000 }] },
         {
           id: childId,
           title: 'Mi sesión propia compartida (parte 2)',
@@ -414,12 +421,13 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
           summaryEdited: false,
           hasAudio: false,
           isMine: true,
+          speakerRevision: 0, cuts: [], recording: false, partial: false,
           segments: [{ seq: 2, track: 'me', startMs: 0, endMs: 3000, text: 'Recién reanudado', speaker: 'me', hidden: false }],
         },
       ]
       expect(
         await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge, {
-          affectedIds: new Set([own.id]),
+          plans, affectedIds: new Set([own.id]),
           ownSplitIds: new Set([own.id]),
         }),
       ).toBe(true)
