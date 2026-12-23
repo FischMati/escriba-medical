@@ -21,25 +21,7 @@ use serde::{Serialize, de::DeserializeOwned};
 const SANDBOX_PROFILE: &str =
     "(version 1)(allow default)(deny network*)(deny file-write* (subpath \"/Users\") (subpath \"/Volumes\"))";
 
-/// `true` si se pidió a propósito correr los workers sin aislamiento (`ESCRIBA_NO_SANDBOX`).
-fn sandbox_disabled() -> bool {
-    std::env::var_os("ESCRIBA_NO_SANDBOX").is_some()
-}
-
-/// Si los workers tienen que correr aislados en esta plataforma: si no se puede, no se lanzan.
-fn sandbox_expected() -> bool {
-    !sandbox_disabled() && cfg!(any(windows, target_os = "macos"))
-}
-
 const MAC_SANDBOX: &str = "/usr/bin/sandbox-exec";
-
-/// Por qué no se puede aislar un worker en este equipo, si se sabe antes de lanzarlo (en
-/// Windows recién se sabe al crear el AppContainer).
-fn sandbox_unavailable() -> Option<String> {
-    (sandbox_expected() && cfg!(target_os = "macos") && !Path::new(MAC_SANDBOX).exists()).then(|| {
-        format!("No se encontró {MAC_SANDBOX} para aislar el proceso de IA; por seguridad no se ejecuta sin aislamiento")
-    })
-}
 
 /// Proceso hijo: lanzado con `std::process` o dentro de un AppContainer.
 enum ChildProc {
@@ -84,7 +66,7 @@ pub struct Worker {
 impl Worker {
     /// `readable`: carpetas que el worker necesita leer (p. ej. la de modelos).
     pub fn spawn(binary: &Path, args: &[&str], readable: &[&Path]) -> io::Result<Self> {
-        let sandboxed = sandbox_expected();
+        let sandboxed = cfg!(any(windows, target_os = "macos")) && std::env::var_os("ESCRIBA_NO_SANDBOX").is_none();
 
         #[cfg(windows)]
         if sandboxed {
@@ -105,11 +87,13 @@ impl Worker {
         #[cfg(not(windows))]
         let _ = readable;
 
-        if let Some(why) = sandbox_unavailable() {
-            return Err(io::Error::other(why));
-        }
         // Con aislamiento solo llega acá macOS: Windows ya volvió con su AppContainer.
         let mut cmd = if sandboxed {
+            if !Path::new(MAC_SANDBOX).exists() {
+                return Err(io::Error::other(format!(
+                    "No se encontró {MAC_SANDBOX} para aislar el proceso de IA; por seguridad no se ejecuta sin aislamiento"
+                )));
+            }
             let mut c = Command::new(MAC_SANDBOX);
             c.arg("-p").arg(SANDBOX_PROFILE).arg(binary);
             c
