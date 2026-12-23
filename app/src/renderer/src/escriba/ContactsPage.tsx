@@ -35,16 +35,14 @@ export function ContactsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [c, i, st] = await Promise.all([
-        window.escriba.contacts.list(),
-        window.escriba.contacts.invitesList(),
-        window.escriba.sync.settings(),
-      ])
+      // Primero los ajustes: si un contacto no se puede leer, igual se ve lo que quedó guardado.
+      const st = await window.escriba.sync.settings()
+      setRelayUrl(st.relayUrl)
+      setSyncEnabled(st.syncEnabled)
+      const [c, i] = await Promise.all([window.escriba.contacts.list(), window.escriba.contacts.invitesList()])
       setLoaded(true)
       setContacts(c)
       setInvites(i)
-      setRelayUrl(st.relayUrl)
-      setSyncEnabled(st.syncEnabled)
     } catch (err) {
       setError(cleanError(err))
     }
@@ -321,11 +319,7 @@ export function ContactsPage() {
                     checked={syncEnabled}
                     onChange={(e) => {
                       const next = e.target.checked
-                      void run(async () => {
-                        await window.escriba.sync.setSettings({ syncEnabled: next })
-                        // Si después falla la recarga, igual se ve lo que quedó guardado.
-                        setSyncEnabled(next)
-                      })
+                      void run(() => window.escriba.sync.setSettings({ syncEnabled: next }))
                     }}
                   />
                   <span>Sincronización de extremo a extremo</span>

@@ -247,7 +247,8 @@ export function registerEscribaIpc(deps: EscribaIpcDeps) {
       m.endedAt,
       serializeSegments(meetingId),
       shareWithIds,
-      notes.enhanced?.trim() ? notes.enhanced : null,
+      // Las voces y los cortes usan solo los renglones. El resumen va cuando hay a quién mandarlo.
+      shareWithIds.length && notes.enhanced?.trim() ? notes.enhanced : null,
       notes.edited,
     )
   }

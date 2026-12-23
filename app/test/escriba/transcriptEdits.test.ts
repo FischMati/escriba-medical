@@ -59,6 +59,14 @@ it('avisa que hay palabras corregidas hasta que se vuelve a transcribir', async 
   expect(await corrected()).toBe(false)
 })
 
+it('un resumen que no se puede leer no impide revisar las voces', async () => {
+  const s = await session()
+  s.store.setNotes(s.id, { enhanced: 'Sigue con 50 mg.' })
+  const mirror = vi.spyOn(s.bridge, 'syncMirrorAndShare')
+  expect(await s.call('review')).toMatchObject({ revision: 0 })
+  expect(mirror.mock.calls.map(args => args[7])).toEqual([null])
+})
+
 it('también avisa si una frase quedó repartida entre dos voces', async () => {
   const s = await session()
   const { revision } = await s.call('review')
