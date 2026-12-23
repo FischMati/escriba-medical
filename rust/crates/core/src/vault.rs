@@ -489,7 +489,7 @@ impl UnlockedVault {
         };
         let rec = InviteRecord {
             invite_id: secrets.invite_id.clone(),
-            code: secrets.code().to_string(),
+            code: secrets.code.clone(),
             label: label.map(|l| clean_name(&l)),
             relay_url: relay_url.to_string(),
             created_at: now_ms(),

@@ -19,7 +19,7 @@ use crate::{
 pub const CODE_LEN: usize = 20;
 
 pub struct InviteSecrets {
-    code: String,
+    pub(crate) code: String,
     pub invite_id: String,
     offer_key: SecretKey,
     proof_key: SecretKey,
@@ -28,29 +28,22 @@ pub struct InviteSecrets {
 
 impl InviteSecrets {
     pub fn generate() -> Result<Self> {
-        Ok(Self::from_normalized(codes::random_symbols(CODE_LEN)?))
+        Self::from_code(&codes::random_symbols(CODE_LEN)?)
     }
 
     /// Acepta el código como lo tipea una persona (con guiones, minúsculas, O/0...).
     pub fn from_code(input: &str) -> Result<Self> {
-        Ok(Self::from_normalized(codes::normalize(input, CODE_LEN)?))
-    }
-
-    fn from_normalized(code: String) -> Self {
+        let code = codes::normalize(input, CODE_LEN)?;
         let root = crypto::hkdf(Some(b"escriba/v1/invite"), code.as_bytes(), b"root");
         let id = root.derive(b"invite-id");
         let del = root.derive(b"delete-token");
-        InviteSecrets {
+        Ok(InviteSecrets {
             invite_id: hex(&id.expose()[..16]),
             offer_key: root.derive(b"offer-key"),
             proof_key: root.derive(b"proof-key"),
             delete_token: hex(&del.expose()[..]),
             code,
-        }
-    }
-
-    pub fn code(&self) -> &str {
-        &self.code
+        })
     }
 
     /// `ABCDE-FGHJK-MNPQR-STVWX`
