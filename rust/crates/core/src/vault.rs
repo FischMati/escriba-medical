@@ -184,9 +184,7 @@ impl Vault {
 fn derive_kek(passphrase: &str, device_secret: &[u8], salt: &[u8], kdf: KdfParams) -> Result<SecretKey> {
     let normalized = Zeroizing::new(passphrase.nfkc().collect::<String>());
     let pw = crypto::argon2id(normalized.as_bytes(), salt, kdf)?;
-    let mut ikm = Zeroizing::new(Vec::with_capacity(32 + device_secret.len()));
-    ikm.extend_from_slice(pw.expose());
-    ikm.extend_from_slice(device_secret);
+    let ikm = Zeroizing::new([&pw.expose()[..], device_secret].concat());
     Ok(crypto::hkdf(Some(b"escriba/v1/kek"), &ikm, b"kek"))
 }
 

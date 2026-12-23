@@ -1,7 +1,7 @@
 //! Primitivas: XChaCha20-Poly1305, HKDF-SHA256, HMAC-SHA256, Argon2id.
 
 use chacha20poly1305::{
-    XChaCha20Poly1305, XNonce,
+    XChaCha20Poly1305,
     aead::{Aead, Payload},
 };
 use hkdf::Hkdf;
@@ -15,7 +15,6 @@ use crate::{Error, Result, hardening};
 
 pub const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 24;
-const TAG_LEN: usize = 16;
 
 /// Clave simétrica de 256 bits: vive en el heap, bloqueada en RAM (mlock) y se
 /// sobrescribe con ceros al liberarse. No implementa `Clone` a propósito.
@@ -87,34 +86,17 @@ pub fn hkdf(salt: Option<&[u8]>, ikm: &[u8], info: &[u8]) -> SecretKey {
 /// Cifrado autenticado. Salida: nonce(24) || texto cifrado || tag(16).
 /// El nonce de 192 bits es aleatorio, así que no hay riesgo práctico de repetirlo.
 pub fn seal(key: &SecretKey, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
-    let cipher = XChaCha20Poly1305::new(key.expose().into());
-    let nonce_bytes: [u8; NONCE_LEN] = random_array()?;
-    let nonce = XNonce::from(nonce_bytes);
-    let ct = cipher
-        .encrypt(&nonce, Payload { msg: plaintext, aad })
+    let nonce: [u8; NONCE_LEN] = random_array()?;
+    let ct = XChaCha20Poly1305::new(key.expose().into())
+        .encrypt(&nonce.into(), Payload { msg: plaintext, aad })
         .map_err(|_| Error::Decrypt)?;
-    let mut out = Vec::with_capacity(NONCE_LEN + ct.len());
-    out.extend_from_slice(&nonce_bytes);
-    out.extend_from_slice(&ct);
-    Ok(out)
+    Ok([&nonce[..], &ct].concat())
 }
 
 pub fn open(key: &SecretKey, aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
-    if sealed.len() < NONCE_LEN + TAG_LEN {
-        return Err(Error::Decrypt);
-    }
-    let cipher = XChaCha20Poly1305::new(key.expose().into());
-    let mut nonce_bytes = [0u8; NONCE_LEN];
-    nonce_bytes.copy_from_slice(&sealed[..NONCE_LEN]);
-    let nonce = XNonce::from(nonce_bytes);
-    cipher
-        .decrypt(
-            &nonce,
-            Payload {
-                msg: &sealed[NONCE_LEN..],
-                aad,
-            },
-        )
+    let (nonce, msg) = sealed.split_first_chunk::<NONCE_LEN>().ok_or(Error::Decrypt)?;
+    XChaCha20Poly1305::new(key.expose().into())
+        .decrypt(nonce.into(), Payload { msg, aad })
         .map(Zeroizing::new)
         .map_err(|_| Error::Decrypt)
 }
@@ -137,7 +119,7 @@ pub fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
 
 /// Comparación en tiempo constante.
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && bool::from(a.ct_eq(b))
+    a.ct_eq(b).into()
 }
 
 /// Parámetros de Argon2id guardados en la cabecera de la bóveda.

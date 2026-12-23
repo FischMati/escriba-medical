@@ -140,11 +140,7 @@ struct Signed {
 }
 
 fn signing_input(recipient: &PublicIdentity, msg: &[u8]) -> Vec<u8> {
-    let mut v = Vec::with_capacity(SIG_CONTEXT.len() + 32 + msg.len());
-    v.extend_from_slice(SIG_CONTEXT);
-    v.extend_from_slice(&recipient.fingerprint());
-    v.extend_from_slice(msg);
-    v
+    [SIG_CONTEXT, &recipient.fingerprint(), msg].concat()
 }
 
 pub fn seal(sender: &Identity, recipient: &PublicIdentity, msg: &Message) -> Result<Vec<u8>> {
