@@ -646,18 +646,12 @@ impl UnlockedVault {
         let segs = self.segments(meeting_id)?;
         let notes = self.speaker_notes(meeting_id)?;
 
-        let mut added = Vec::new();
         for cid in contact_ids {
             if meeting.shared_with.contains(cid) {
                 continue;
             }
-            let c = self.active_contact(cid)?;
+            let c = &self.active_contact(cid)?;
             meeting.shared_with.push(c.id);
-            added.push(c);
-        }
-        self.save_meeting(&meeting)?;
-
-        for c in &added {
             self.queue(c, Body::MeetingShare {
                 meeting: shared_view(&meeting),
                 meeting_key: key.expose().to_vec(),
@@ -678,6 +672,7 @@ impl UnlockedVault {
                 self.queue(c, Body::SummaryShare { summary: outgoing })?;
             }
         }
+        self.save_meeting(&meeting)?;
         Ok(meeting)
     }
 
