@@ -8,7 +8,7 @@ import { medicalCallStore } from '../src/main/callNames/medical'
 import type { AxNode } from '../src/main/callNames/parse'
 import {
   Capture, activeCapture, encodeFrame, hookCapture, onCaptureStart, onRecordingEvent, recordingFinished, setMicMuted, setRecordingPaused, settleRecording,
-  type CaptureProc, type Track,
+  tell, type CaptureProc, type Track,
 } from '../src/main/capture'
 import { createSignals, type Reading } from '../src/main/detectSignals'
 import {
@@ -174,6 +174,25 @@ it('asks once, without stopping, after 20 minutes of noise with no phrases, leav
   await noise(1)
   expect(r.askStop).toHaveBeenCalledOnce()
   expect(activeMeeting()?.id).toBe(meetingId)
+})
+
+it.each(['no-speech-model', 'live-paused', 'transcribe-failed'] as const)('does not ask while the talk is not being transcribed: %s', async code => {
+  const r = rig()
+  r.start()
+  const talk = async () => {
+    r.advance(limit)
+    r.helpers.at(-1)!.pcm('them', 0.5)
+    await r.watcher.tick()
+  }
+  tell({ t: 'warn', code })
+  await talk()
+  expect(r.askStop).not.toHaveBeenCalled()
+  // the next recording starts with a transcription that may work
+  stopMeeting(activeMeeting()!.id)
+  await settleRecording()
+  r.start()
+  await talk()
+  expect(r.askStop).toHaveBeenCalledOnce()
 })
 
 it.each(['joined', 'detected', 'off', 'deferred'] as const)('does not apply the manual idle limit in mode %s', async mode => {
