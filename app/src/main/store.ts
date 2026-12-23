@@ -1005,9 +1005,17 @@ export class Store {
   }
 
   /** After a crash or quit mid-recording: those meetings are stopped, not still recording. */
-  markInterrupted(): number {
+  markInterrupted(now = Date.now()): number {
+    // A transcript cut off by the quit or crash (no job of its own) is queued like any other if the meeting started in
+    // the last week; an older one is stopped, for the person to continue by hand (Yogurt 4b820a20).
+    this.db.prepare("UPDATE meetings SET transcription_state = 'queued' WHERE transcription_pending = 1 AND transcription_state IS NULL AND started_at >= ?").run(now - RESUME_WITHIN_MS)
+    this.db.prepare(`UPDATE meetings SET transcription_state = 'stopped' WHERE transcription_pending = 1 AND transcription_state IS NULL AND transcription_deferred = 0
+      AND source IS NOT 'audio-file' AND EXISTS (SELECT 1 FROM segments s WHERE s.meeting_id = meetings.id)`).run()
     return Number(this.db.prepare("UPDATE meetings SET state = 'stopped' WHERE state = 'recording'").run().changes)
   }
 }
+
+/** how recent a meeting must be for launch to finish its cut-off transcript on its own (markInterrupted) */
+const RESUME_WITHIN_MS = 7 * 86_400_000
 
 export function openStore(file: string, openDb?: DbFactory): Store { return new Store(file, openDb) }
