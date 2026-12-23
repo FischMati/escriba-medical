@@ -121,6 +121,8 @@ function signPackage(app, files, temp) {
   })
   withIdentity(() => {
     medicalUpdateFeed(app, { create: true })
+    // El sistema puede leer el ícono con otro usuario (Spotlight, Ajustes): el paquete no queda solo para quien lo compiló.
+    execFileSync('/bin/chmod', ['-R', 'a+rX', app])
     for (const args of plan) execFileSync(codesign, args, { stdio: 'pipe' })
   })
 }

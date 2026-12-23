@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -76,6 +76,18 @@ it('incluye el canal oficial antes de firmar y rechaza un paquete sin canal o co
   writeFileSync(file, 'provider: github\nowner: incorrecto\nrepo: otro\n')
   expect(() => medicalUpdateFeed(app, { create: true })).toThrow('canal de actualizaciones')
   expect(() => medicalUpdateFeed(app)).toThrow('canal de actualizaciones')
+})
+
+it.skipIf(!mac)('deja el paquete legible para todo el sistema, y recién después lo firma', () => {
+  const steps = /function signPackage[^]+?\n}\n/.exec(readFileSync(script, 'utf8'))![0]
+  const [step, command, args] = /execFileSync\('([^']+)', \[(.+), app\]\)/.exec(steps) ?? ['falta el paso', '', '']
+  expect(steps.indexOf(step)).toBeGreaterThan(steps.indexOf('medicalUpdateFeed('))
+  expect(steps.indexOf(step)).toBeLessThan(steps.indexOf('execFileSync(codesign'))
+  const app = fixture(), bin = join(app, 'Contents/Resources/bin'), helper = join(bin, 'escriba-unlock'), icon = join(bin, 'icon.icns')
+  writeFileSync(icon, '')
+  chmodSync(icon, 0o600); chmodSync(helper, 0o700); chmodSync(bin, 0o700)
+  execFileSync(command, [...args.split(', ').map(arg => arg.slice(1, -1)), app])
+  expect([bin, helper, icon].map(path => (statSync(path).mode & 0o777).toString(8))).toEqual(['755', '755', '644'])
 })
 
 const { MEDICAL_TEST_SIGNED_A: a, MEDICAL_TEST_SIGNED_B: b } = process.env
