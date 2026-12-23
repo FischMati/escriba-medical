@@ -234,7 +234,7 @@ impl UnlockedVault {
                 continue;
             }
             let body = Body::RequestMeetingSplit { request: p.request.clone() };
-            self.redeliver(&self.contact(&p.author)?, body, &mut p.delivery)?;
+            self.redeliver(p.author, body, &mut p.delivery)?;
             self.put(OUTGOING, &p.request.source.to_string(), &p)?;
         }
         Ok(())

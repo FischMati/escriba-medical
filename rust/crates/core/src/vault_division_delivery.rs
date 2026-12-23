@@ -35,10 +35,10 @@ impl UnlockedVault {
         Ok(Delivery { item: self.queue_item(to, body)?, attempts: 0, retry_at: next_retry(0) })
     }
 
-    pub(super) fn redeliver(&self, to: &Contact, body: Body, delivery: &mut Delivery) -> Result<()> {
+    pub(super) fn redeliver(&self, to: Uuid, body: Body, delivery: &mut Delivery) -> Result<()> {
         // Un envío que todavía está en la bandeja ya se reintenta al sincronizar.
         if !self.outbox_pending(&delivery.item)? {
-            delivery.item = self.queue_item(to, body)?;
+            delivery.item = self.queue_item(&self.contact(&to)?, body)?;
             delivery.attempts = delivery.attempts.saturating_add(1);
         }
         delivery.retry_at = next_retry(delivery.attempts);
@@ -141,7 +141,7 @@ impl UnlockedVault {
     }
 
     fn retry_split(&self, contact: &Contact, mut p: PendingSplit) -> Result<()> {
-        self.redeliver(contact, Body::MeetingSplit { split: p.split.clone() }, &mut p.delivery)?;
+        self.redeliver(contact.id, Body::MeetingSplit { split: p.split.clone() }, &mut p.delivery)?;
         self.put(PENDING, &delivery_key(contact.id, p.split.child), &p)
     }
 }
