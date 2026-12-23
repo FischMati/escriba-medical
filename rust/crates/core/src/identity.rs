@@ -33,10 +33,6 @@ impl PublicIdentity {
     pub fn kem_public(&self) -> Result<KemPublicKey> {
         KemPublicKey::from_bytes(&self.kem_pk).map_err(|_| Error::Format("clave KEM".into()))
     }
-
-    pub fn verify(&self, msg: &[u8], sig: &[u8]) -> Result<()> {
-        verify_with(&self.sign_pk, msg, sig)
-    }
 }
 
 /// Verifica una firma conociendo solo la clave Ed25519 (p. ej. el autor de una sesión).
@@ -108,7 +104,7 @@ mod tests {
         assert_eq!(id.public(), restored.public());
         assert_eq!(id.public().kem_pk.len(), 1216); // X-Wing
         let sig = id.sign(b"segmento");
-        assert!(restored.public().verify(b"segmento", &sig).is_ok());
-        assert!(restored.public().verify(b"otro", &sig).is_err());
+        assert!(verify_with(&restored.public().sign_pk, b"segmento", &sig).is_ok());
+        assert!(verify_with(&restored.public().sign_pk, b"otro", &sig).is_err());
     }
 }

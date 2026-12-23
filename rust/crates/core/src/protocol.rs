@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     Error, Result,
-    identity::{Identity, PublicIdentity},
+    identity::{Identity, PublicIdentity, verify_with},
     model::{MeetingStatus, SharedMeeting, Segment, Summary, b64},
 };
 
@@ -199,9 +199,7 @@ pub fn open(recipient: &Identity, envelope: &[u8]) -> Result<(PublicIdentity, Me
     );
     let signed: Signed = postcard::from_bytes(&inner)?;
     let msg_bytes = Zeroizing::new(signed.msg);
-    signed
-        .sender
-        .verify(&signing_input(recipient.public(), &msg_bytes), &signed.sig)?;
+    verify_with(&signed.sender.sign_pk, &signing_input(recipient.public(), &msg_bytes), &signed.sig)?;
     let msg: Message = serde_json::from_slice(&msg_bytes)?;
     Ok((signed.sender, msg))
 }
