@@ -36,7 +36,8 @@ export function medicalSpeech(
       modelPath: () => setup.backup()?.model ?? setup.qwen3Paths()?.model,
       parakeet: () => {
         const paths = setup.qwen3Paths(), backup = setup.backup()
-        if (paths && backup && !off()) return { model: paths.model, lid: backup.lid }
+        // Qwen also hears which language is spoken. The small Whisper only does while it is the one backing Qwen up.
+        if (paths && backup && !off()) return { model: paths.model, lid: backup.full ? paths.model : backup.lid }
       },
       smallerModels: () => setup.backup()?.smaller ?? [],
       parakeetOff: () => off() ?? (setup.backup() ? null : 'Qwen3-ASR sin respaldo de Whisper'),

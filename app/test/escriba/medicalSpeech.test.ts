@@ -10,7 +10,8 @@ import { medicalSpeech } from '../../src/escriba/medicalSpeech'
 import { createTranscriber } from '../../src/escriba/medicalReader'
 import { qwenServer, qwenTokens } from '../../src/escriba/qwenServer'
 import { whisperBackup, type Backup } from '../../src/escriba/whisperBackup'
-import type { Qwen3TranscribeOpts } from '../../src/escriba/bridge'
+import { createWhisperServer } from '../../src/main/yogurt/server'
+import type { Qwen3TranscribeOpts, Qwen3TranscriptResult } from '../../src/escriba/bridge'
 
 const dispose: Array<() => void> = []
 afterEach(() => { for (const fn of dispose.splice(0)) fn() })
@@ -21,9 +22,9 @@ const slice = (track: 'me' | 'them', seconds = 1) => ({
 })
 const result = { text: 'No puedo.', pieces: ['No', ' puedo', '.'], logprobs: [-.9, -.9, -.9], elapsedMs: 15, audioMs: 1000 }
 
-function connected() {
-  const infer = vi.fn(async (_: Qwen3TranscribeOpts) => result)
-  const server = qwenServer(infer, async wav => [{ start: 0, end: (wav.length - 44) / 2 }])
+function connected(o: { speech?: Array<{ start: number; end: number }>; url?: () => Promise<string> } = {}) {
+  const infer = vi.fn(async (_: Qwen3TranscribeOpts): Promise<Qwen3TranscriptResult> => result)
+  const server = qwenServer(infer, async wav => o.speech ?? [{ start: 0, end: (wav.length - 44) / 2 }])
   dispose.push(server.kill)
   const speech = medicalSpeech({ qwen3Paths: paths, backup: () => ready, wantWhisper() {} }, { server: () => server })
   const primary = speech.server(speech.routes.parakeet()!.model)
@@ -31,16 +32,17 @@ function connected() {
     segments: [{ start: 0, end: 1, text: 'La segunda lectura.', avg_logprob: -.1, no_speech_prob: .01 }],
   }))
   let language: string | undefined = 'es'
+  const onLanguage = vi.fn(), recover = vi.fn(async () => false)
   const read = createTranscriber({
-    url: async () => 'http://127.0.0.1:1', parakeet: { url: primary.url }, language: () => language,
-    prompt: () => 'With Lucas.',
+    url: o.url ?? (async () => 'http://127.0.0.1:1'), recover, parakeet: { url: primary.url }, language: () => language,
+    prompt: () => 'With Lucas.', onLanguage,
     fetchFn: async (url, init) => {
       expect((init!.body as FormData).has('prompt')).toBe(false)
       if (String(url).startsWith('http://127.0.0.1:1/')) return reply()
       return fetch(url, init)
     },
   })
-  return { read, infer, reply, set: (lang: string) => { language = lang } }
+  return { read, infer, reply, recover, onLanguage, set: (lang?: string) => { language = lang } }
 }
 
 it('retains real UTF-8 pieces and scores, rejecting missing or invalid metadata', () => {
@@ -77,6 +79,71 @@ it('retains an uncertain short reading when the second engine fails', async () =
   expect((await read(slice('them')))[0].text).toBe('No puedo.')
 })
 
+it.each([
+  ['answers with an error', () => new Response(null, { status: 503 })],
+  ['repeats itself', () => Response.json({ segments: [{ start: 0, end: 6, text: ' sí sí sí sí sí sí sí sí sí', avg_logprob: -.1 }] })],
+  ['closes the connection', () => { throw new TypeError('fetch failed') }],
+  ['hangs', () => { throw new DOMException('late', 'TimeoutError') }],
+])('keeps what Qwen wrote when Whisper %s', async (why, answer) => {
+  const { read, reply, recover } = connected()
+  reply.mockImplementation(async () => answer())
+  for (const track of ['me', 'them'] as const) {
+    expect((await read(slice(track, 6))).map(l => l.text)).toEqual(['No puedo.'])
+  }
+  expect(reply).toHaveBeenCalledTimes(2)
+  expect(recover.mock.calls).toEqual(why === 'hangs' ? [['timeout', 'http://127.0.0.1:1'], ['timeout', 'http://127.0.0.1:1']] : [])
+})
+
+it('keeps what Qwen wrote, without pausing the meeting, when Whisper does not start', async () => {
+  const whisper = createWhisperServer({ binary: '/usr/bin/false', model: '/models/large', backoffMs: [0, 0, 0] })
+  dispose.push(whisper.kill)
+  const { read, reply, recover } = connected({ url: () => whisper.url() })
+  for (let i = 0; i < 4; i++) for (const track of ['me', 'them'] as const) {
+    expect((await read(slice(track, 6))).map(l => l.text)).toEqual(['No puedo.'])
+  }
+  expect(reply).not.toHaveBeenCalled()
+  expect(recover).not.toHaveBeenCalled()
+})
+
+it('does not ask Whisper about a chunk without speech', async () => {
+  const { read, infer, reply } = connected({ speech: [] })
+  expect(await read(slice('them', 6))).toEqual([])
+  expect(infer).not.toHaveBeenCalled()
+  expect(reply).not.toHaveBeenCalled()
+})
+
+it('asks Whisper to read what Qwen cut short for repeating itself, however sure it was', async () => {
+  const { read, infer } = connected()
+  infer.mockResolvedValue({ ...result, pieces: Array(12).fill('no'), text: 'no'.repeat(12), logprobs: Array(12).fill(-.01), looped: true })
+  expect((await read(slice('me', 6)))[0].text).toBe('La segunda lectura.')
+})
+
+it('keeps each language of a doubtful chunk with two, which Whisper would write in one', async () => {
+  const { read, infer, reply } = connected({ speech: [{ start: 0, end: 80_000 }, { start: 96_000, end: 176_000 }] })
+  const said = { es: 'No puedo ir hoy porque tengo que quedarme en casa.', en: 'I can not go today because I have to stay home.' }
+  let sure = 0
+  infer.mockImplementation(async ({ pcm, language, maxTokens }) => {
+    const heard = [{ language: pcm[0] < .15 ? 'es' : 'en', probability: .99 }]
+    if (maxTokens === 0) return { ...result, text: '', pieces: [], logprobs: [], heard }
+    const text = said[language as 'es' | 'en'], pieces = text.split(/(?= )/)
+    return { ...result, text, pieces, logprobs: pieces.map(() => language === heard[0].language ? sure : sure * 2), language, heard }
+  })
+  const chunk = slice('them', 11)
+  chunk.samples.fill(.2, 88_000)
+  for (sure of [-.05, -.9]) expect((await read(chunk)).map(l => l.text)).toEqual([said.es, said.en])
+  expect(reply).not.toHaveBeenCalled()
+})
+
+it('without a language picked, Qwen reads from the first words and says in which language', async () => {
+  const { read, infer, reply, onLanguage, set } = connected()
+  set(undefined)
+  infer.mockResolvedValue({ ...result, text: 'Hello.', pieces: ['Hello', '.'], logprobs: [-.05, -.05], language: 'en', heard: [{ language: 'en', probability: .99 }] })
+  for (const track of ['me', 'them'] as const) expect((await read(slice(track, 1)))[0].text).toBe('Hello.')
+  expect(reply).not.toHaveBeenCalled()
+  expect(infer.mock.calls.every(([call]) => call.language !== 'es')).toBe(true)
+  expect(onLanguage.mock.calls).toEqual([['me', 'english', 6, true], ['them', 'english', 6, true]])
+})
+
 it('rejects weak Whisper words on silence and recovers when Qwen fails twice, per track', async () => {
   const { read, infer, reply } = connected()
   reply.mockResolvedValueOnce(Response.json({ segments: [{ text: ' Invento.', start: 0, end: 1, no_speech_prob: .91, avg_logprob: -2 }] }))
@@ -107,7 +174,7 @@ it('uses Qwen alone offline, then activates verified backups, without switching 
   expect(download).toHaveBeenCalledTimes(4)
   expect(seen.map(m => m.full)).toEqual([false, true])
   expect(routes.modelPath()).toBe(seen[1].model)
-  expect(routes.parakeet()).toEqual({ model: paths().model, lid: seen[0].model })
+  expect(routes.parakeet()).toEqual({ model: paths().model, lid: paths().model })
   expect(routes.smallerModels()).toEqual([seen[0].model])
 })
 
