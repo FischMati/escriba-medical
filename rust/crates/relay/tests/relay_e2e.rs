@@ -117,17 +117,18 @@ async fn buzon_ajeno_no_se_puede_leer() {
     let c = RelayClient::new();
     let a = vault("A");
     let b = vault("B");
+    let mailbox = a.identity().public().mailbox_id();
     // Un buzón que nadie activó no acepta depósitos: nadie puede llenar el relay a ciegas
     assert!(matches!(
-        c.send(&relay, &a.my_mailbox(), b"sobre".to_vec()).await,
+        c.send(&relay, &mailbox, b"sobre".to_vec()).await,
         Err(ClientError::RecipientInactive)
     ));
     c.fetch(&relay, a.identity()).await.unwrap();
-    c.send(&relay, &a.my_mailbox(), b"sobre".to_vec()).await.unwrap();
+    c.send(&relay, &mailbox, b"sobre".to_vec()).await.unwrap();
     // B firma correctamente pero para su propio buzón: la ruta de A le da 403
     let http = reqwest::Client::new();
     let ts = escriba_core::now_ms();
-    let path = format!("/v1/mailboxes/{}", a.my_mailbox());
+    let path = format!("/v1/mailboxes/{mailbox}");
     let sig = b.identity().sign(&escriba_relay::auth_message("GET", &path, ts));
     let r = http
         .get(format!("{relay}{path}"))
@@ -140,7 +141,7 @@ async fn buzon_ajeno_no_se_puede_leer() {
     assert_eq!(r.status(), 403);
     // Firma vieja (replay fuera de ventana): 401
     let old = ts - 10 * 60 * 1000;
-    let path = format!("/v1/mailboxes/{}", a.my_mailbox());
+    let path = format!("/v1/mailboxes/{mailbox}");
     let sig = a.identity().sign(&escriba_relay::auth_message("GET", &path, old));
     let r = http
         .get(format!("{relay}{path}"))

@@ -488,7 +488,7 @@ pub fn live_transcript(
             }
         }
         if let Some(stopped_at) = ended_at {
-            v.finish_recording_at(&id, partial, Vec::new(), stopped_at).map_err(|e| e.to_string())?;
+            v.finish_recording_at(&id, partial, stopped_at).map_err(|e| e.to_string())?;
         }
         Ok(())
     })
@@ -582,7 +582,7 @@ pub fn sync_update_shared_meeting(
         // A delayed resume never announces Recording. It still needs the new
         // end time, including a stop for which no more words were recognized.
         if let Some(at) = ended_at.filter(|at| m.ended_at.is_none_or(|old| *at > old)) {
-            s.vault.finish_recording_at(&uid, false, Vec::new(), at).map_err(|e| e.to_string())?;
+            s.vault.finish_recording_at(&uid, false, at).map_err(|e| e.to_string())?;
             changed = true;
         }
         if !m.shared_with.is_empty() && sync_summary_into_vault(&s.vault, &uid, summary, summary_edited, true)? {
@@ -1125,7 +1125,7 @@ mod tests {
         renamed.speaker = Some("Alicia".into());
         assert!(!append_missing(&a, &id, &[renamed, late.clone()]).unwrap());
         assert!(append_missing(&a, &id, &[early, late.clone(), late]).unwrap());
-        a.finish_recording_at(&id, false, vec![], 2000).unwrap();
+        a.finish_recording_at(&id, false, 2000).unwrap();
         assert_eq!(deliver(&a, &b), 2);
         let received = b.meeting(&id).unwrap();
         assert_eq!(received.ended_at, Some(2000));
@@ -1151,8 +1151,8 @@ mod tests {
         deliver(&a, &b);
         assert!(b.speaker_notes(&id).unwrap().hidden.is_empty());
         let echo = lines[0].seq;
-        a.hide_echo_segments(&id, &[echo]).unwrap();
-        a.finish_recording_at(&id, false, vec![], 1_000).unwrap();
+        a.set_echo_visibility(&id, [echo].into()).unwrap();
+        a.finish_recording_at(&id, false, 1_000).unwrap();
         deliver(&a, &b);
         assert!(b.speaker_notes(&id).unwrap().hidden.contains(&echo));
         assert_eq!(b.segments(&id).unwrap(), lines);
@@ -1185,7 +1185,7 @@ mod tests {
         assert!(reconcile_snapshot(&a, &id, rows, &[], false).unwrap());
         assert!(a.hidden_echoes(&id).unwrap().is_empty());
         assert!(reconcile_snapshot(&a, &id, rows, &[], true).unwrap());
-        a.finish_recording_at(&id, false, vec![], 1_000).unwrap();
+        a.finish_recording_at(&id, false, 1_000).unwrap();
         deliver(&a, &b);
         for client in [&a, &b] {
             assert_eq!(client.verify_transcript(&id).unwrap(), 2);
@@ -1261,7 +1261,7 @@ mod tests {
         let visible = std::slice::from_ref(&other);
         assert!(reconcile_snapshot(&a, &id, visible, &[tag, unrelated], true).unwrap());
         assert!(!reconcile_snapshot(&a, &id, visible, &[tag], true).unwrap());
-        a.finish_recording_at(&id, false, vec![], 1_000).unwrap();
+        a.finish_recording_at(&id, false, 1_000).unwrap();
         let batch = a.outbox().unwrap();
         assert_eq!(batch.len(), 2);
         for item in batch.iter().rev() {
@@ -1293,7 +1293,7 @@ mod tests {
         let final_rows = [other];
         assert!(reconcile_snapshot(&a, &id, &final_rows, &tags, true).unwrap());
         assert!(!reconcile_snapshot(&a, &id, &final_rows, &tags, true).unwrap());
-        a.finish_recording_at(&id, false, vec![], 1_000).unwrap();
+        a.finish_recording_at(&id, false, 1_000).unwrap();
         deliver(&a, &b);
         assert_eq!(b.hidden_echoes(&id).unwrap(), [echo].into_iter().collect());
         assert_eq!(b.verify_transcript(&id).unwrap(), 2);
@@ -1315,8 +1315,8 @@ mod tests {
             }).collect::<Vec<_>>();
             a.append_transcript(&id, &lines).unwrap();
             deliver(&a, &b);
-            a.hide_echo_segments(&id, &[1, 3]).unwrap();
-            a.finish_recording_at(&id, false, vec![], 5100).unwrap();
+            a.set_echo_visibility(&id, [1, 3].into()).unwrap();
+            a.finish_recording_at(&id, false, 5100).unwrap();
             let close = a.outbox().unwrap().pop().unwrap();
             a.outbox_done(&close.id).unwrap();
             if !split_first {
@@ -1360,7 +1360,7 @@ mod tests {
         // The first take can finish transcribing only now. The pause still goes where the audio went on.
         let line = |start_ms, end_ms, text: &str| MirrorSegmentInput { start_ms, end_ms, speaker: None, text: text.into() };
         append_missing(&a, &id, &[line(110, 190, "Tarde"), line(201, 400, "Después")]).unwrap();
-        a.finish_recording_at(&id, false, vec![], 2_001_000).unwrap();
+        a.finish_recording_at(&id, false, 2_001_000).unwrap();
         deliver(&a, &b);
         assert_eq!(b.meeting(&id).unwrap().division.resumes[&2].pause_ms(), 2_000_000);
         b.dismiss_split(&id, 2).unwrap();
@@ -1378,7 +1378,7 @@ mod tests {
             a.start_meeting(&id).unwrap();
             deliver(&a, &b);
             a.append_transcript(&id, &[RawSegment { start_ms: 0, end_ms: 200, speaker: None, text: "Inicio".into() }]).unwrap();
-            a.finish_recording(&id, true).unwrap();
+            a.finish_recording_at(&id, true, now_ms()).unwrap();
             if !live {
                 a.share_existing_meeting(&id, &[contact]).unwrap();
             }

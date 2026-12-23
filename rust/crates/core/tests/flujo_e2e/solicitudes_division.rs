@@ -93,10 +93,6 @@ fn reintento_tras_actualizar_y_reabrir_certifica_el_mismo_limite_con_la_toma_nue
         panic!()
     };
     assert_eq!(retried.id, r.id);
-    assert!(matches!(
-        owner.process_incoming_with_capture_state(&retry[0].envelope, true),
-        Err(Error::SplitPending)
-    ));
     owner.rename_meeting(&id, "Ensayo renombrado").unwrap();
     owner.start_meeting(&id).unwrap();
     deliver(&guest, &owner);

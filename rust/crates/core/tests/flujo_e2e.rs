@@ -63,7 +63,7 @@ fn los_rotulos_genericos_no_heredan_el_nombre_de_un_grupo() {
 fn deliver(from: &UnlockedVault, to: &UnlockedVault) -> Vec<Incoming> {
     let mut events = Vec::new();
     for item in from.outbox().unwrap() {
-        assert_eq!(item.mailbox, to.my_mailbox());
+        assert_eq!(item.mailbox, to.identity().public().mailbox_id());
         events.push(to.process_incoming(&item.envelope).unwrap());
         from.outbox_done(&item.id).unwrap();
     }
@@ -228,11 +228,9 @@ fn el_autor_del_resumen_comparte_solo_la_version_que_elige() {
     assert!(matches!(owner.share_summary(&edit.id), Err(Error::Forbidden(_))));
 
     // Se puede elegir también el generado. El destinatario conserva ambas copias.
-    owner.select_summary(&edit.id).unwrap();
-    guest.select_summary(&again.id).unwrap();
     guest.share_summary(&again.id).unwrap();
     deliver(&guest, &owner);
-    assert_eq!(owner.selected_summary(&m.id).unwrap(), Some(edit.id));
+    assert_eq!(owner.selected_summary(&m.id).unwrap(), None);
     let received = owner.summaries(&m.id).unwrap();
     assert_eq!(received.len(), 2);
     assert!(received.iter().any(|s| s.id == again.id && !s.edited));
@@ -427,12 +425,11 @@ fn nombres_y_turnos_se_reabren_sin_cambiar_los_segmentos_firmados() {
     assert!(v.edit_speakers(&id, 0, assign(6)).is_err());
     assert!(v.edit_speakers(&id, 1, assign(50)).is_err());
     assert!(v.edit_speakers(&id, 1, assign(0)).is_err());
-    let reading_revision = v.speaker_notes(&id).unwrap().revision;
     v.edit_speakers(&id, 1, assign(6)).unwrap();
     assert_eq!(v.edit_speakers(&id, 2, assign(6)).unwrap().revision, 2);
-    let generated = v.save_generated_summary(&id, "general", "Nota en curso", "gemma", None, reading_revision).unwrap();
-    assert_eq!(generated.speaker_revision, Some(1));
-    assert_eq!(v.edit_summary(&generated.id, "Nota revisada").unwrap().speaker_revision, Some(1));
+    let generated = v.save_summary(&id, "general", "Nota en curso", "gemma").unwrap();
+    assert_eq!(generated.speaker_revision, Some(2));
+    assert_eq!(v.edit_summary(&generated.id, "Nota revisada").unwrap().speaker_revision, Some(2));
     drop(v);
     let v = Vault::unlock(&path, pass, &[9; 32]).unwrap();
     let notes = v.speaker_notes(&id).unwrap();
@@ -526,9 +523,10 @@ fn call_names_stay_with_saved_segments_and_manual_names_take_precedence() {
         speaker: Some("Voz 1".into()), text: t.into(),
     }).collect();
     assert!(v.append_recording(&id, &raw, &[None]).is_err());
-    let (signed, names) = v.append_recording(&id, &raw, &[
+    let signed = v.append_recording(&id, &raw, &[
         Some("Nombre de la primera oradora".into()), Some("Descartado".into()), Some("Segunda oradora".into()), None
     ]).unwrap();
+    let names = v.speaker_notes(&id).unwrap().call_names;
     assert_eq!(names.len(), 2);
     assert_eq!(names[&1], "Segunda oradora");
     assert!(signed.iter().all(|s| s.speaker.as_deref() == Some("Voz 1")));
@@ -641,7 +639,7 @@ fn ambos_equipos_detectan_la_pausa_real_y_cada_persona_puede_cerrar_la_sugerenci
     let row = |at| RawSegment { start_ms: at, end_ms: at + 1000, speaker: None, text: "Conversación".into() };
     owner.start_meeting(&id).unwrap();
     owner.append_transcript(&id, &[row(0)]).unwrap();
-    owner.finish_recording_at(&id, false, vec![], escriba_core::now_ms() - DAY).unwrap();
+    owner.finish_recording_at(&id, false, escriba_core::now_ms() - DAY).unwrap();
     owner.start_meeting(&id).unwrap();
     owner.append_transcript(&id, &[row(1000)]).unwrap();
     deliver(&owner, &guest);
@@ -743,12 +741,10 @@ fn cambiar_nombre_preserva_historial_identidad_verificacion_y_envios_futuros() {
     let summary = a.save_summary(&id, "Breve", "Hola", "local").unwrap();
     a.share_summary(&summary.id).unwrap();
     deliver(&a, &b);
-    a.add_chat_turn(&id, "Hola", "Hola").unwrap();
-    b.add_chat_turn(&id, "Hola", "Respuesta").unwrap();
     let snapshot = |v: &UnlockedVault| {
         serde_json::to_vec(&(
             v.meeting(&id).unwrap(), v.segments(&id).unwrap(), v.speaker_notes(&id).unwrap(),
-            v.summaries(&id).unwrap(), v.selected_summary(&id).unwrap(), v.chat(&id).unwrap(),
+            v.summaries(&id).unwrap(), v.selected_summary(&id).unwrap(),
         )).unwrap()
     };
     let history = (snapshot(&a), snapshot(&b));
@@ -796,10 +792,7 @@ fn nombres_fuera_de_orden_no_pisan_el_ultimo_ni_un_alias() {
     assert_eq!(b.contact(&to_a.id).unwrap().display_name, "Dos");
     assert!(b.process_incoming(&items[1].envelope).is_err());
     deliver(&b, &a);
-    b.rename_contact(&to_a.id, "Mi alias").unwrap();
-    a.update_profile_name("Tres").unwrap();
-    deliver(&a, &b);
-    assert_eq!(b.contact(&to_a.id).unwrap().display_name, "Mi alias");
+    // El rótulo que se puso al invitar es un alias.
     b.update_profile_name("Nuevo nombre").unwrap();
     deliver(&b, &a);
     assert_eq!(a.contact(&to_b.id).unwrap().display_name, "Juan P.");

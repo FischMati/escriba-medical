@@ -10,7 +10,7 @@
 //! tipo+id, para que no se puedan intercambiar entre filas. Borrar una sesión borra su
 //! clave: los restos que queden en el SSD son irrecuperables (crypto-shredding).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -31,8 +31,6 @@ use crate::{
 
 #[path = "vault_audio.rs"]
 mod audio_storage;
-pub use audio_storage::{AudioInfo, AUDIO_RATE, MAX_AUDIO_FRAMES};
-
 #[path = "vault_speakers.rs"]
 mod speaker_storage;
 #[path = "vault_division.rs"]
@@ -125,7 +123,7 @@ impl Vault {
         conn.execute("INSERT INTO header (id, data) VALUES (1, ?1)", params![serde_json::to_vec(&header)?])?;
 
         let identity = Identity::generate()?;
-        let vault = UnlockedVault::new(conn, mk, identity, profile, path)?;
+        let vault = UnlockedVault::new(conn, mk, identity, profile);
         vault.put_raw("identity", "self", &vault.identity.to_secret_bytes())?;
         vault.put("profile", "self", &vault.profile)?;
         Ok((vault, codes::group(&recovery_code)))
@@ -139,7 +137,7 @@ impl Vault {
         let header = read_header(&conn)?;
         let kek = derive_kek(passphrase, device_secret, &header.salt, header.kdf)?;
         let mk_bytes = crypto::open(&kek, b"escriba/v1/mk", &header.wrapped_mk).map_err(|_| Error::BadPassphrase)?;
-        UnlockedVault::load(conn, SecretKey::from_slice(&mk_bytes)?, path)
+        UnlockedVault::load(conn, SecretKey::from_slice(&mk_bytes)?)
     }
 
     /// Comprueba que una contraseña cumpla el largo mínimo antes de tocar el llavero o el disco.
@@ -171,7 +169,7 @@ impl Vault {
         let header = read_header(&conn)?;
         let mk_bytes = crypto::open(&recovery_kek(&code), b"escriba/v1/mk-recovery", &header.wrapped_mk_recovery)
             .map_err(|_| Error::InvalidCode)?;
-        let vault = UnlockedVault::load(conn, SecretKey::from_slice(&mk_bytes)?, path)?;
+        let vault = UnlockedVault::load(conn, SecretKey::from_slice(&mk_bytes)?)?;
         vault.change_passphrase(new_passphrase, device_secret)?;
         Ok(vault)
     }
@@ -295,12 +293,11 @@ pub struct UnlockedVault {
     k_meeting_keys: SecretKey,
     identity: Identity,
     profile: Profile,
-    path: PathBuf,
 }
 
 impl UnlockedVault {
-    fn new(conn: Connection, mk: SecretKey, identity: Identity, profile: Profile, path: &Path) -> Result<Self> {
-        Ok(UnlockedVault {
+    fn new(conn: Connection, mk: SecretKey, identity: Identity, profile: Profile) -> Self {
+        UnlockedVault {
             local_captures: Default::default(),
             k_records: mk.derive(b"escriba/v1/records"),
             k_meeting_keys: mk.derive(b"escriba/v1/meeting-keys"),
@@ -308,11 +305,10 @@ impl UnlockedVault {
             conn,
             identity,
             profile,
-            path: path.to_path_buf(),
-        })
+        }
     }
 
-    fn load(conn: Connection, mk: SecretKey, path: &Path) -> Result<Self> {
+    fn load(conn: Connection, mk: SecretKey) -> Result<Self> {
         let k_records = mk.derive(b"escriba/v1/records");
         let id_bytes = get_raw(&conn, &k_records, "identity", "self")?.ok_or(Error::NotFound("identidad"))?;
         let identity = Identity::from_secret_bytes(&id_bytes)?;
@@ -320,11 +316,11 @@ impl UnlockedVault {
             &get_raw(&conn, &k_records, "profile", "self")?.ok_or(Error::NotFound("perfil"))?,
         )?;
         drop(k_records);
-        Self::new(conn, mk, identity, profile, path)
+        Ok(Self::new(conn, mk, identity, profile))
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
+        Path::new(self.conn.path().unwrap_or_default())
     }
 
     pub fn identity(&self) -> &Identity {
@@ -465,16 +461,6 @@ impl UnlockedVault {
         let mut c = self.contact(id)?;
         c.verified = verified;
         self.save_contact(&c)?;
-        Ok(c)
-    }
-
-    pub fn rename_contact(&self, id: &Uuid, name: &str) -> Result<Contact> {
-        let mut c = self.contact(id)?;
-        c.display_name = clean_name(name);
-        let tx = self.conn.unchecked_transaction()?;
-        self.put("contact-alias", &id.to_string(), &true)?;
-        self.save_contact(&c)?;
-        tx.commit()?;
         Ok(c)
     }
 
@@ -885,25 +871,16 @@ impl UnlockedVault {
     }
 
     pub fn end_meeting(&self, id: &Uuid) -> Result<Meeting> {
-        self.finish_recording(id, false)
+        self.finish_recording_at(id, false, now_ms())
     }
 
-    pub fn finish_recording(&self, id: &Uuid, partial: bool) -> Result<Meeting> {
-        self.finish_with_input_gaps(id, partial, Vec::new())
-    }
-
-    pub fn finish_with_input_gaps(&self, id: &Uuid, partial: bool, gaps: Vec<InputGap>) -> Result<Meeting> {
-        self.finish_recording_at(id, partial, gaps, now_ms())
-    }
-
-    pub fn finish_recording_at(&self, id: &Uuid, partial: bool, gaps: Vec<InputGap>, stopped_at: i64) -> Result<Meeting> {
+    pub fn finish_recording_at(&self, id: &Uuid, partial: bool, stopped_at: i64) -> Result<Meeting> {
         let tx = self.conn.unchecked_transaction()?;
         let mut m = self.meeting(id)?;
         if !self.is_mine(&m) {
             return Err(Error::Forbidden("solo quien creó la sesión puede terminarla"));
         }
-        m.partial_transcript |= partial || !gaps.is_empty();
-        m.input_gaps.extend(gaps);
+        m.partial_transcript |= partial;
         m.status = MeetingStatus::Ended;
         m.ended_at = Some(stopped_at);
         self.save_meeting_and_notify(&mut m)?;
@@ -929,7 +906,7 @@ impl UnlockedVault {
         for s in self.summaries(id)? {
             self.delete("summary", &s.id.to_string())?;
         }
-        for t in self.chat(id)? {
+        for t in self.list::<ChatTurn>("chat")?.into_iter().filter(|t| t.meeting_id == *id) {
             self.delete("chat", &t.id.to_string())?;
         }
         tx.execute("DELETE FROM audio_clips WHERE meeting_id = ?1", params![sid])?;
@@ -976,12 +953,12 @@ impl UnlockedVault {
 
     /// Numera, firma, cifra y guarda segmentos nuevos; los encola para quienes comparten la sesión.
     pub fn append_transcript(&self, meeting_id: &Uuid, raw: &[RawSegment]) -> Result<Vec<Segment>> {
-        self.append_recording(meeting_id, raw, &[]).map(|(saved, _)| saved)
+        self.append_recording(meeting_id, raw, &[])
     }
 
     /// Los nombres observados son anotaciones locales por fragmento. Se guardan en la
     /// misma transacción que el texto y se incluyen en el sobre firmado de la sesión.
-    pub fn append_recording(&self, meeting_id: &Uuid, raw: &[RawSegment], names: &[Option<String>]) -> Result<(Vec<Segment>, std::collections::BTreeMap<u32, String>)> {
+    pub fn append_recording(&self, meeting_id: &Uuid, raw: &[RawSegment], names: &[Option<String>]) -> Result<Vec<Segment>> {
         let tx = self.conn.unchecked_transaction()?;
         let saved = self.append_in_transaction(meeting_id, raw, names)?;
         tx.commit()?;
@@ -1007,7 +984,7 @@ impl UnlockedVault {
         let raw = RawSegment { text: text.to_owned(), speaker: original.speaker,
             start_ms: original.start_ms, end_ms: original.end_ms };
         let names = [notes.call_names.get(&seq).cloned()];
-        let (replacement, _) = self.append_in_transaction(id, &[raw], &names)?;
+        let replacement = self.append_in_transaction(id, &[raw], &names)?;
         // Una pausa que todavía no tiene texto esperaba ese número.
         if let Some(pause) = m.division.resumes.remove(&replacement[0].seq) {
             m.division.resumes.insert(replacement[0].seq + 1, pause);
@@ -1034,7 +1011,7 @@ impl UnlockedVault {
         Ok(())
     }
 
-    fn append_in_transaction(&self, meeting_id: &Uuid, raw: &[RawSegment], names: &[Option<String>]) -> Result<(Vec<Segment>, std::collections::BTreeMap<u32, String>)> {
+    fn append_in_transaction(&self, meeting_id: &Uuid, raw: &[RawSegment], names: &[Option<String>]) -> Result<Vec<Segment>> {
         if !names.is_empty() && names.len() != raw.len() {
             return Err(Error::Format("Faltan atribuciones de la llamada".into()));
         }
@@ -1045,7 +1022,7 @@ impl UnlockedVault {
         let key = self.meeting_key(meeting_id)?;
         let mut seq = self.next_seq(&m)?;
         let mut out = Vec::with_capacity(raw.len());
-        let mut call_names = std::collections::BTreeMap::new();
+        let mut call_names = Vec::new();
         for (index, r) in raw.iter().enumerate() {
             let text = r.text.trim().to_string();
             if text.is_empty() {
@@ -1071,18 +1048,17 @@ impl UnlockedVault {
             self.store_segment(meeting_id, &key, &seg)?;
             if let Some(Some(name)) = names.get(index) {
                 self.store_call_name(meeting_id, &key, seq, name)?;
-                call_names.insert(seq, name.clone());
+                call_names.push((seq, name.clone()));
             }
             out.push(seg);
             seq += 1;
         }
         if !out.is_empty() && !m.shared_with.is_empty() {
-            let names: Vec<_> = call_names.iter().map(|(&seq, name)| (seq, name.clone())).collect();
             for id in &m.shared_with {
-                self.queue_segments(&self.contact(id)?, meeting_id, &out, &names)?;
+                self.queue_segments(&self.contact(id)?, meeting_id, &out, &call_names)?;
             }
         }
-        Ok((out, call_names))
+        Ok(out)
     }
 
     fn next_seq(&self, m: &Meeting) -> Result<u32> {
@@ -1130,7 +1106,7 @@ impl UnlockedVault {
         Ok(segs.len())
     }
 
-    // ---------- resúmenes y consultas ----------
+    // ---------- resúmenes ----------
 
     pub fn save_summary(&self, meeting_id: &Uuid, template: &str, text: &str, model: &str) -> Result<Summary> {
         self.save_summary_with_citations(meeting_id, template, text, model, None)
@@ -1139,10 +1115,6 @@ impl UnlockedVault {
     pub fn save_summary_with_citations(
         &self, meeting_id: &Uuid, template: &str, text: &str, model: &str, citations: Option<Vec<NoteCitation>>,
     ) -> Result<Summary> {
-        self.save_generated_summary(meeting_id, template, text, model, citations, self.speaker_notes(meeting_id)?.revision)
-    }
-
-    pub fn save_generated_summary(&self, meeting_id: &Uuid, template: &str, text: &str, model: &str, citations: Option<Vec<NoteCitation>>, speaker_revision: u64) -> Result<Summary> {
         let tx = self.conn.unchecked_transaction()?;
         self.meeting(meeting_id)?;
         let s = Summary {
@@ -1156,7 +1128,7 @@ impl UnlockedVault {
             author: self.identity.public().sign_pk,
             shared: false,
             edited: false,
-            speaker_revision: Some(speaker_revision),
+            speaker_revision: Some(self.speaker_notes(meeting_id)?.revision),
         };
         self.put("summary", &s.id.to_string(), &s)?;
         self.put("summary-selection", &meeting_id.to_string(), &s.id)?;
@@ -1180,14 +1152,6 @@ impl UnlockedVault {
 
     pub fn selected_summary(&self, meeting_id: &Uuid) -> Result<Option<Uuid>> {
         self.get("summary-selection", &meeting_id.to_string())
-    }
-
-    pub fn select_summary(&self, id: &Uuid) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
-        let s = self.summary(id)?;
-        self.put("summary-selection", &s.meeting_id.to_string(), id)?;
-        tx.commit()?;
-        Ok(())
     }
 
     pub fn edit_summary(&self, id: &Uuid, text: &str) -> Result<Summary> {
@@ -1219,18 +1183,6 @@ impl UnlockedVault {
         Ok(edited)
     }
 
-    pub fn delete_summary(&self, id: &Uuid) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
-        if let Some(s) = self.get::<Summary>("summary", &id.to_string())?
-            && self.selected_summary(&s.meeting_id)? == Some(*id)
-        {
-            self.delete("summary-selection", &s.meeting_id.to_string())?;
-        }
-        self.delete("summary", &id.to_string())?;
-        tx.commit()?;
-        Ok(())
-    }
-
     /// Comparte un resumen propio con las personas de la sesión (decisión explícita).
     pub fn share_summary(&self, id: &Uuid) -> Result<Summary> {
         let tx = self.conn.unchecked_transaction()?;
@@ -1250,28 +1202,6 @@ impl UnlockedVault {
         }
         tx.commit()?;
         Ok(s)
-    }
-
-    pub fn add_chat_turn(&self, meeting_id: &Uuid, question: &str, answer: &str) -> Result<ChatTurn> {
-        let t = ChatTurn {
-            id: Uuid::new_v4(),
-            meeting_id: *meeting_id,
-            question: question.to_string(),
-            answer: answer.to_string(),
-            at: now_ms(),
-        };
-        self.put("chat", &t.id.to_string(), &t)?;
-        Ok(t)
-    }
-
-    pub fn chat(&self, meeting_id: &Uuid) -> Result<Vec<ChatTurn>> {
-        let mut v: Vec<ChatTurn> = self
-            .list::<ChatTurn>("chat")?
-            .into_iter()
-            .filter(|t| &t.meeting_id == meeting_id)
-            .collect();
-        v.sort_by_key(|t| t.at);
-        Ok(v)
     }
 
     // ---------- sincronización ----------
@@ -1352,10 +1282,6 @@ impl UnlockedVault {
         self.delete("outbox", &id.to_string())
     }
 
-    pub fn my_mailbox(&self) -> String {
-        self.identity.public().mailbox_id()
-    }
-
     fn seen(&self, id: &Uuid) -> Result<bool> {
         Ok(self
             .conn
@@ -1364,25 +1290,11 @@ impl UnlockedVault {
             .is_some())
     }
 
-    pub fn prune_seen(&self, older_than_ms: i64) -> Result<()> {
-        self.conn.execute("DELETE FROM seen WHERE at < ?1", params![older_than_ms])?;
-        Ok(())
-    }
-
     /// Abre, autentica y aplica un sobre recibido del relay.
     /// Con un error transitorio (`Error::is_transient`) no queda nada aplicado ni el sobre
     /// marcado como visto: hay que dejarlo en el relay y reintentarlo más tarde.
     pub fn process_incoming(&self, envelope: &[u8]) -> Result<Incoming> {
-        self.process_incoming_with_capture_state(envelope, false)
-    }
-
-    /// Mientras el micrófono arranca, puede haber leído el final de la transcripción
-    /// sin haber guardado aún el estado Recording. Sólo el pedido de corte espera.
-    pub fn process_incoming_with_capture_state(&self, envelope: &[u8], capture_starting: bool) -> Result<Incoming> {
         let (sender, msg) = protocol::open(&self.identity, envelope)?;
-        if capture_starting && matches!(msg.body, Body::RequestMeetingSplit { .. }) {
-            return Err(Error::SplitPending);
-        }
         if self.seen(&msg.id)? {
             return Err(Error::Replay);
         }
@@ -1809,7 +1721,7 @@ mod tests {
         let m = v.create_meeting("Archivo", "es", &[]).unwrap();
         let line = |start_ms, text: &str| RawSegment { start_ms, end_ms: start_ms + 700, speaker: Some("me".into()), text: text.into() };
         let original = v.append_transcript(&m.id, &[line(2, "Era lunes"), line(800, "Sí")]).unwrap()[0].clone();
-        v.finish_recording(&m.id, false).unwrap();
+        v.end_meeting(&m.id).unwrap();
         let rev = v.speaker_notes(&m.id).unwrap().revision;
         assert!(v.correct_transcript(&m.id, rev, original.seq, "otra", "Era martes", &[0]).is_err());
         v.correct_transcript(&m.id, rev, original.seq, "Era lunes", "Era martes", &[0]).unwrap();
@@ -1824,7 +1736,7 @@ mod tests {
     }
 
     #[test]
-    fn an_old_summary_can_be_reopened_edited_and_selected() {
+    fn an_old_summary_can_be_reopened_and_edited() {
         let v = new_vault("legacy");
         let path = v.path().to_owned();
         let m = v.create_meeting("Archivo", "es", &[]).unwrap();
@@ -1853,15 +1765,10 @@ mod tests {
         assert_eq!(v.summary(&id).unwrap().text, old.text);
         assert!(v.summary(&id).unwrap().shared);
 
-        v.select_summary(&id).unwrap();
         drop(v);
         let v = Vault::unlock(&path, "una contraseña larga", &[7; 32]).unwrap();
-        assert_eq!(v.selected_summary(&m.id).unwrap(), Some(id));
+        assert_eq!(v.selected_summary(&m.id).unwrap(), Some(fresh.id));
         assert_eq!(v.summaries(&m.id).unwrap().len(), 3);
-        v.delete_summary(&id).unwrap();
-        assert_eq!(v.selected_summary(&m.id).unwrap(), None);
-        assert_eq!(v.summaries(&m.id).unwrap().len(), 2);
-        v.select_summary(&edited.id).unwrap();
         v.delete_meeting(&m.id).unwrap();
         assert_eq!(v.selected_summary(&m.id).unwrap(), None);
         assert!(v.summaries(&m.id).unwrap().is_empty());
@@ -1972,36 +1879,26 @@ mod tests {
     }
 
     #[test]
-    fn voice_profiles_and_audio_window_roundtrip_and_cleanup() {
-        let v = new_vault("voices-and-audio");
-        let m = v.create_meeting("Sesión", "es", &[]).unwrap();
-        assert!(v.voice_profiles(&m.id).unwrap().is_empty());
+    fn lo_que_guardo_la_app_anterior_se_divide_y_se_borra_con_su_sesion() {
+        use crate::speakers::VoiceProfile;
+        let v = new_vault("anterior");
+        let id = v.create_meeting("Archivo", "es", &[]).unwrap().id;
+        v.append_transcript(&id, &["Voz 1", "Voz 2 (por contrastar)"].map(|voice| RawSegment {
+            start_ms: 0, end_ms: 900, speaker: Some(voice.into()), text: "Frase".into(),
+        })).unwrap();
+        v.end_meeting(&id).unwrap();
+        let voices = [1, 2].map(|number| VoiceProfile { number, center: vec![1.0], anchor: vec![], hits: 4, weight: 4 });
+        v.put("voice-profiles", &id.to_string(), &voices).unwrap();
+        let turn = ChatTurn { id: Uuid::new_v4(), meeting_id: id, question: "¿Quién?".into(), answer: "Clara".into(), at: 1 };
+        v.put("chat", &turn.id.to_string(), &turn).unwrap();
 
-        let saved = vec![crate::speakers::VoiceProfile {
-            number: 1,
-            center: vec![1.0, 0.0],
-            anchor: vec![1.0, 0.0],
-            hits: 4,
-            weight: 4,
-        }];
-        v.save_voice_profiles(&m.id, &saved).unwrap();
-        assert_eq!(v.voice_profiles(&m.id).unwrap(), saved);
-
-        v.start_meeting(&m.id).unwrap();
-        let clip_a: Vec<u8> = (0..16_000i16).flat_map(|_| 16_384i16.to_le_bytes()).collect();
-        let clip_b: Vec<u8> = (0..16_000i16).flat_map(|_| (-16_384i16).to_le_bytes()).collect();
-        v.append_audio(&m.id, 0, &clip_a).unwrap(); // 0..1000 ms
-        v.append_audio(&m.id, 32_000, &clip_b).unwrap(); // 2000..3000 ms (gap 1000..2000 ms)
-
-        let (start_ms, pcm) = v.meeting_audio_window_f32(&m.id, 500, 2500).unwrap().unwrap();
-        assert_eq!(start_ms, 500);
-        assert_eq!(pcm.len(), 32_000); // 2000 ms at 16 kHz
-        assert!((pcm[0] - 0.5).abs() < 1e-4);
-        assert_eq!(pcm[12_000], 0.0); // inside gap
-        assert!((pcm[28_000] + 0.5).abs() < 1e-4);
-
-        v.end_meeting(&m.id).unwrap();
-        v.delete_meeting(&m.id).unwrap();
-        assert!(v.get::<Vec<crate::speakers::VoiceProfile>>("voice-profiles", &m.id.to_string()).unwrap().is_none());
+        let child = v.split_meeting(&id, 1).unwrap();
+        assert_eq!(v.voice_profiles(&id).unwrap(), voices);
+        assert_eq!(v.voice_profiles(&child).unwrap(), voices[1..]);
+        for id in [id, child] {
+            v.delete_meeting(&id).unwrap();
+        }
+        assert!(v.list::<ChatTurn>("chat").unwrap().is_empty());
+        assert!(v.list::<Vec<VoiceProfile>>("voice-profiles").unwrap().is_empty());
     }
 }

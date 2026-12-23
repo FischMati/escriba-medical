@@ -203,6 +203,7 @@ fn timestamp(ms: u64) -> String {
     }
 }
 
+/// Pregunta al modelo guardada por la app anterior: solo se lee para borrarla con su sesión.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ChatTurn {
     pub id: Uuid,

@@ -9,18 +9,6 @@ impl UnlockedVault {
         Ok(self.get("voice-profiles", &id.to_string())?.unwrap_or_default())
     }
 
-    pub fn save_voice_profiles(&self, id: &Uuid, profiles: &[VoiceProfile]) -> Result<()> {
-        if !self.is_mine(&self.meeting(id)?) {
-            return Err(Error::Forbidden("solo quien graba guarda referencias de voz"));
-        }
-        let sid = id.to_string();
-        if profiles.is_empty() {
-            self.delete("voice-profiles", &sid)
-        } else {
-            self.put("voice-profiles", &sid, &profiles)
-        }
-    }
-
     // Visibility updates don't need to decrypt every per-segment call label.
     fn stored_notes(&self, id: &Uuid) -> Result<SpeakerNotes> {
         let body: Option<Vec<u8>> = self
@@ -154,13 +142,6 @@ impl UnlockedVault {
         }
         tx.commit()?;
         Ok(changed)
-    }
-
-    pub fn hide_echo_segments(&self, id: &Uuid, seqs: &[u32]) -> Result<SpeakerNotes> {
-        let mut hidden = self.hidden_echoes(id)?;
-        hidden.extend(seqs.iter().copied());
-        self.set_echo_visibility(id, hidden)?;
-        self.speaker_notes(id)
     }
 
     pub(super) fn queue_speakers_update(&self, meeting: &Meeting, notes: &SpeakerNotes) -> Result<()> {
