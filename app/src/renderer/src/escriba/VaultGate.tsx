@@ -58,7 +58,8 @@ export function VaultGate({
   status: EscribaVaultStatus
   onUnlocked: () => void
 }) {
-  const [recovering, setRecovering] = useState(false)
+  // Cómo se entra. Si no hay un acceso guardado que se pueda usar, «saved» también pide la contraseña.
+  const [mode, setMode] = useState<'saved' | 'password' | 'recover'>('saved')
   const [name, setName] = useState('')
   const [pass, setPass] = useState('')
   const [pass2, setPass2] = useState('')
@@ -70,7 +71,6 @@ export function VaultGate({
   // undefined: todavía se está consultando. null: no se pudo consultar.
   const [access, setAccess] = useState<Awaited<ReturnType<EscribaApi['vault']['access']>> | null>()
   const [remember, setRemember] = useState(false)
-  const [usePassword, setUsePassword] = useState(false)
   useEffect(() => {
     let active = true
     setAccess(undefined)
@@ -97,8 +97,12 @@ export function VaultGate({
         throw new Error('No se pudo quitar el acceso guardado.')
       }
       setAccess({ ...access, saved: false })
-      setUsePassword(false)
     })
+  }
+  function switchTo(next: typeof mode) {
+    setMode(next)
+    setError('')
+    setPass('')
   }
   const needsConsent = !!access?.saved && !access.followsDevice
   const option = access && (access.supported || access.saved) && <div>
@@ -107,7 +111,7 @@ export function VaultGate({
         onChange={event => toggleRemember(event.target.checked)} />
       <span>Recordar contraseña</span>
     </label>
-    {remember && (!access.saved || usePassword || !access.available) && <small>
+    {remember && (!access.saved || mode === 'password' || !access.available) && <small>
       La bóveda quedará abierta mientras el equipo esté desbloqueado. Quien lo use podrá entrar.
     </small>}
   </div>
@@ -190,7 +194,7 @@ export function VaultGate({
         </button>
       </form>
     )
-    if (recovering) return (
+    if (mode === 'recover') return (
       <form onSubmit={handleRecover} className="escriba-stack">
         <h1>Recuperar acceso</h1>
         <Field label="Código de recuperación" className="escriba-mono" autoFocus spellCheck={false} autoComplete="off"
@@ -212,14 +216,14 @@ export function VaultGate({
         <button
           type="button"
           className="escriba-link"
-          onClick={() => { setRecovering(false); setError(''); setPass('') }}
+          onClick={() => switchTo('password')}
         >
           Volver
         </button>
       </form>
     )
     if (access === undefined) return <p className="escriba-muted" role="status">Comprobando el acceso…</p>
-    if (access?.saved && access.available && !usePassword) {
+    if (access?.saved && access.available && mode === 'saved') {
       const openLabel = needsConsent ? 'Abrir y recordar en este equipo' : 'Desbloquear'
       return (
         <div className="escriba-stack">
@@ -238,7 +242,7 @@ export function VaultGate({
           {needsConsent && <button type="button" className="escriba-link" disabled={busy}
             onClick={() => useDevice(false)}>Abrir solo esta vez</button>}
           <button type="button" className="escriba-link" disabled={busy}
-            onClick={() => { setError(''); setUsePassword(true) }}>Usar contraseña de Escriba</button>
+            onClick={() => switchTo('password')}>Usar contraseña de Escriba</button>
         </div>
       )
     }
@@ -266,12 +270,12 @@ export function VaultGate({
           {busy ? 'Verificando…' : 'Desbloquear'}
         </button>
         {access?.saved && access.available && <button type="button" className="escriba-link" disabled={busy}
-          onClick={() => { setError(''); setPass(''); setUsePassword(false) }}>Volver al acceso guardado</button>}
+          onClick={() => switchTo('saved')}>Volver al acceso guardado</button>}
         <button
           type="button"
           className="escriba-link"
           disabled={busy}
-          onClick={() => { setRecovering(true); setError(''); setPass('') }}
+          onClick={() => switchTo('recover')}
         >
           Usar el código de recuperación
         </button>
