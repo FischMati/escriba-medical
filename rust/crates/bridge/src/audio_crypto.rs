@@ -149,13 +149,12 @@ pub fn encrypt_bytes_to_file(
     Ok(plain_size)
 }
 
-/// Cifra `plain_path` a `enc_path` (atómico) y borra el archivo plano si `remove_plain` es `true`.
+/// Cifra `plain_path` a `enc_path` (atómico).
 pub fn encrypt_file(
     master_audio_key: &SecretKey,
     plain_path: &Path,
     enc_path: &Path,
     ext: &str,
-    remove_plain: bool,
 ) -> Result<u64, String> {
     if let Some(parent) = enc_path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -214,9 +213,6 @@ pub fn encrypt_file(
         let _ = fs::remove_file(&tmp);
         e.to_string()
     })?;
-    if remove_plain {
-        let _ = fs::remove_file(plain_path);
-    }
     Ok(plain_size)
 }
 
@@ -320,9 +316,8 @@ mod tests {
         let original: Vec<u8> = (0..(150 * 1024)).map(|i| (i % 251) as u8).collect();
         fs::write(&plain_path, &original).unwrap();
 
-        let sz = encrypt_file(&key, &plain_path, &enc_path, "wav", true).unwrap();
+        let sz = encrypt_file(&key, &plain_path, &enc_path, "wav").unwrap();
         assert_eq!(sz, original.len() as u64);
-        assert!(!plain_path.exists());
 
         let meta = read_header(&enc_path).unwrap();
         assert_eq!(meta.plain_size, original.len() as u64);

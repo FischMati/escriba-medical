@@ -159,20 +159,6 @@ impl From<Segment> for DivisionSegmentDto {
     }
 }
 
-fn division_segments(v: &UnlockedVault, id: &Uuid) -> Result<Vec<DivisionSegmentDto>, String> {
-    Ok(v.segments(id)?.into_iter().map(Into::into).collect())
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SplitResultDto {
-    pub child_id: Uuid,
-    pub child_title: String,
-    pub child_started_at: i64,
-    pub parent_segments: Vec<DivisionSegmentDto>,
-    pub child_segments: Vec<DivisionSegmentDto>,
-}
-
 pub fn get_settings() -> Result<SyncSettings, String> {
     with_vault(|s| settings(&s.vault))
 }
@@ -553,23 +539,16 @@ pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<Div
             },
             resumes: m.division.resumes.iter().map(|(&seq, r)| (seq, r.pause_ms())).collect(),
             pending_split_request: s.vault.split_request_view(&uid)?,
-            segments: if metadata_only { Vec::new() } else { division_segments(&s.vault, &uid)? },
+            segments: if metadata_only { Vec::new() } else {
+                s.vault.segments(&uid)?.into_iter().map(Into::into).collect()
+            },
         }))
     })
 }
 
-pub fn division_split(meeting_id: &str, seq: u32) -> Result<SplitResultDto, String> {
+pub fn division_split(meeting_id: &str, seq: u32) -> Result<String, String> {
     let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido")?;
-    with_vault(|s| {
-        let child = s.vault.meeting(&s.vault.split_meeting(&uid, seq)?)?;
-        Ok(SplitResultDto {
-            child_id: child.id,
-            child_title: child.title,
-            child_started_at: child.started_at.unwrap_or(child.created_at),
-            parent_segments: division_segments(&s.vault, &uid)?,
-            child_segments: division_segments(&s.vault, &child.id)?,
-        })
-    })
+    with_vault(|s| Ok(s.vault.split_meeting(&uid, seq)?.to_string()))
 }
 
 pub fn division_request_split(meeting_id: &str, seq: u32) -> Result<bool, String> {

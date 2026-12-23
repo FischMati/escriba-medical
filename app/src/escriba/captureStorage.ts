@@ -105,7 +105,7 @@ export function createCaptureStorage(o: StorageOptions) {
 
   async function sealFile(plain: string, enc: string, ext: string) {
     const size = regular(plain).size
-    const written = await bridge().encryptAudioFile(plain, enc, ext, false)
+    const written = await bridge().encryptAudioFile(plain, enc, ext)
     if (written !== size || regular(plain).size !== size || !regular(enc).size) throw new Error('La pista cambió durante el cifrado.')
     rmSync(plain)
   }

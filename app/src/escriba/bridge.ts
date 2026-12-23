@@ -68,7 +68,6 @@ export type VaultStatusInfo = {
   exists: boolean
   unlocked: boolean
   hasLegacy: boolean
-  legacyPath?: string | null
   displayName?: string | null
   identityFingerprint?: string | null
 }
@@ -173,16 +172,8 @@ export type DivisionInfoDto = {
   segments: DivisionSegmentDto[]
 }
 
-export type SplitResultDto = {
-  childId: string
-  childTitle: string
-  childStartedAt: number
-  parentSegments: DivisionSegmentDto[]
-  childSegments: DivisionSegmentDto[]
-}
-
 export type EscribaNativeBridge = {
-  SqlCipherDb: new (path: string, keyHex?: string | null, readOnly?: boolean) => NativeSqlCipherDb
+  SqlCipherDb: new (path: string, keyHex: string, readOnly?: boolean) => NativeSqlCipherDb
   qwen3AsrLoad(opts: Qwen3LoadOpts): Promise<Qwen3ReadyInfo>
   qwen3AsrTranscribe(opts: Qwen3TranscribeOpts): Promise<Qwen3TranscriptResult>
   qwen3AsrUnload(): Promise<boolean>
@@ -204,7 +195,7 @@ export type EscribaNativeBridge = {
   vaultExportLegacySessions(ids?: string[], transcriptOnly?: boolean): LegacyMeetingExport[]
   vaultDeleteLocalData(meetingId: string, audioOnly: boolean): void
   vaultExportLegacyAudioEnc(meetingId: string, destEncPath: string): Promise<boolean>
-  encryptAudioFile(plainPath: string, encPath: string, ext: string, removePlain?: boolean): Promise<number>
+  encryptAudioFile(plainPath: string, encPath: string, ext: string): Promise<number>
   audioEncMeta(encPath: string): AudioEncMeta
   decryptAudioRange(encPath: string, start: number, end: number): Buffer
   decryptAudioToFile(encPath: string, destPath: string): Promise<AudioEncMeta>
@@ -247,7 +238,8 @@ export type EscribaNativeBridge = {
     completeTranscript?: boolean,
   ): boolean
   divisionInfo(meetingId: string, metadataOnly?: boolean): DivisionInfoDto | null
-  divisionSplit(meetingId: string, seq: number): SplitResultDto
+  /** La sesión nueva, con lo que sigue a `seq`. */
+  divisionSplit(meetingId: string, seq: number): string
   divisionResumed(meetingId: string, closed: number | null, startMs: number): void
   divisionRequestSplit(meetingId: string, seq: number): boolean
   divisionDismissSplit(meetingId: string, seq: number): boolean

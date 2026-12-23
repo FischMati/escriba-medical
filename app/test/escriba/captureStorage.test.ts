@@ -142,9 +142,9 @@ it('retains both inputs if encryption of the second joined track fails, and retr
   let fail = true
   const audio = storage({ bridge: {
     decryptAudioToFile: bridge.decryptAudioToFile,
-    encryptAudioFile: async (file, target, ext, remove) => {
+    encryptAudioFile: async (file, target, ext) => {
       if (fail && basename(dirname(target)) === '.escriba-joining' && basename(target) === 'them.wav.enc') throw new Error('disk full')
-      return bridge.encryptAudioFile(file, target, ext, remove)
+      return bridge.encryptAudioFile(file, target, ext)
     },
   } })
   await expect(audio.join(dir)).rejects.toThrow('disk full')
@@ -313,9 +313,9 @@ it('fails closed on an incomplete input without stranding the unaffected track o
   const helper = vi.fn()
   const broken = storage({ join: helper, bridge: {
     decryptAudioToFile: bridge.decryptAudioToFile,
-    encryptAudioFile: async (file, target, ext, remove) => {
+    encryptAudioFile: async (file, target, ext) => {
       if (basename(file) === 'me.wav') throw new Error('bad input')
-      return bridge.encryptAudioFile(file, target, ext, remove)
+      return bridge.encryptAudioFile(file, target, ext)
     },
   } })
   const live = broken.writerDir(dir)

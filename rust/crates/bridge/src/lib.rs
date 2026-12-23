@@ -262,17 +262,9 @@ pub async fn vault_export_legacy_audio_enc(meeting_id: String, dest_enc_path: St
 }
 
 #[napi]
-pub async fn encrypt_audio_file(
-    plain_path: String,
-    enc_path: String,
-    ext: String,
-    remove_plain: Option<bool>,
-) -> Result<f64> {
+pub async fn encrypt_audio_file(plain_path: String, enc_path: String, ext: String) -> Result<f64> {
     let key = vault_state::audio_master_key().map_err(err)?;
-    let size = blocking(move || {
-        audio_crypto::encrypt_file(&key, Path::new(&plain_path), Path::new(&enc_path), &ext, remove_plain.unwrap_or(true))
-    })
-    .await?;
+    let size = blocking(move || audio_crypto::encrypt_file(&key, Path::new(&plain_path), Path::new(&enc_path), &ext)).await?;
     Ok(size as f64)
 }
 
@@ -510,8 +502,8 @@ pub fn division_info(meeting_id: String, metadata_only: Option<bool>) -> Result<
 }
 
 #[napi]
-pub fn division_split(meeting_id: String, seq: u32) -> Result<Value> {
-    to_json(sync_bridge::division_split(&meeting_id, seq))
+pub fn division_split(meeting_id: String, seq: u32) -> Result<String> {
+    sync_bridge::division_split(&meeting_id, seq).map_err(err)
 }
 
 /// Se sigue grabando una sesión que terminó en `closed` (ninguno: se había cortado). Lo nuevo empieza en `start_ms` de su audio.

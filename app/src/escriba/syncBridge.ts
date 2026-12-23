@@ -418,7 +418,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps) {
   ipcMain.handle('escriba:sync:status', () => lastSyncStatus)
   ipcMain.handle('escriba:sync:now', () => syncNow())
   ipcMain.handle('escriba:sync:settings', () => {
-    if (!deps.isVaultActive()) return { syncEnabled: false, relayUrl: 'https://escriba-relay.escriba-relay-cf.workers.dev' }
+    if (!deps.isVaultActive()) return { syncEnabled: false, relayUrl: '' }
     return loadEscribaBridge().syncGetSettings()
   })
   ipcMain.handle('escriba:sync:set-settings', (_e, { syncEnabled, relayUrl }: { syncEnabled?: boolean; relayUrl?: string }) => {
@@ -640,7 +640,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps) {
       prepareEdits(id)
       if (!timeline(id)?.segments.some(row => row.boundary === seq)) throw new Error('Elegí otro punto de corte. Las voces se superponen.')
     }
-    const childId = previous?.child ?? bridge.divisionSplit(id, seq).childId
+    const childId = previous?.child ?? bridge.divisionSplit(id, seq)
     await reconcileVaultIntoStore(deps.store, deps.meetingsDir(), bridge, {
       affectedIds: new Set([id, childId]), ownSplitIds: new Set([id]), plans, summarize: deps.summarize,
     })

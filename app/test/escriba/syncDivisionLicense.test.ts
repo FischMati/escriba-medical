@@ -141,7 +141,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
     expect(prompt).toContain('## Next steps')
   })
 
-  it('refleja sesiones en vault.db, divide sesiones con firma Ed25519 y proyecta en yogurt.db cifrada sin cambiar su schema', async () => {
+  it('refleja sesiones en vault.db y las divide con firma Ed25519', async () => {
     const bridge = loadEscribaBridge()
     const dir = tempDir('escriba-div-')
     await bridge.vaultCreate(dir, 'Mati', 'clave-super-segura-2026')
@@ -167,7 +167,6 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
         attendees: [],
         state: 'done',
       })
-      store.setNotes(m.id, { mine: 'Nota manual del padre', enhanced: '## Resumen previo' })
       store.addSegments([
         { meetingId: m.id, track: 'me', startMs: 0, endMs: 4000, text: 'Primera parte inicio', speaker: 'me' },
         { meetingId: m.id, track: 'them', startMs: 5000, endMs: 9000, text: 'Primera parte cierre', speaker: 'Lucía' },
@@ -208,45 +207,10 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       expect(bridge.divisionInfo(m.id)?.dismissed).toContain(2)
 
       // Dividir en seq=2 (tercer fragmento).
-      const split = bridge.divisionSplit(m.id, 2)
-      expect(split.childId).toBeTruthy()
-      expect(split.parentSegments.map((s) => s.text)).toEqual(['Primera parte inicio', 'Primera parte cierre'])
-      expect(split.childSegments.map((s) => s.text)).toEqual(['Segunda sesión inicio', 'Segunda sesión cierre'])
-
-      // Proyección en yogurt.db cifrada conservando las notas del padre.
-      const oldSegs = store.segments(m.id, { hidden: true })
-      store.deleteSegments(oldSegs.map((s) => s.id))
-      store.addSegments(
-        split.parentSegments.map((s) => ({
-          meetingId: m.id,
-          track: s.speaker === 'me' ? 'me' : 'them',
-          startMs: s.startMs,
-          endMs: s.endMs,
-          text: s.text,
-          speaker: s.speaker,
-        })),
-      )
-      store.db
-        .prepare(
-          `INSERT INTO meetings (id, title, started_at, ended_at, event_id, app, attendees, state, language, title_source, source)
-           VALUES (?, ?, ?, ?, NULL, ?, '[]', 'done', 'spanish', 'user', 'escriba-split')`,
-        )
-        .run(split.childId, split.childTitle, split.childStartedAt, m.endedAt, m.app)
-      store.addSegments(
-        split.childSegments.map((s) => ({
-          meetingId: split.childId,
-          track: s.speaker === 'me' ? 'me' : 'them',
-          startMs: s.startMs,
-          endMs: s.endMs,
-          text: s.text,
-          speaker: s.speaker,
-        })),
-      )
-
-      expect(store.notes(m.id).mine).toBe('Nota manual del padre')
-      expect(store.segments(m.id).map((s) => s.text)).toEqual(['Primera parte inicio', 'Primera parte cierre'])
-      expect(store.meeting(split.childId)?.source).toBe('escriba-split')
-      expect(store.segments(split.childId).map((s) => s.text)).toEqual(['Segunda sesión inicio', 'Segunda sesión cierre'])
+      const child = bridge.divisionSplit(m.id, 2)
+      const texts = (id: string) => bridge.divisionInfo(id)!.segments.map((s) => s.text)
+      expect(texts(m.id)).toEqual(['Primera parte inicio', 'Primera parte cierre'])
+      expect(texts(child)).toEqual(['Segunda sesión inicio', 'Segunda sesión cierre'])
 
       // Sesiones privadas no compartidas devuelven false en syncUpdateSharedMeeting (no encolan nada).
       const priv = store.createMeeting({ title: 'Privada', startedAt, endedAt: startedAt + 5000, eventId: null, app: null, attendees: [], state: 'done' })

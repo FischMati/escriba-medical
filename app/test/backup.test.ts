@@ -41,7 +41,9 @@ async function recordingFixture(store: Store, dir: string, files: Record<string,
   for (const [name, content] of Object.entries(files)) {
     const file = join(dir, name)
     writeFileSync(file, content)
-    if (bridge) await bridge.encryptAudioFile(file, file + '.enc', name.split('.').at(-1)!, true)
+    if (!bridge) continue
+    await bridge.encryptAudioFile(file, file + '.enc', name.split('.').at(-1)!)
+    rmSync(file)
   }
   return {
     encrypted,

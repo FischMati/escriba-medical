@@ -69,7 +69,6 @@ export function createVaultGate(
         exists: true,
         unlocked: true,
         hasLegacy: false,
-        legacyPath: null,
         displayName: 'Escriba',
         identityFingerprint: null,
         gateBypassed: true,

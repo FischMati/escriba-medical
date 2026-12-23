@@ -5,7 +5,6 @@ export const MARK =
   'M50 14a4 4 0 0 1 4 4v64a4 4 0 0 1-8 0V18a4 4 0 0 1 4-4z' +
   'M66 29a4 4 0 0 1 4 4v34a4 4 0 0 1-8 0V33a4 4 0 0 1 4-4z' +
   'M82 41a4 4 0 0 1 4 4v10a4 4 0 0 1-8 0V45a4 4 0 0 1 4-4z'
-export const WORD = ''
 
 /** Ya centrada en el lienzo 100×100 (compartido por BootScreen, MacLaunch y DownloadBlob). */
 export const MARK_FIT = ''
