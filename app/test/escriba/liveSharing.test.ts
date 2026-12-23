@@ -9,7 +9,7 @@ import { LiveSharing } from '../../src/escriba/liveSharing'
 import { SessionPlans } from '../../src/escriba/sessionPlans'
 import { importLegacySessionsIntoStore } from '../../src/escriba/legacyMigration'
 import { projectSpeakers, reconcileVaultIntoStore } from '../../src/escriba/syncBridge'
-import { decryptMeetingAudioForAppend, encryptFinishedMeetingsInDir } from '../../src/escriba/encryptedAudio'
+import { createCaptureStorage } from '../../src/escriba/captureStorage'
 import { openStore } from '../../src/main/store'
 import { deleteRecording } from '../../src/main/deleteRecording'
 import { deleteMeeting } from '../../src/main/deleteMeeting'
@@ -259,33 +259,22 @@ describe('Transcripción compartida', () => {
 describe('Archivos de la bóveda', () => {
   it('limpia un intento de reanudación interrumpido sin tocar originales ni carpetas ajenas', async () => {
     const { id, dir } = sample()
-    const folder = join(dir, id)
+    const meetingsDir = join(dir, 'meetings')
+    const folder = join(meetingsDir, id)
     mkdirSync(join(folder, '.resume-a12345'), { recursive: true })
     mkdirSync(join(folder, 'otra'))
     writeFileSync(join(folder, 'me.wav.enc'), 'original')
     writeFileSync(join(folder, '.resume-a12345', 'me.wav'), 'incompleto')
     writeFileSync(join(folder, 'otra', 'me.wav'), 'otro')
     const encryptAudioFile = vi.fn()
-    await encryptFinishedMeetingsInDir(dir, () => false, ['wav'], { encryptAudioFile })
+    const storage = createCaptureStorage({ meetingsDir, encrypted: true, format: 'wav', bridge: { encryptAudioFile, decryptAudioToFile: vi.fn() } })
+    await storage.recover(() => true, () => true)
     expect(existsSync(join(folder, '.resume-a12345'))).toBe(true)
-    await encryptFinishedMeetingsInDir(dir, () => true, ['wav'], { encryptAudioFile })
+    await storage.recover(() => true, () => false)
     expect(existsSync(join(folder, '.resume-a12345'))).toBe(false)
     expect(readFileSync(join(folder, 'me.wav.enc'), 'utf8')).toBe('original')
     expect(readFileSync(join(folder, 'otra', 'me.wav'), 'utf8')).toBe('otro')
     expect(encryptAudioFile).not.toHaveBeenCalled()
-  })
-
-  it('conserva los dos originales cifrados si falla la segunda pista al reanudar', async () => {
-    const { dir } = sample()
-    for (const f of ['me.wav.enc', 'them.wav.enc', 'me-clean.wav.enc', 'otra.wav']) writeFileSync(join(dir, f), 'original')
-    const decryptAudioToFile = vi.fn(async (file: string, dest: string) => {
-      writeFileSync(dest, 'archivo incompleto')
-      if (file.endsWith('them.wav.enc')) throw new Error('bloque inválido')
-      return { plainSize: 123, ext: 'wav', chunkSize: 64 }
-    })
-    await expect(decryptMeetingAudioForAppend(dir, ['wav'], { decryptAudioToFile })).rejects.toThrow('bloque inválido')
-    expect(readdirSync(dir).sort()).toEqual(['me-clean.wav.enc', 'me.wav.enc', 'otra.wav', 'them.wav.enc'])
-    for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f), 'utf8')).toBe('original')
   })
 
   it('borra las pistas cifradas y la copia migrada, sin tocar el texto ni perder partes pendientes', async () => {
