@@ -19,9 +19,8 @@ function syncLabel(sync?: EscribaSyncStatus | null) {
 export function ContactsPage() {
   const syncStatus = useContext(MedicalContext)?.sync
   const start = useSessionStart()
-  const [loaded, setLoaded] = useState(false)
   const [query, setQuery] = useState('')
-  const [contacts, setContacts] = useState<EscribaContact[]>([])
+  const [contacts, setContacts] = useState<EscribaContact[]>()
   const [invites, setInvites] = useState<EscribaInvite[]>([])
   const [flow, setFlow] = useState<Flow | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -40,7 +39,6 @@ export function ContactsPage() {
       setRelayUrl(st.relayUrl)
       setSyncEnabled(st.syncEnabled)
       const [c, i] = await Promise.all([window.escriba.contacts.list(), window.escriba.contacts.invitesList()])
-      setLoaded(true)
       setContacts(c)
       setInvites(i)
     } catch (err) {
@@ -57,8 +55,8 @@ export function ContactsPage() {
     await action()
     await load()
   })
-  const searchable = contacts.length > 5
-  const shown = searchable ? contacts.filter(c => c.displayName.toLowerCase().includes(query.toLowerCase())) : contacts
+  const searchable = !!contacts && contacts.length > 5
+  const shown = searchable ? contacts.filter(c => c.displayName.toLowerCase().includes(query.toLowerCase())) : contacts ?? []
 
   return (
     <div className="native-home no-agenda"><div className="native-library medical-directory" data-testid="escriba-contacts-page">
@@ -176,8 +174,8 @@ export function ContactsPage() {
           )}
 
           <div className="directory-list">
-            {!loaded && !error && <p role="status">Cargando contactos…</p>}
-            {loaded && contacts.length === 0 && <div className="directory-empty">
+            {!contacts && !error && <p role="status">Cargando contactos…</p>}
+            {contacts?.length === 0 && <div className="directory-empty">
               <Users size={27} /><h3>Todavía no vinculaste contactos</h3>
               <p>En Agregar contacto podés crear una invitación o ingresar el código que recibiste.</p>
             </div>}
