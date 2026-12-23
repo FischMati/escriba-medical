@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     division::{Cut, DivisionState, Origin, SharedSplit},
-    speakers::{SpeakerNotes, Turn, voice_aliases},
+    speakers::{PROVISIONAL, SpeakerNotes, Turn, VoiceProfile, voice_aliases, voice_number},
 };
 
 /// Las dos líneas que separa `first`, si queda texto de los dos lados.
@@ -318,26 +318,7 @@ impl UnlockedVault {
         // después de borrar la primera o de olvidar el sobre de transporte.
         if self.is_mine(&source) {
             self.split_audio(&source.id, &child.id, offset)?;
-            let profiles = self.voice_profiles(&source.id)?;
-            if !profiles.is_empty() {
-                let mut used = BTreeSet::new();
-                for segment in moved {
-                    if let Some(label) = segment.speaker.as_deref() {
-                        let base = label.strip_suffix(crate::speakers::PROVISIONAL).unwrap_or(label);
-                        if let Some(n) = crate::speakers::voice_number(base) {
-                            used.insert(n);
-                        }
-                    }
-                }
-                let child_profiles: Vec<_> = if used.is_empty() {
-                    profiles
-                } else {
-                    profiles.into_iter().filter(|p| used.contains(&p.number)).collect()
-                };
-                if !child_profiles.is_empty() {
-                    self.put("voice-profiles", &child.id.to_string(), &child_profiles)?;
-                }
-            }
+            self.split_voice_profiles(&source.id, &child.id, moved)?;
             split.origin_signature = self
                 .identity
                 .sign(&child.division.origin_certificate(&child.id));
@@ -348,22 +329,7 @@ impl UnlockedVault {
             .clone_from(&split.origin_signature);
         child.division.verify_origins(&child.id, &child.owner)?;
 
-        let in_tail = |seq: u32| (cut.first..=cut.last).contains(&seq);
-        let rebased = |r: &Resume| Resume { at_ms: r.at_ms.map(|at| at.saturating_sub(offset)), ..r.clone() };
-        source.division.resumes.retain(|&seq, resume| {
-            if in_tail(seq) && seq != cut.first {
-                child.division.resumes.insert(seq, rebased(resume));
-            }
-            !in_tail(seq)
-        });
-        let after = source.division.pauses.partition_point(|r| r.at_ms <= Some(offset));
-        child.division.pauses = source.division.pauses.split_off(after).iter().map(rebased).collect();
-        source.division.dismissed.retain(|&seq| {
-            if in_tail(seq) {
-                child.division.dismissed.insert(seq);
-            }
-            !in_tail(seq)
-        });
+        source.division.hand_over(&cut, &mut child.division);
         // Un hueco que cruza el corte se reparte en las dos escalas de tiempo.
         for gap in &source.input_gaps {
             if gap.end_ms > offset {
@@ -377,43 +343,7 @@ impl UnlockedVault {
             g.end_ms = g.end_ms.min(offset);
             g.start_ms < g.end_ms
         });
-        let notes = self.speaker_notes(&source.id)?;
-        for (&seq, name) in notes.call_names.range(cut.first..=cut.last) {
-            self.store_call_name(&child.id, &key, seq, name)?;
-        }
-        self.conn.execute(
-            "DELETE FROM call_names WHERE meeting_id=?1 AND seq BETWEEN ?2 AND ?3",
-            params![source.id.to_string(), cut.first, cut.last],
-        )?;
-        let aliases = voice_aliases(
-            segments[..present]
-                .iter()
-                .filter_map(|s| s.speaker.as_deref()),
-        );
-        let left: Vec<_> = segments[..first]
-            .iter()
-            .chain(&segments[present..])
-            .collect();
-        let right: Vec<_> = moved.iter().collect();
-        let mut left_notes = partition_notes(&notes, &aliases, &left);
-        let mut right_notes = partition_notes(&notes, &aliases, &right);
-        // Closing a later recording may precede delivery of its last lines.
-        (right_notes.hidden, left_notes.hidden) = notes.hidden.iter().copied().partition(|&seq| in_tail(seq));
-        // Un nombre guardado a mano puede no tener aún un turno asignado.
-        for (voice, name) in &notes.names {
-            if !right_notes.names.contains_key(voice) {
-                left_notes.names.insert(voice.clone(), name.clone());
-            }
-        }
-        let changed = left_notes.names != notes.names || left_notes.turns != notes.turns;
-        if !changed {
-            left_notes.revision = notes.revision;
-            left_notes.updated_at = notes.updated_at;
-        }
-        if changed || left_notes.hidden != notes.hidden {
-            self.store_speaker_notes(&source.id, &self.meeting_key(&source.id)?, &left_notes)?;
-        }
-        self.store_speaker_notes(&child.id, &key, &right_notes)?;
+        self.split_notes(&source.id, &cut, &key, &segments)?;
         self.conn.execute(
             "DELETE FROM segments WHERE meeting_id=?1 AND seq BETWEEN ?2 AND ?3",
             params![source.id.to_string(), cut.first, cut.last],
@@ -428,6 +358,55 @@ impl UnlockedVault {
         }
         self.save_meeting(&source)?;
         self.save_meeting(&child)
+    }
+
+    /// Los perfiles que guardaron versiones anteriores: la sesión nueva se lleva los de las voces que hablan en ella.
+    fn split_voice_profiles(&self, source: &Uuid, child: &Uuid, moved: &[Segment]) -> Result<()> {
+        let mut profiles: Vec<VoiceProfile> = self.get("voice-profiles", &source.to_string())?.unwrap_or_default();
+        let used: BTreeSet<_> = moved
+            .iter()
+            .filter_map(|s| s.speaker.as_deref())
+            .filter_map(|label| voice_number(label.strip_suffix(PROVISIONAL).unwrap_or(label)))
+            .collect();
+        profiles.retain(|p| used.is_empty() || used.contains(&p.number));
+        if !profiles.is_empty() {
+            self.put("voice-profiles", &child.to_string(), &profiles)?;
+        }
+        Ok(())
+    }
+
+    /// Cada lado se queda con los nombres, las correcciones de voces y los ecos ocultos de sus líneas.
+    fn split_notes(&self, source: &Uuid, cut: &Cut, child_key: &SecretKey, segments: &[Segment]) -> Result<()> {
+        let notes = self.speaker_notes(source)?;
+        for (&seq, name) in notes.call_names.range(cut.first..=cut.last) {
+            self.store_call_name(&cut.child, child_key, seq, name)?;
+        }
+        self.conn.execute(
+            "DELETE FROM call_names WHERE meeting_id=?1 AND seq BETWEEN ?2 AND ?3",
+            params![source.to_string(), cut.first, cut.last],
+        )?;
+        let known = segments.iter().filter(|s| s.seq <= cut.last);
+        let aliases = voice_aliases(known.filter_map(|s| s.speaker.as_deref()));
+        let (right, left): (Vec<_>, Vec<_>) = segments.iter().partition(|s| cut.took(s.seq));
+        let mut left_notes = partition_notes(&notes, &aliases, &left);
+        let mut right_notes = partition_notes(&notes, &aliases, &right);
+        // Closing a later recording may precede delivery of its last lines.
+        (right_notes.hidden, left_notes.hidden) = notes.hidden.iter().copied().partition(|&seq| cut.took(seq));
+        // Un nombre guardado a mano puede no tener aún un turno asignado.
+        for (voice, name) in &notes.names {
+            if !right_notes.names.contains_key(voice) {
+                left_notes.names.insert(voice.clone(), name.clone());
+            }
+        }
+        let changed = left_notes.names != notes.names || left_notes.turns != notes.turns;
+        if !changed {
+            left_notes.revision = notes.revision;
+            left_notes.updated_at = notes.updated_at;
+        }
+        if changed || left_notes.hidden != notes.hidden {
+            self.store_speaker_notes(source, &self.meeting_key(source)?, &left_notes)?;
+        }
+        self.store_speaker_notes(&cut.child, child_key, &right_notes)
     }
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::speakers::{SegmentAssignment, SpeakerEdit, SpeakerNotes, Turn, VoiceProfile, nameable_group};
+use crate::speakers::{SegmentAssignment, SpeakerEdit, SpeakerNotes, Turn, nameable_group};
 
 /// Los nombres que alguien puso a las voces: sin espacios de más y sin los que quedaron vacíos.
 fn clean_voice_names(names: BTreeMap<String, String>) -> Result<BTreeMap<String, String>> {
@@ -17,13 +17,6 @@ fn clean_voice_names(names: BTreeMap<String, String>) -> Result<BTreeMap<String,
 }
 
 impl UnlockedVault {
-    pub fn voice_profiles(&self, id: &Uuid) -> Result<Vec<VoiceProfile>> {
-        if !self.is_mine(&self.meeting(id)?) {
-            return Ok(Vec::new());
-        }
-        Ok(self.get("voice-profiles", &id.to_string())?.unwrap_or_default())
-    }
-
     // Visibility updates don't need to decrypt every per-segment call label.
     fn stored_notes(&self, id: &Uuid) -> Result<SpeakerNotes> {
         let body: Option<Vec<u8>> = self

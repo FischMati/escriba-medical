@@ -37,6 +37,12 @@ pub struct Cut {
     pub to: Option<u64>,
 }
 
+impl Cut {
+    pub(crate) fn took(&self, seq: u32) -> bool {
+        (self.first..=self.last).contains(&seq)
+    }
+}
+
 /// Coordenadas originales de las firmas. Sólo el corte autenticado de una sesión
 /// puede crear estos rangos. Los segmentos nuevos se firman en la sesión actual.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -127,7 +133,26 @@ impl DivisionState {
     }
 
     pub(crate) fn was_moved(&self, seq: u32) -> bool {
-        self.cuts.iter().any(|c| (c.first..=c.last).contains(&seq))
+        self.cuts.iter().any(|c| c.took(seq))
+    }
+
+    /// Las pausas y lo descartado del tramo que se lleva el corte pasan a la sesión nueva, con su reloj.
+    pub(crate) fn hand_over(&mut self, cut: &Cut, child: &mut DivisionState) {
+        let rebased = |r: &Resume| Resume { at_ms: r.at_ms.map(|at| at.saturating_sub(cut.offset)), ..r.clone() };
+        self.resumes.retain(|&seq, resume| {
+            if cut.took(seq) && seq != cut.first {
+                child.resumes.insert(seq, rebased(resume));
+            }
+            !cut.took(seq)
+        });
+        let after = self.pauses.partition_point(|r| r.at_ms <= Some(cut.offset));
+        child.pauses = self.pauses.split_off(after).iter().map(rebased).collect();
+        self.dismissed.retain(|&seq| {
+            if cut.took(seq) {
+                child.dismissed.insert(seq);
+            }
+            !cut.took(seq)
+        });
     }
 
     /// Los números que se llevó un corte, o que se firmaron en otra sesión, no se vuelven a usar.

@@ -1300,104 +1300,19 @@ impl UnlockedVault {
     }
 
     fn apply(&self, sender: identity::PublicIdentity, body: Body) -> Result<Incoming> {
-        if let Body::PairRequest {
-            invite_id,
-            proof,
-            display_name,
-            relay_url,
-        } = body
-        {
-            let inv: InviteRecord = self
-                .get("invite", &invite_id)?
-                .ok_or(Error::Forbidden("invitación inexistente o ya usada"))?;
-            let secrets = InviteSecrets::from_code(&inv.code)?;
-            if !crypto::ct_eq(&secrets.proof_for(&sender), &proof) {
-                return Err(Error::Forbidden("prueba de invitación inválida"));
-            }
-            if !valid_relay_url(&relay_url) {
-                return Err(Error::Format("URL de relay inválida".into()));
-            }
-            let contact = match self.contact_by_sign_pk(&sender.sign_pk)? {
-                Some(mut c) => {
-                    c.status = ContactStatus::Active;
-                    c.relay_url = relay_url;
-                    c
-                }
-                None => Contact {
-                    id: Uuid::new_v4(),
-                    display_name: inv.label.clone().unwrap_or_else(|| clean_name(&display_name)),
-                    identity: sender,
-                    relay_url,
-                    status: ContactStatus::Active,
-                    verified: false,
-                    paired_at: now_ms(),
-                },
-            };
-            if inv.label.is_some() && inv.label.as_ref() == Some(&contact.display_name) {
-                self.put("contact-alias", &contact.id.to_string(), &true)?;
-            }
-            self.save_contact(&contact)?;
-            self.delete("invite", &invite_id)?;
-            self.queue(
-                &contact,
-                Body::PairAccept {
-                    display_name: self.profile.display_name.clone(),
-                },
-            )?;
-            return Ok(Incoming::Paired {
-                contact,
-                invite_id,
-                delete_token: secrets.delete_token.clone(),
-            });
+        if let Body::PairRequest { invite_id, proof, display_name, relay_url } = body {
+            return self.receive_pair_request(sender, invite_id, &proof, &display_name, relay_url);
         }
-
-        let mut contact = self.contact_by_sign_pk(&sender.sign_pk)?.ok_or(Error::UnknownSender)?;
+        let contact = self.contact_by_sign_pk(&sender.sign_pk)?.ok_or(Error::UnknownSender)?;
         if contact.identity != sender {
             return Err(Error::UnknownSender);
         }
 
         match body {
             Body::PairRequest { .. } => unreachable!(),
-            Body::PairAccept { display_name } => {
-                let id = contact.id.to_string();
-                if contact.status == ContactStatus::Pending {
-                    // El autor de una invitación puede haber cambiado de nombre mientras estaba abierta.
-                    let name = clean_name(&display_name);
-                    if !name.is_empty() && self.get::<bool>("contact-alias", &id)? != Some(true) {
-                        contact.display_name = name;
-                    }
-                    contact.status = ContactStatus::Active;
-                    self.save_contact(&contact)?;
-                    if let Some(original) = self.get::<String>("pair-name", &id)? {
-                        self.queue_profile_name(&contact, &original, &self.profile.display_name)?;
-                        self.delete("pair-name", &id)?;
-                    }
-                }
-                Ok(Incoming::PairConfirmed { contact })
-            }
+            Body::PairAccept { display_name } => self.receive_pair_accept(contact, &display_name),
             Body::ProfileName { initial, display_name, revision, request_id } => {
-                let name = clean_name(&display_name);
-                if contact.status != ContactStatus::Active || revision == 0 || name.is_empty() || name != display_name {
-                    return Err(Error::Forbidden("Cambio de nombre inválido"));
-                }
-                let id = contact.id.to_string();
-                let (previous, last) = self.get::<(String, u64)>("received-name", &id)?
-                    .unwrap_or((initial, 0));
-                if revision <= last {
-                    return Ok(Incoming::DeliveryConfirmed);
-                }
-                // Las versiones antiguas no marcaban los alias. Conservá cualquier rótulo local distinto.
-                let custom = self.get::<bool>("contact-alias", &id)? == Some(true)
-                    || contact.display_name.trim().to_lowercase() != previous.trim().to_lowercase();
-                self.put("received-name", &id, &(&name, revision))?;
-                if custom {
-                    self.put("contact-alias", &id, &true)?;
-                    return Ok(Incoming::DeliveryConfirmed);
-                }
-                contact.display_name = name;
-                self.save_contact(&contact)?;
-                self.queue(&contact, Body::ProfileNameApplied { request_id })?;
-                Ok(Incoming::ContactNameChanged { contact_id: contact.id })
+                self.receive_profile_name(contact, initial, display_name, revision, request_id)
             }
             Body::ProfileNameApplied { request_id } => {
                 let id = contact.id.to_string();
@@ -1407,36 +1322,7 @@ impl UnlockedVault {
                 }
                 Ok(Incoming::DeliveryConfirmed)
             }
-            Body::MeetingShare { meeting, mut meeting_key } => {
-                if self.is_deleted(&meeting.id)? {
-                    meeting_key.zeroize();
-                    return Err(Error::Forbidden("sesión borrada en este equipo"));
-                }
-                if self.get::<Meeting>("meeting", &meeting.id.to_string())?.is_some() {
-                    meeting_key.zeroize();
-                    return Ok(Incoming::MeetingUpdated { meeting_id: meeting.id });
-                }
-                let key = SecretKey::from_slice(&meeting_key);
-                meeting_key.zeroize();
-                self.store_meeting_key(&meeting.id, &key?)?;
-                let m = Meeting {
-                    id: meeting.id,
-                    title: clean_name(&meeting.title),
-                    created_at: meeting.created_at,
-                    started_at: meeting.started_at,
-                    ended_at: meeting.ended_at,
-                    owner: sender.sign_pk,
-                    shared_with: vec![contact.id],
-                    language: meeting.language,
-                    status: meeting.status,
-                    partial_transcript: meeting.partial_transcript,
-                    input_gaps: Vec::new(),
-                    division: Default::default(),
-                    revision: 0,
-                };
-                self.save_meeting(&m)?;
-                Ok(Incoming::MeetingShared { meeting: m, from: contact })
-            }
+            Body::MeetingShare { meeting, meeting_key } => self.receive_meeting(contact, meeting, meeting_key),
             Body::RequestPendingSplits { include_call_names, include_speakers } => {
                 self.resend_pending_splits(&contact)?;
                 self.retry_split_requests(now_ms(), Some(contact.id))?;
@@ -1470,23 +1356,7 @@ impl UnlockedVault {
                 Ok(Incoming::MeetingUpdated { meeting_id: id })
             }
             Body::RequestMeetingTitle { meeting_id, previous, title } => {
-                let mut m = self.meeting(&meeting_id)?;
-                if !self.is_mine(&m) || !m.shared_with.contains(&contact.id)
-                    || contact.status != ContactStatus::Active
-                {
-                    return Err(Error::Forbidden("La sesión no está vinculada a este contacto."));
-                }
-                let title = clean_name(&title);
-                // Nunca propagar palabras de un participante a terceros, ni
-                // pisar una edición concurrente de quien grabó.
-                if m.shared_with == [contact.id] && m.title == previous && !title.is_empty() && title != previous {
-                    m.title = title;
-                    self.save_meeting_and_notify(&mut m)?;
-                    return Ok(Incoming::TitleUpdated { meeting_id, previous });
-                }
-                // También confirmamos el título vigente si el pedido llegó tarde.
-                self.queue_meeting_update(&contact, &m)?;
-                Ok(Incoming::DeliveryConfirmed)
+                self.receive_title_request(&contact, meeting_id, previous, &title)
             }
             Body::MeetingUpdate {
                 revision,
@@ -1524,60 +1394,195 @@ impl UnlockedVault {
                 Ok(Incoming::MeetingUpdated { meeting_id })
             }
             Body::Segments { meeting_id, segments, call_names } => {
-                let call_names: BTreeMap<_, _> = call_names.into_iter().collect();
-                let m = self.received_meeting(&meeting_id)?;
-                if m.owner != sender.sign_pk {
-                    return Err(Error::Forbidden("solo el autor envía segmentos"));
-                }
-                let key = self.meeting_key(&meeting_id)?;
-                m.division.verify_origins(&meeting_id, &m.owner)?;
-                let mut count = 0;
-                for s in &segments {
-                    verify_segment(&m, s)?;
-                }
-                for s in &segments {
-                    if m.division.was_moved(s.seq) {
-                        continue;
-                    }
-                    let inserted = self.store_segment(&meeting_id, &key, s)?;
-                    if inserted {
-                        count += 1;
-                    }
-                    if let Some(name) = call_names.get(&s.seq)
-                        && !name.trim().is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control)
-                        && (inserted || self.stored_segment(&meeting_id, &key, s.seq)? == *s)
-                    {
-                        self.store_call_name(&meeting_id, &key, s.seq, name)?;
-                    }
-                }
-                Ok(Incoming::Segments { meeting_id, count })
+                self.receive_segments(&contact, meeting_id, &segments, call_names.into_iter().collect())
             }
-            Body::SpeakersUpdate {
-                meeting_id,
-                revision,
-                updated_at,
-                names,
-                turns,
-            } => self.receive_speakers_update(&contact, meeting_id, revision, updated_at, names, turns),
-            Body::SummaryShare { mut summary } => {
-                if !self.received_meeting(&summary.meeting_id)?.shared_with.contains(&contact.id) {
-                    return Err(Error::Forbidden("no participa de esa sesión"));
-                }
-                if let Some(existing) = self.get::<Summary>("summary", &summary.id.to_string())?
-                    && existing.author != sender.sign_pk
-                {
-                    return Err(Error::Forbidden("id de resumen en uso"));
-                }
-                summary.speaker_revision = None;
-                summary.author = sender.sign_pk;
-                summary.shared = true;
-                self.put("summary", &summary.id.to_string(), &summary)?;
-                Ok(Incoming::SummaryShared {
-                    meeting_id: summary.meeting_id,
-                    from: contact,
-                })
+            Body::SpeakersUpdate { meeting_id, revision, updated_at, names, turns } => {
+                self.receive_speakers_update(&contact, meeting_id, revision, updated_at, names, turns)
+            }
+            Body::SummaryShare { summary } => self.receive_summary(contact, summary),
+        }
+    }
+
+    fn receive_pair_request(
+        &self, sender: identity::PublicIdentity, invite_id: String, proof: &[u8], display_name: &str, relay_url: String,
+    ) -> Result<Incoming> {
+        let inv: InviteRecord = self
+            .get("invite", &invite_id)?
+            .ok_or(Error::Forbidden("invitación inexistente o ya usada"))?;
+        let secrets = InviteSecrets::from_code(&inv.code)?;
+        if !crypto::ct_eq(&secrets.proof_for(&sender), proof) {
+            return Err(Error::Forbidden("prueba de invitación inválida"));
+        }
+        if !valid_relay_url(&relay_url) {
+            return Err(Error::Format("URL de relay inválida".into()));
+        }
+        let contact = match self.contact_by_sign_pk(&sender.sign_pk)? {
+            Some(mut c) => {
+                c.status = ContactStatus::Active;
+                c.relay_url = relay_url;
+                c
+            }
+            None => Contact {
+                id: Uuid::new_v4(),
+                display_name: inv.label.clone().unwrap_or_else(|| clean_name(display_name)),
+                identity: sender,
+                relay_url,
+                status: ContactStatus::Active,
+                verified: false,
+                paired_at: now_ms(),
+            },
+        };
+        if inv.label.as_ref() == Some(&contact.display_name) {
+            self.put("contact-alias", &contact.id.to_string(), &true)?;
+        }
+        self.save_contact(&contact)?;
+        self.delete("invite", &invite_id)?;
+        self.queue(&contact, Body::PairAccept { display_name: self.profile.display_name.clone() })?;
+        Ok(Incoming::Paired {
+            contact,
+            invite_id,
+            delete_token: secrets.delete_token.clone(),
+        })
+    }
+
+    fn receive_pair_accept(&self, mut contact: Contact, display_name: &str) -> Result<Incoming> {
+        if contact.status == ContactStatus::Pending {
+            let id = contact.id.to_string();
+            // El autor de una invitación puede haber cambiado de nombre mientras estaba abierta.
+            let name = clean_name(display_name);
+            if !name.is_empty() && self.get::<bool>("contact-alias", &id)? != Some(true) {
+                contact.display_name = name;
+            }
+            contact.status = ContactStatus::Active;
+            self.save_contact(&contact)?;
+            if let Some(original) = self.get::<String>("pair-name", &id)? {
+                self.queue_profile_name(&contact, &original, &self.profile.display_name)?;
+                self.delete("pair-name", &id)?;
             }
         }
+        Ok(Incoming::PairConfirmed { contact })
+    }
+
+    fn receive_profile_name(
+        &self, mut contact: Contact, initial: String, display_name: String, revision: u64, request_id: Uuid,
+    ) -> Result<Incoming> {
+        let name = clean_name(&display_name);
+        if contact.status != ContactStatus::Active || revision == 0 || name.is_empty() || name != display_name {
+            return Err(Error::Forbidden("Cambio de nombre inválido"));
+        }
+        let id = contact.id.to_string();
+        let (previous, last) = self.get::<(String, u64)>("received-name", &id)?
+            .unwrap_or((initial, 0));
+        if revision <= last {
+            return Ok(Incoming::DeliveryConfirmed);
+        }
+        // Las versiones antiguas no marcaban los alias. Conservá cualquier rótulo local distinto.
+        let custom = self.get::<bool>("contact-alias", &id)? == Some(true)
+            || contact.display_name.trim().to_lowercase() != previous.trim().to_lowercase();
+        self.put("received-name", &id, &(&name, revision))?;
+        if custom {
+            self.put("contact-alias", &id, &true)?;
+            return Ok(Incoming::DeliveryConfirmed);
+        }
+        contact.display_name = name;
+        self.save_contact(&contact)?;
+        self.queue(&contact, Body::ProfileNameApplied { request_id })?;
+        Ok(Incoming::ContactNameChanged { contact_id: contact.id })
+    }
+
+    fn receive_meeting(&self, contact: Contact, meeting: SharedMeeting, mut meeting_key: Vec<u8>) -> Result<Incoming> {
+        if self.is_deleted(&meeting.id)? {
+            meeting_key.zeroize();
+            return Err(Error::Forbidden("sesión borrada en este equipo"));
+        }
+        if self.get::<Meeting>("meeting", &meeting.id.to_string())?.is_some() {
+            meeting_key.zeroize();
+            return Ok(Incoming::MeetingUpdated { meeting_id: meeting.id });
+        }
+        let key = SecretKey::from_slice(&meeting_key);
+        meeting_key.zeroize();
+        self.store_meeting_key(&meeting.id, &key?)?;
+        let m = Meeting {
+            id: meeting.id,
+            title: clean_name(&meeting.title),
+            created_at: meeting.created_at,
+            started_at: meeting.started_at,
+            ended_at: meeting.ended_at,
+            owner: contact.identity.sign_pk,
+            shared_with: vec![contact.id],
+            language: meeting.language,
+            status: meeting.status,
+            partial_transcript: meeting.partial_transcript,
+            input_gaps: Vec::new(),
+            division: Default::default(),
+            revision: 0,
+        };
+        self.save_meeting(&m)?;
+        Ok(Incoming::MeetingShared { meeting: m, from: contact })
+    }
+
+    fn receive_title_request(&self, contact: &Contact, meeting_id: Uuid, previous: String, title: &str) -> Result<Incoming> {
+        let mut m = self.meeting(&meeting_id)?;
+        if !self.is_mine(&m) || !m.shared_with.contains(&contact.id)
+            || contact.status != ContactStatus::Active
+        {
+            return Err(Error::Forbidden("La sesión no está vinculada a este contacto."));
+        }
+        let title = clean_name(title);
+        // Nunca propagar palabras de un participante a terceros, ni
+        // pisar una edición concurrente de quien grabó.
+        if m.shared_with == [contact.id] && m.title == previous && !title.is_empty() && title != previous {
+            m.title = title;
+            self.save_meeting_and_notify(&mut m)?;
+            return Ok(Incoming::TitleUpdated { meeting_id, previous });
+        }
+        // También confirmamos el título vigente si el pedido llegó tarde.
+        self.queue_meeting_update(contact, &m)?;
+        Ok(Incoming::DeliveryConfirmed)
+    }
+
+    fn receive_segments(
+        &self, contact: &Contact, meeting_id: Uuid, segments: &[Segment], call_names: BTreeMap<u32, String>,
+    ) -> Result<Incoming> {
+        let m = self.received_meeting(&meeting_id)?;
+        if m.owner != contact.identity.sign_pk {
+            return Err(Error::Forbidden("solo el autor envía segmentos"));
+        }
+        let key = self.meeting_key(&meeting_id)?;
+        m.division.verify_origins(&meeting_id, &m.owner)?;
+        for s in segments {
+            verify_segment(&m, s)?;
+        }
+        let mut count = 0;
+        for s in segments.iter().filter(|s| !m.division.was_moved(s.seq)) {
+            let inserted = self.store_segment(&meeting_id, &key, s)?;
+            if inserted {
+                count += 1;
+            }
+            if let Some(name) = call_names.get(&s.seq)
+                && !name.trim().is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control)
+                && (inserted || self.stored_segment(&meeting_id, &key, s.seq)? == *s)
+            {
+                self.store_call_name(&meeting_id, &key, s.seq, name)?;
+            }
+        }
+        Ok(Incoming::Segments { meeting_id, count })
+    }
+
+    fn receive_summary(&self, contact: Contact, summary: Summary) -> Result<Incoming> {
+        let meeting_id = summary.meeting_id;
+        if !self.received_meeting(&meeting_id)?.shared_with.contains(&contact.id) {
+            return Err(Error::Forbidden("no participa de esa sesión"));
+        }
+        let author = contact.identity.sign_pk;
+        if let Some(existing) = self.get::<Summary>("summary", &summary.id.to_string())?
+            && existing.author != author
+        {
+            return Err(Error::Forbidden("id de resumen en uso"));
+        }
+        let received = Summary { speaker_revision: None, author, shared: true, ..summary };
+        self.put("summary", &received.id.to_string(), &received)?;
+        Ok(Incoming::SummaryShared { meeting_id, from: contact })
     }
 }
 
@@ -1855,8 +1860,9 @@ mod tests {
         v.put("chat", &turn.id.to_string(), &turn).unwrap();
 
         let child = v.split_meeting(&id, 1).unwrap();
-        assert_eq!(v.voice_profiles(&id).unwrap(), voices);
-        assert_eq!(v.voice_profiles(&child).unwrap(), voices[1..]);
+        let kept = |id: Uuid| v.get::<Vec<VoiceProfile>>("voice-profiles", &id.to_string()).unwrap().unwrap();
+        assert_eq!(kept(id), voices);
+        assert_eq!(kept(child), voices[1..]);
         for id in [id, child] {
             v.delete_meeting(&id).unwrap();
         }
