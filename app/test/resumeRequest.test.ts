@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { RecorderContext } from '../src/renderer/src/recorder'
+import { MedicalContext } from '../src/renderer/src/escriba/MedicalTools'
 import { RecordingReturn } from '../src/renderer/src/components/RecordingReturn'
 import { Ask } from '../src/renderer/src/components/Chat'
 import { NoteMenu } from '../src/renderer/src/components/NoteMenu'
@@ -17,7 +18,10 @@ vi.mock('react', async original => {
     const i = hooks.effect++, prev = hooks.effects[i]
     hooks.effects[i] = { run, deps, cleanup: prev?.cleanup, pending: !prev || !deps || deps.some((dep, index) => dep !== prev.deps?.[index]) }
   }
-  return { ...await original<typeof import('react')>(), useContext: (context: unknown) => context === RecorderContext ? session : null,
+  return { ...await original<typeof import('react')>(), useContext: (context: unknown) => {
+    if (context === MedicalContext) return medical
+    return context === RecorderContext ? session : null
+  },
   useState: (initial: unknown) => {
     const i = hooks.state++
     if (!(i in hooks.values)) hooks.values[i] = typeof initial === 'function' ? initial() : initial
@@ -30,7 +34,7 @@ vi.mock('react', async original => {
 })
 vi.mock('react-dom', async original => ({ ...await original<typeof import('react-dom')>(), createPortal: (node: unknown) => node }))
 vi.mock('../src/renderer/src/motion', async original => ({ ...await original<typeof import('../src/renderer/src/motion')>(), useReducedMotion: () => true }))
-let meeting: MeetingView, notes: NoteView
+let meeting: MeetingView, notes: NoteView, medical: object | null
 const session = { view: null as WidgetView | null, recording: false, stopped: undefined as { id: string; pointer: boolean } | undefined,
   stop: (id: string, pointer: boolean) => { window.yogurt.meetings.stop(id); session.stopped = { id, pointer }; session.recording = false; return true } }
 let meetingChanged: () => void, notesChanged: (notes: NoteView) => void
@@ -62,7 +66,7 @@ function find(node: ReactNode, id: string | typeof NoteMenu | typeof Ask | typeo
   return node.type === id || node.props.className === id || node.props.id === id || node.props['data-testid'] === id || node.props.testId === id ? node : find(node.props.children as ReactNode, id)
 }
 beforeEach(() => {
-  session.stopped = undefined
+  session.stopped = undefined; medical = null
   vi.stubGlobal('document', { getElementById: () => ({ nodeType: 1 }), dispatchEvent: vi.fn() })
   vi.clearAllMocks();meetingListeners.clear();meetingChanged=()=>meetingListeners.forEach(cb=>cb())
   meeting = { id: `resume-fixture-${++fixtureNumber}`, title: 'Resume fixture', startedAt: Date.now() - 60_000, endedAt: Date.now(), eventId: null, app: null, attendees: [], state: 'stopped', language: null, titleSource: 'calendar' }
@@ -226,6 +230,25 @@ it('waits through Stop before the summary starts and still asks before replacing
   await (find(tree, 'resume-yes')!.props.onClick as () => Promise<void>)()
   await render()
   expect(resume).toHaveBeenCalledExactlyOnceWith(meeting.id)
+})
+
+it('asks before reading a recording again over words the person corrected', async () => {
+  requested = undefined; notes.status = 'done'; medical = {}
+  const run = vi.fn(async () => true), details = vi.fn(async () => ({ textCorrected: true }))
+  Object.assign(window.yogurt.transcript, { run }); Object.assign(window, { escriba: { session: { details } } })
+  await render(); await render()
+  const again = async () => { (find(tree, NoteMenu)!.props.transcription as { run: () => void }).run(); await vi.waitFor(() => expect(details).toHaveBeenCalled()); details.mockClear(); await render(); await render() }
+  await again()
+  expect(find(tree, 'transcribe-again-confirm')?.props.role).toBe('alertdialog')
+  expect(run).not.toHaveBeenCalled()
+  await (find(tree, 'transcribe-again-yes')!.props.onClick as () => Promise<void>)()
+  await vi.waitFor(() => expect(run).toHaveBeenCalledExactlyOnceWith(meeting.id, true))
+  await render()
+  expect(find(tree, 'transcribe-again-confirm')).toBeUndefined()
+  details.mockResolvedValue({ textCorrected: false })
+  await again()
+  expect(find(tree, 'transcribe-again-confirm')).toBeUndefined()
+  expect(run).toHaveBeenCalledTimes(2)
 })
 
 it('updates generation availability for typed notes, existing summaries, and Trash', async () => {

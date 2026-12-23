@@ -3,6 +3,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {openStore,type Store} from '../src/main/store'
 import {createSavedTranscriptions} from '../src/main/savedTranscription'
 import {feedRecording} from '../src/main/yogurt/backfill'
+import {AUDIO_SPEAKER} from '../src/shared/audioUpload'
 let store:Store,model=true,recording=false
 const transcribe=vi.fn(),summarize=vi.fn(),changed=vi.fn(),titleOnly=vi.fn()
 let jobs:ReturnType<typeof createSavedTranscriptions>
@@ -102,6 +103,68 @@ it('cancelling a queued replacement also restores whether the original was parti
 it('retains a complete original when a replacement finishes without usable words',async()=>{
  const id=note().id;store.addSegments([line(id,0,300,'Original')]);await jobs.start(id,true)
  await vi.waitFor(()=>expect(jobs.owns(id)).toBe(false));expect(store.segments(id).map(l=>l.text)).toEqual(['Original']);expect(store.meeting(id)?.transcriptionAgain).not.toBe(true);expect(summarize).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['the microphone', 'me', 'me', 'me'],
+  ['an uploaded recording', 'them', 'them', AUDIO_SPEAKER],
+  ['a migrated recording, with every voice in the microphone file', 'them', 'me', 'me'],
+] as const)('keeps the names given by hand when it reads again %s', async (_from, saved, file, heard) => {
+  const id = note().id
+  const said = (track: 'me' | 'them', startMs: number, endMs: number, speaker: string) => ({ ...line(id, startMs, endMs), track, speaker })
+  store.addSegments([said(saved, 1000, 5000, 'Paula'), said(saved, 7000, 11_000, 'Lucía'), said(saved, 13_000, 17_000, heard)])
+  jobs = createSavedTranscriptions({ store, ready: () => true, recording: () => false, transcribe, summarize, changed,
+    tracks: async () => ({ [file]: (async function* () { yield new Float32Array(1600) })() }) })
+  transcribe.mockImplementationOnce(async (_id, _tracks, options) => {
+    options.save([said(file, 900, 5100, heard)])
+    // the last line runs over two voices: whose it is has to be said again
+    options.save([said(file, 6900, 11_100, heard), said(file, 13_000, 17_000, heard), said(file, 4000, 8000, heard)])
+    return true
+  })
+  await jobs.start(id, true)
+  await vi.waitFor(() => expect(store.meeting(id)?.transcriptionState).toBe('done'))
+  expect(store.segments(id).map(s => [s.startMs, s.speaker])).toEqual([[900, 'Paula'], [4000, heard], [6900, 'Lucía'], [13_000, heard]])
+})
+
+it('keeps the language of the transcript in place until another one replaces it', async () => {
+  const id = note().id
+  store.addSegments([line(id, 0, 300, 'Original')])
+  store.updateMeeting(id, { language: 'spanish' })
+  // like the engine, which saves the language it heard however its reading ends
+  const read = (end: (options: any) => Promise<boolean>) => transcribe.mockImplementationOnce(async (_id, _tracks, options) => {
+    try { return await end(options) }
+    finally { store.updateMeeting(id, { language: 'portuguese' }) }
+  })
+  const settle = async (state: string) => {
+    await vi.waitFor(() => { expect(jobs.owns(id)).toBe(false); expect(store.meeting(id)?.transcriptionState).toBe(state) })
+    // nor did the screen get to see the other language
+    return store.meeting(id)?.language
+  }
+  const seen = new Set<unknown>()
+  changed.mockImplementation(() => { seen.add(store.meeting(id)?.language) })
+
+  read(options => new Promise(resolve => { options.save([line(id, 0, 100, 'Draft')]); options.signal.addEventListener('abort', () => resolve(false), { once: true }) }))
+  await jobs.start(id, true)
+  await vi.waitFor(() => expect(store.transcriptionDraft(id)).toHaveLength(1))
+  jobs.stop(id)
+  expect(await settle('done')).toBe('spanish')
+
+  read(async () => true)
+  await jobs.start(id, true)
+  expect(await settle('done')).toBe('spanish')
+
+  read(async () => false)
+  await jobs.start(id, true)
+  expect(await settle('error')).toBe('spanish')
+
+  read(async () => { throw new Error('engine') })
+  await jobs.start(id, true)
+  expect(await settle('error')).toBe('spanish')
+  expect([...seen]).toEqual(['spanish'])
+
+  read(async options => { options.save([line(id, 0, 300, 'Replaced')]); return true })
+  await jobs.start(id, true)
+  expect(await settle('done')).toBe('portuguese')
 })
 
 it('rewrites the notes of a phone recording once its transcript is replaced, then never again over them',async()=>{

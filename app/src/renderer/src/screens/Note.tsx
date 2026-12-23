@@ -94,6 +94,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const [startFailed, setStartFailed] = useState(false)
   const [resumeConfirm, setResumeConfirm] = useState(false)
   const [resumeFailed, setResumeFailed] = useState(false)
+  const [againConfirm, setAgainConfirm] = useState(false)
   const controls = useRecordingControls(id, m?.state === 'recording' && !stopRequested, !!m?.paused)
   const { pausing, pauseFailed } = controls
   const beginSession = useSessionStart()
@@ -216,7 +217,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
 
   useEffect(() => {
     requestFinish(false)
-    setTabPointer(false); setNotes(undefined); current.current = undefined; setView(readingViews.get(id)?.view ?? 'mine'); picked.current = readingViews.has(id); typing.current = false; setEditedHere(false); setRewriteOpen(false); setRenaming(false); setDeleting(false); setResumeConfirm(false); setResumeFailed(false)
+    setTabPointer(false); setNotes(undefined); current.current = undefined; setView(readingViews.get(id)?.view ?? 'mine'); picked.current = readingViews.has(id); typing.current = false; setEditedHere(false); setRewriteOpen(false); setRenaming(false); setDeleting(false); setResumeConfirm(false); setResumeFailed(false); setAgainConfirm(false)
     const show = (v: NoteView) => {
       const first = !current.current
       // what they typed here is newer than any copy from the app; notes written again for new people replace it unless edited (noteMerge.ts)
@@ -397,7 +398,14 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   }
   const hasSummary = !!notes.enhanced?.trim()
   const transcribing=transcriptionBusy(m.transcriptionState)
-  const runTranscript=async(again=false)=>{if(!await saveAll())return;try{const started=await window.yogurt.transcript.run(id,again);if(started)setPrimary('transcript')}catch{toasts.add({title:t("Yogurt couldn't transcribe this file.")})}}
+  const runTranscript=async(again=false,confirmed=false)=>{
+    setAgainConfirm(false)
+    if(!await saveAll())return
+    try{
+      if(again&&!confirmed&&medical&&(await window.escriba.session.details(id))?.textCorrected){setAgainConfirm(true);return}
+      const started=await window.yogurt.transcript.run(id,again);if(started)setPrimary('transcript')
+    }catch{toasts.add({title:t("Yogurt couldn't transcribe this file.")})}
+  }
   const transcriptReason=recording||m.stopSavePending?t('Available after recording'):transcribing?t('Transcribing…'):summarizing?t('Summarizing…'):!hasAudio?t('Audio is unavailable.'):undefined
   const generation = summaryAction({ hasSummary, hasContent: hasTranscript || (!medical && !!notes.mine.trim()), recording: recording || incomingTranscriptOpen(m.source), busy: summarizing, downloading: !!(setup?.notesDownloading || setup?.notesError), trashed })
   if(generation&&transcribing)generation.reason=t('Transcribing…')
@@ -419,6 +427,14 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
         <div className="modal-actions">
           <button data-testid="resume-yes" onClick={() => void resumeRecording(true)} className="modal-button primary">{t('Resume recording')}</button>
           <ModalClose data-dialog-cancel data-testid="resume-cancel" className="workspace-button">{t('Cancel')}</ModalClose>
+        </div>
+      </Modal>}
+      {againConfirm && <Modal testId="transcribe-again-confirm" role="alertdialog" title="¿Transcribir de nuevo?"
+        description="Vas a perder las palabras que corregiste en esta transcripción."
+        onCancel={() => setAgainConfirm(false)}>
+        <div className="modal-actions">
+          <button data-testid="transcribe-again-yes" onClick={() => void runTranscript(true, true)} className="modal-button primary">{t('Transcribe again')}</button>
+          <ModalClose data-dialog-cancel data-testid="transcribe-again-cancel" className="workspace-button">{t('Cancel')}</ModalClose>
         </div>
       </Modal>}
       {pageActions && createPortal(<div data-testid="note-topbar" className="note-header-actions no-drag">

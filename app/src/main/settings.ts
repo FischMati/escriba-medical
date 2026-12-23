@@ -88,7 +88,7 @@ export type Settings = { theme?: 'light' | 'dark' | 'system'; language?: string;
   hideEventsWithoutCallLink?: boolean
   /** names, products and acronyms to spell right in transcripts and notes (shared/jargon.ts) */
   jargon?: string[]
-  /** the language people speak in meetings: English only unless 'multi' or another language's code (shared/spoken.ts) */
+  /** the language people speak in meetings: Spanish unless 'multi' or another language's code (shared/spoken.ts) */
   spoken?: Spoken
   /** the default for newly written summaries; the meeting's language when left out */
   summaryLanguage?: string
@@ -109,7 +109,7 @@ export function beginReminderOnboarding(file: string): void {
   if (!existsSync(file) && !existsSync(join(dirname(file), 'yogurt.db'))) updateSettings(file, { reminderOnboarding: 'pending' })
 }
 
-/** "English only" unless Multi-language or another language was picked */
+/** Spanish unless Multi-language or another language was picked */
 export const spokenSetting = (s: Settings): Spoken => spokenOf(s.spoken)
 
 export const transcriptionTimingSetting = (s: Settings): TranscriptionTiming =>

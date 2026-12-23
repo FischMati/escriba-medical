@@ -100,7 +100,7 @@ export type LegacySegmentExport = {
 export type LegacyMeetingExport = {
   speakerRevision?: number
   splitCount?: number
-  cuts?: Array<{ child: string; first: number; last: number; offset: number }>
+  cuts?: Array<{ at: number; child: string; first: number; last: number; offset: number }>
   recording?: boolean
   partial?: boolean
   id: string

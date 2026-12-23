@@ -30,6 +30,10 @@ const ES_OVERRIDES: Record<string, string> = {
   'Getting ready to answer. Yogurt is still setting up.': 'Preparando el modelo local…',
   'You can record meetings. AI summaries and Ask work when this finishes.':
     'Ya podés grabar. Los resúmenes y Preguntar estarán disponibles al terminar la descarga.',
+  'Pick the language of your meetings for the most accurate transcript. Auto is for meetings that mix languages.':
+    'Elegí el idioma principal de tus sesiones. Si aparece otro, se reconoce a los pocos segundos. Automático sirve cuando no sabés cuál se va a hablar.',
+  'Yogurt listens for the language being spoken. Pick it for meetings that are not in English.':
+    'Elegí el idioma principal de tus sesiones. Si aparece otro, se reconoce a los pocos segundos.',
 }
 
 export function escribaOverride(lang: string, key: string): string | undefined {

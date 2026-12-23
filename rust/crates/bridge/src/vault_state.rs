@@ -33,7 +33,7 @@ pub struct VaultSession {
     pub legacy_vault_path: Option<PathBuf>,
 }
 
-fn slot() -> &'static Mutex<Option<VaultSession>> {
+pub(crate) fn slot() -> &'static Mutex<Option<VaultSession>> {
     static SLOT: OnceLock<Mutex<Option<VaultSession>>> = OnceLock::new();
     SLOT.get_or_init(|| Mutex::new(None))
 }

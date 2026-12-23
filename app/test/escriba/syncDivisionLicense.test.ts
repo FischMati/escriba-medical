@@ -403,7 +403,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       // del tramo padre + una sesión hija nueva, recorta SOLO el segmento posterior y conserva el eco oculto previo.
       const childId = 'dddddddd-4444-4444-8444-444444444444'
       vaultState = [
-        { ...vaultState[0], splitCount: 1, cuts: [{ child: childId, first: 2, last: 2, offset: 1_800_000 }] },
+        { ...vaultState[0], splitCount: 1, cuts: [{ at: 0, child: childId, first: 2, last: 2, offset: 1_800_000 }] },
         {
           id: childId,
           title: 'Mi sesión propia compartida (parte 2)',

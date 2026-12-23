@@ -139,6 +139,7 @@ import { loadEscribaBridge } from '../escriba/bridge'
 import { createVaultGate } from '../escriba/vaultGate'
 import { SessionPlans } from '../escriba/sessionPlans'
 import { createEncryptedAudioHandler, decryptedTrackIterable, encryptedTrackFile } from '../escriba/encryptedAudio'
+import { ownAudio } from '../escriba/splitAudio'
 import { createCaptureStorage, discardAbandonedJoins } from '../escriba/captureStorage'
 import { resumeOffset } from '../escriba-work/audioScribe/recordingAppend'
 import { medicalMcp } from '../escriba/medicalMcp'
@@ -978,7 +979,7 @@ app.whenReady().then(async () => {
     // the mic without the other side's echo is kept beside the recording, for listening back (#166)
     meetingDir: (id) => captureStorage.writerDir(meetingDir(id)),
     // Spanish default for Escriba unless overridden in Settings
-    spoken: () => loadSettings(settingsFile).spoken ?? 'es',
+    spoken: () => spokenSetting(loadSettings(settingsFile)),
   })
   ipcMain.handle('transcript:draft',(e,id:unknown)=>{
     if(e.sender!==win?.webContents||!isId(id)||!store.meeting(id)?.transcriptionAgain)return []
@@ -1202,7 +1203,7 @@ app.whenReady().then(async () => {
         if(file?.endsWith('.wav')||file?.endsWith('.wav.enc'))tracks[track]=decryptedTrackIterable(file,uploadedAudio)
         else if(file)tracks[track]=decryptedTrackIterable(file,p=>helperDecode(audioHelperPath(),p))
       }
-      return tracks
+      return vaultGate.isVaultActive() ? ownAudio(id, store, tracks) : tracks
     },
     transcribe: async (id, tracks, options) => {
       await callNames.finished(id)
@@ -1248,7 +1249,8 @@ app.whenReady().then(async () => {
     ready: () => !!setup.backup()?.full,
     meeting: (id) => {
       const m = store.meeting(id)
-      if (!m || m.trashedAt != null) return null
+      // a session whose words were corrected by hand is never read again on its own
+      if (!m || m.trashedAt != null || store.hasCorrections(id)) return null
       return { busy: m.state === 'recording' || transcriptOpen(id) || savedTranscriptions.owns(id) || !!m.transcriptionPending, audio: (['me', 'them'] as const).some((t) => !!encryptedTrackFile(meetingDir(id), t, audioKinds)) }
     },
     start: (id) => savedTranscriptions.start(id, true),

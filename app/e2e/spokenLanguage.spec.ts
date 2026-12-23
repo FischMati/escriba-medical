@@ -17,10 +17,11 @@ const fake = <T>(app: ElectronApplication, fn: string, arg?: unknown): Promise<T
 const languages = async (app: ElectronApplication) => (await fake<{ languages: string[] }>(app, 'prompts')).languages
 const saved = (userData: string) => JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8')).spoken
 
-test('the spoken language picker: English only by default, another language or Auto for the recording going on, remembered and shown in Settings', async () => {
+test('the spoken language picker: English only, another language or Auto for the recording going on, remembered and shown in Settings', async () => {
   const a = await launch()
   const { app, page } = a
   try {
+    await page.evaluate(() => window.yogurt.settings.setSpoken('en'))
     await page.locator('#workspace-actions').getByRole('button', { name: 'Record', exact: true }).click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
     await expect(page.getByTestId('spoken-name')).toHaveText('English')
@@ -117,8 +118,7 @@ test('the spoken language picker: English only by default, another language or A
     await page.getByTestId('spoken-back').click()
     await page.getByTestId('spoken-en').click()
     await expect(picker).toHaveText('English only')
-    // English only is the default, so it is not written down
-    await expect.poll(() => saved(a.userData)).toBeUndefined()
+    await expect.poll(() => saved(a.userData)).toBe('en')
     await picker.click()
     await page.getByTestId('spoken-multi').click()
     await page.locator('[data-testid="spoken-language"][data-code="es"]').click()
@@ -144,6 +144,7 @@ test('the spoken language picker: English only by default, another language or A
 test('a language pinned: the interface\'s own comes first after Auto, and whisper is told it', async () => {
   const { app, page, userData } = await launch(undefined, 'es-ES')
   try {
+    await page.evaluate(() => window.yogurt.settings.setSpoken('en'))
     await page.locator('#workspace-actions').getByRole('button', { name: 'Grabar', exact: true }).click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
     await page.getByTestId('spoken-chip').click()

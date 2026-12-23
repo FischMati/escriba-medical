@@ -529,7 +529,8 @@ pub fn mirror_and_share_meeting(
             if !title.trim().is_empty() && m.title != title.trim() {
                 s.vault.rename_meeting(&uid, title).map_err(|e| e.to_string())?;
             }
-            append_missing(&s.vault, &uid, segments)?;
+            // Its callers wait for a finished transcript: what it no longer has was replaced.
+            reconcile_snapshot(&s.vault, &uid, segments, &[], true)?;
             if !contact_uuids.is_empty() {
                 s.vault
                     .share_existing_meeting(&uid, &contact_uuids)
@@ -552,7 +553,8 @@ pub fn mirror_and_share_meeting(
 /// Si una sesión YA fue compartida con contactos en `vault.db` y pertenece a esta bóveda,
 /// propaga automáticamente cambios locales (renombrado, segmentos nuevos tras reanudar,
 /// y resúmenes generados/editados) hacia la bandeja de salida E2EE. No crea registros nuevos
-/// para sesiones privadas no compartidas.
+/// para sesiones privadas no compartidas: si ya tenían copia firmada, una transcripción
+/// completa reemplaza sus líneas.
 pub fn sync_update_shared_meeting(
     meeting_id: &str,
     title: &str,
@@ -567,7 +569,7 @@ pub fn sync_update_shared_meeting(
         let Ok(m) = s.vault.meeting(&uid) else {
             return Ok(false);
         };
-        if !s.vault.is_mine(&m) || (m.shared_with.is_empty() && m.division.resumes.is_empty()) {
+        if !s.vault.is_mine(&m) || (!complete_transcript && m.shared_with.is_empty() && m.division.resumes.is_empty()) {
             return Ok(false);
         }
         let mut changed = false;
@@ -1019,6 +1021,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault_state::{VaultSession, slot};
     use escriba_core::{
         crypto::KdfParams,
         model::Profile,
@@ -1195,6 +1198,45 @@ mod tests {
         assert_eq!(b.segments(&id).unwrap()[2].text, "Hola!");
         drop((a, b));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_private_copy_keeps_only_the_lines_of_the_last_complete_transcript() {
+        let (dir, vault, _b, _) = paired();
+        *slot().lock().unwrap() = Some(VaultSession { vault, data_dir: dir.clone(), legacy_vault_path: None });
+        let line = |start_ms, text: &str| MirrorSegmentInput { start_ms, end_ms: start_ms + 900, speaker: Some("me".into()), text: text.into() };
+        let old = [line(0, "Hola"), line(1_000, "Frase vieja")];
+        let new = [line(0, "Hola"), line(1_000, "Frase nueva"), line(2_000, "Y otra")];
+        let mirror = |id: &str, rows: &[MirrorSegmentInput]| mirror_and_share_meeting(id, "Sesión", "es", 100, Some(9_000), rows, &[], None, false).unwrap();
+        let update = |id: &str, rows: &[MirrorSegmentInput], complete| sync_update_shared_meeting(id, "Sesión", rows, None, false, Some(9_000), complete).unwrap();
+        let shown = |id: &str| with_vault(|s| {
+            let id = id.parse().unwrap();
+            let hidden = s.vault.hidden_echoes(&id).unwrap();
+            Ok(s.vault.segments(&id).unwrap().into_iter().filter(|x| !hidden.contains(&x.seq)).map(|x| x.text).collect::<Vec<_>>())
+        }).unwrap();
+
+        // Never opened for editing: nothing to update, and no copy is made.
+        let id = Uuid::new_v4();
+        assert!(!update(&id.to_string(), &old, true));
+        assert!(with_vault(|s| Ok(s.vault.meeting(&id).is_err())).unwrap());
+
+        let id = id.to_string();
+        mirror(&id, &old);
+        assert!(!update(&id, &new, false));
+        assert_eq!(shown(&id), ["Hola", "Frase vieja"]);
+        assert!(update(&id, &new, true));
+        assert_eq!(shown(&id), ["Hola", "Frase nueva", "Y otra"]);
+        assert!(!update(&id, &new, true));
+
+        // One replaced before this fix: opening or sharing it leaves the old lines out too.
+        let id = Uuid::new_v4().to_string();
+        mirror(&id, &old);
+        mirror(&id, &new);
+        assert_eq!(shown(&id), ["Hola", "Frase nueva", "Y otra"]);
+        assert!(with_vault(|s| Ok(s.vault.outbox().unwrap().is_empty())).unwrap());
+
+        *slot().lock().unwrap() = None;
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -120,6 +120,15 @@ describe('Escriba paleta dark mode (indice.css) y logo de arranque', () => {
   })
 })
 
+it('el selector de idioma dice que se elige el principal y que otro se reconoce a los pocos segundos', () => {
+  setLanguage('es')
+  const main = 'Elegí el idioma principal de tus sesiones. Si aparece otro, se reconoce a los pocos segundos.'
+  const shown = (file: string, at: RegExp) =>
+    t(at.exec(readFileSync(join(import.meta.dirname, '../../src/renderer/src/components', file), 'utf8'))![1])
+  expect(shown('SpokenSetting.tsx', /settings-description">{t\('(.+?)'\)/)).toBe(`${main} Automático sirve cuando no sabés cuál se va a hablar.`)
+  expect(shown('SpokenMenu.tsx', /const about = t\('(.+?)'\)/)).toBe(main)
+})
+
 describe('Escriba rutas legacy v0.1.x (Windows LocalAppData vs Roaming)', () => {
   it('en Windows prioriza LOCALAPPDATA\\com.fischmati.escriba sobre APPDATA (Roaming) para bóveda y modelos', () => {
     const localBase = '/fake-win/Users/Farid/AppData/Local'

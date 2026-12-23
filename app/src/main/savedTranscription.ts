@@ -3,6 +3,8 @@ import { isPhoneDraft, phoneDraftReplaced, phoneLanguage } from './companion/pho
 import type { Track } from './capture'
 import type { RecordedOptions } from './asr'
 import type { TranscriptionState } from '../shared/transcription'
+import { previousSpeaker } from '../shared/transcriptReplacement'
+import { soundStart } from '../escriba/splitAudio'
 
 /** One queue for uploaded audio and saved recordings. Stopping never deletes either. */
 export function createSavedTranscriptions(d: {
@@ -44,7 +46,7 @@ export function createSavedTranscriptions(d: {
         const job={id,abort:new AbortController(),stopped:false,recognitionFailed:false};running=job;set(id,'transcribing')
         let draftFailed=false
         try {
-          const tracks=await d.tracks(id)
+          const {tracks,startMs}=soundStart(await d.tracks(id))
           if(!Object.keys(tracks).length)throw new Error('No saved audio')
           if(!meeting.transcriptionAgain)d.store.retryAsrCleanup(id)
           const segments=meeting.transcriptionAgain?d.store.transcriptionDraft(id):d.store.segments(id,{hidden:true})
@@ -52,21 +54,28 @@ export function createSavedTranscriptions(d: {
           for(const segment of segments)fromMs[segment.track]=Math.max(fromMs[segment.track]??0,segment.endMs)
           // a phone recording is heard in the language the phone said; everything else follows the spoken setting
           const language=phoneLanguage(current)
+          // Names given by hand stay with their voice. A migrated recording keeps every voice in the microphone's file.
+          const before=meeting.transcriptionAgain?d.store.segments(id).map(line=>tracks.them?line:{...line,track:'me' as const}):[]
           // The engine can catch a write error and still deliver later chunks.
           // Keep the last durable cursor before that gap, including on shutdown.
           const save: RecordedOptions['save'] = meeting.transcriptionAgain ? segs => {
             if(draftFailed || job.recognitionFailed)throw new Error('Incomplete draft write')
-            try { d.store.addTranscriptionDraft(id,segs) }
+            try { d.store.addTranscriptionDraft(id,segs.map(line=>({...line,speaker:previousSpeaker(before,line.track,line.startMs,line.endMs)??line.speaker}))) }
             catch(error){ draftFailed=true; throw error }
             d.draft?.(id)
           } : undefined
-          const complete=await d.transcribe(id,tracks,{signal:job.abort.signal,fromMs,...(language?{language}:{}),...(save?{save}:{})})
+          let complete=false,heard=current.language
+          try { complete=await d.transcribe(id,tracks,{signal:job.abort.signal,fromMs,...(language?{language}:{}),...(save?{save}:{})}) }
+          finally {
+            // The engine saves the language it heard even when it stops early: that is the draft's, not the transcript's still in place.
+            if(meeting.transcriptionAgain){heard=d.store.meeting(id)?.language??null;d.store.updateMeeting(id,{language:current.language})}
+          }
           if(draftFailed || job.recognitionFailed)throw new Error('Incomplete draft write')
           if(!d.store.meeting(id)||d.store.meeting(id)?.trashedAt!=null)continue
           if(job.abort.signal.aborted){if(job.stopped)stopped(id);else set(id,d.recording()?'waiting-recording':'queued');continue}
           if(!complete)throw new Error('Saved transcription incomplete')
           if(meeting.transcriptionAgain&&!d.store.transcriptionDraft(id).some(line=>!line.hidden&&line.text.trim())){d.store.cancelTranscriptionReplacement(id);d.changed(id);continue}
-          if(meeting.transcriptionAgain)d.store.commitTranscriptionDraft(id)
+          if(meeting.transcriptionAgain){d.store.commitTranscriptionDraft(id,startMs());d.store.updateMeeting(id,{language:heard})}
           else d.store.updateMeeting(id,{transcriptionPending:false,transcriptionDeferred:false,transcriptionState:'done'})
           d.store.clearRecordingSpeakers(id)
           d.changed(id,!!meeting.transcriptionAgain)
