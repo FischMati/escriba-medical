@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, expect, it, vi } from 'vitest'
-import { Watcher } from '../src/escriba-work/audioScribe/workWatcher'
+import { Watcher } from '../src/escriba-work/audioScribe/conversationWatcher'
 import { hookTranscription, transcriptFinished } from '../src/main/asr'
 import { hookCallNames, type WatchLine } from '../src/main/callNames'
 import { medicalCallStore } from '../src/main/callNames/medical'
@@ -69,15 +69,15 @@ function rig(deferred = false) {
   let reading: Reading = { micApps: [], events: [] }
   const idle = vi.fn((m: Meeting) => stopMeeting(m.id, 'recorder'))
   const callEnded = vi.fn((m: Meeting) => stopMeeting(m.id, 'call-ended'))
-  const read = vi.fn(async () => reading)
+  const read = vi.fn(async () => reading), askStop = vi.fn()
   const watcher = new Watcher({
-    read, now, active: activeMeeting, bindApp: bindMeetingApp, offer: vi.fn(), askStop: vi.fn(), hide: vi.fn(),
-    silentMs: continuity.silentMs, inactiveMs: continuity.inactiveMs,
+    read, now, active: activeMeeting, bindApp: bindMeetingApp, offer: vi.fn(), askStop, hide: vi.fn(),
+    silentMs: continuity.silentMs, inactiveMs: continuity.inactiveMs, conversationIdleMs: continuity.conversationIdleMs,
     manualIdleStopMs: limit, onIdleStop: idle, autoStop: callEnded, autoStopOn: () => false,
   })
   cleanup.push(onMeetingStart(() => watcher.cleared()), onMeetingStop(() => watcher.cleared()))
   return {
-    store, blocker, continuity, helpers, idle, callEnded, read, watcher,
+    store, blocker, continuity, helpers, idle, callEnded, read, askStop, watcher,
     start: (app: string | null = null) => startMeeting({ title: 'Fixture', event: null, app }),
     advance: (ms: number) => { clock += ms },
     mic: (on: boolean) => { reading = { micApps: on ? [zoom] : [], events: [] } },
@@ -154,6 +154,28 @@ it('only recent audible transcript activity for this meeting resets the timer', 
   expect(r.continuity.inactiveMs()).toBe(3500)
 })
 
+it('asks once, without stopping, after 20 minutes of noise with no phrases, leaving pauses out', async () => {
+  const r = rig(), { id: meetingId } = r.start()
+  const noise = async (ms: number) => {
+    r.advance(ms)
+    r.helpers[0].pcm('them', 0.5)
+    await r.watcher.tick()
+  }
+  await noise(limit - 1)
+  r.continuity.transcript({ meetingId, text: 'Nos vemos el jueves.' })
+  await noise(limit - 1)
+  setRecordingPaused(meetingId, true)
+  r.continuity.transcript({ meetingId, text: 'Hasta luego.' }) // the last words land after the pause
+  await noise(2 * limit)
+  setRecordingPaused(meetingId, false)
+  await noise(limit - 1)
+  expect(r.askStop).not.toHaveBeenCalled()
+  await noise(1)
+  await noise(1)
+  expect(r.askStop).toHaveBeenCalledOnce()
+  expect(activeMeeting()?.id).toBe(meetingId)
+})
+
 it.each(['joined', 'detected', 'off', 'deferred'] as const)('does not apply the manual idle limit in mode %s', async mode => {
   const r = rig(mode === 'deferred'), { id } = r.start()
   if (mode === 'joined') r.watcher.joined(id)
@@ -163,6 +185,7 @@ it.each(['joined', 'detected', 'off', 'deferred'] as const)('does not apply the 
   await r.watcher.tick()
   expect(activeMeeting()?.id).toBe(id)
   expect(r.idle).not.toHaveBeenCalled()
+  expect(r.askStop).not.toHaveBeenCalled()
   if (mode === 'off') expect(r.read).not.toHaveBeenCalled()
   if (mode === 'detected') expect(activeMeeting()?.app).toBe('Zoom')
   if (mode === 'deferred') {
@@ -267,7 +290,8 @@ it('keeps a Meet call across tab switches, then saves the last remote words with
   const watcher = new Watcher({
     read: signals.read, now: Date.now, active: activeMeeting, bindApp: bindMeetingApp,
     offer: vi.fn(), askStop, hide: vi.fn(), autoStopOn: () => true, autoStop: r.callEnded,
-    silentMs: r.continuity.silentMs, inactiveMs: r.continuity.inactiveMs, manualIdleStopMs: limit,
+    silentMs: r.continuity.silentMs, inactiveMs: r.continuity.inactiveMs, conversationIdleMs: r.continuity.conversationIdleMs,
+    manualIdleStopMs: limit,
     callWindow: names.callWindow,
   })
   const { id, startedAt } = r.start()

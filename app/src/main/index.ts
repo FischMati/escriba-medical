@@ -67,7 +67,7 @@ import { createCalendarLinks } from './calendarLink'
 import { getCalendar } from './calendarLink/get'
 import { createSignals } from './detectSignals'
 import { createMicWatch, spawnHelperWatch } from './micWatch'
-import { Watcher } from '../escriba-work/audioScribe/workWatcher'
+import { Watcher } from '../escriba-work/audioScribe/conversationWatcher'
 import { hookRecordingContinuity } from './recordingContinuity'
 import { createPrompts } from './prompts'
 import { activeMeeting, bindMeetingApp, changeAttendee, getMeeting, initMeetings, onMeetingBound, onMeetingChange, onMeetingStart, onMeetingStop, onMeetingStopSaved, createFolderNote, publishMeetingChange, refreshEventSnapshots, linkEvent, unlinkEvent, prepareMeeting, startPreparedMeeting, resumeMeeting, pauseMeetingClock, renameMeeting, retryStopSave, setAttendees, startMeeting, stopMeeting, stopSavePending, withStopState } from './meeting'
@@ -486,6 +486,7 @@ function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeo
     autoStop: (m) => { widget.callEnded(m.id); stopMeeting(m.id, 'call-ended'); prompts.stopped(m) },
     silentMs: () => fakeSilence ?? continuity.silentMs(),
     inactiveMs: () => fakeSilence ?? continuity.inactiveMs(),
+    conversationIdleMs: continuity.conversationIdleMs,
     manualIdleStopMs: isFake() ? undefined : 20 * 60_000,
     onIdleStop: (m) => { widget.callEnded(m.id); stopMeeting(m.id, 'recorder'); prompts.stopped(m) },
     autoStopOn: () => stopsWhenCallEnds(loadSettings(join(userDataDir(), 'settings.json'))),
