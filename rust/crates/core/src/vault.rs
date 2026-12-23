@@ -730,13 +730,12 @@ impl UnlockedVault {
         })
     }
 
+    /// El llamador ya comprobó que la sesión sea propia.
     fn save_meeting_and_notify(&self, m: &mut Meeting) -> Result<()> {
         m.revision += 1;
         self.save_meeting(m)?;
-        if self.is_mine(m) {
-            for id in &m.shared_with {
-                self.queue_meeting_update(&self.contact(id)?, m)?;
-            }
+        for id in &m.shared_with {
+            self.queue_meeting_update(&self.contact(id)?, m)?;
         }
         Ok(())
     }
