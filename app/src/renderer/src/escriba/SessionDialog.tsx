@@ -42,17 +42,17 @@ export function useIncomingSessions() {
   const [ids, setIds] = useState<string[]>([])
   useEffect(() => {
     if (!enabled) return
-    let active = true, version = 0
+    let version = 0
     const refresh = () => {
       const request = ++version
       void window.escriba.session.incoming().then(next => {
-        if (active && request === version) setIds(old => old.join() === next.join() ? old : next)
-      }).catch(() => { if (active && request === version) setIds([]) })
+        if (request === version) setIds(old => old.join() === next.join() ? old : next)
+      }).catch(() => { if (request === version) setIds([]) })
     }
     const off = window.yogurt.meetings.onChange(refresh)
     window.addEventListener('focus', refresh)
     refresh()
-    return () => { active = false; off(); window.removeEventListener('focus', refresh) }
+    return () => { off(); window.removeEventListener('focus', refresh) }
   }, [enabled])
   return ids
 }

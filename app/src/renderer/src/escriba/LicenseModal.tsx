@@ -8,14 +8,11 @@ function ProfileName() {
   const [name, setName] = useState('')
   const { busy, error, setError, notice, setNotice, run } = useAction()
   useEffect(() => {
-    let active = true
     void window.escriba.vault.status().then(status => {
-      if (!active) return
       if (status.displayName == null) throw new Error('No se pudo leer el nombre.')
       setSaved(status.displayName)
       setName(status.displayName)
-    }).catch(() => { if (active) setError('No se pudo leer tu nombre. Volvé a abrir Cuenta.') })
-    return () => { active = false }
+    }).catch(() => setError('No se pudo leer tu nombre. Volvé a abrir Cuenta.'))
   }, [])
   const next = name.trim()
   function save(event: React.FormEvent) {
