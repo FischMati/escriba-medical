@@ -38,7 +38,7 @@ import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isFake, modelsFolder, userDataDir } from './paths'
 import { logToFile } from './log'
-import { beginReminderOnboarding, meetingRemindersSetting, detectsMeetings, includesRecordingCredit, tellsSpeakersApart, loadSettings, localeOf, keepsRecording, recordingReminderOn, spokenSetting, stopsWhenCallEnds, updateSettings, migrateVisibility, visibilityOf, summaryLanguageSetting, transcriptionTimingSetting } from './settings'
+import { beginReminderOnboarding, meetingRemindersSetting, detectsMeetings, includesRecordingCredit, loadSettings, localeOf, keepsRecording, recordingReminderOn, spokenSetting, stopsWhenCallEnds, updateSettings, migrateVisibility, visibilityOf, summaryLanguageSetting, transcriptionTimingSetting } from './settings'
 import { CALL_GONE_MS, micPids, useCallApps, watchEveryMs, type MicApp } from './detect'
 import { systemLocale } from './locale'
 import { onLanguage, setLanguage, t } from '../shared/i18n'
@@ -57,11 +57,10 @@ import { createMedia } from './media'
 import { createTray, linuxTrayHost } from './tray'
 import { trayWindowEnd } from './trayMenu'
 import { createRecordingMenu } from '../escriba/recordingMenu'
-import { SetupController } from './setup'
-import { fakeMeasure, fakeParakeetMeasure, fakeParakeetTry, measureParakeet, measureSpeed, speedClipPath, speedStore, stopTiming } from './yogurt/speedCheck'
-import { killStale, vadModelPath, whisperServerPath } from './yogurt/server'
-import { asrKillSwitch, needsWhisper } from './yogurt/parakeet'
-import { createRereads } from './yogurt/reread'
+import { speedStore, stopTiming } from './asr/speedCheck'
+import { killStale } from './asr/server'
+import { asrKillSwitch, needsWhisper } from './asr/parakeet'
+import { createRereads } from './asr/reread'
 import { openStore, type Store } from './store'
 import { calendars, eventIds, matchesEvent, setCalendarSelection, setCalendarOwnEmail, calendarStatus, createHelperRunner, helperPath, killAllHelpers, refreshCalendarStatus, requestCalendarAccess, runHelper, setCalendarLinkSource, systemCalendarStatus, setCalendarSupported, setHelper, upcoming, type CalEvent } from './calendar'
 import { createCalendarLinks } from './calendarLink'
@@ -963,7 +962,7 @@ app.whenReady().then(async () => {
   hookTranscription({ store, ...speech.routes,
     beforeLoad: () => queue.beforeSpeech(),
     weakWhisper: id => { if (!setup.backup()?.full) rereads?.note(id) },
-    cpuOnly: () => false, afterMeeting: () => false, send: (seg) => {
+    send: (seg) => {
     continuity.transcript(seg)
     liveSync?.transcriptSaved(seg.meetingId)
     const order = seg.track === 'them' && seg.speaker ? store.speakerOrder(seg.meetingId, seg.speaker) : []
@@ -1002,7 +1001,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('transcript:restore', (_e, id: unknown, ids: unknown) => {
     if (!isId(id)) return
     store.showSegments(id, Array.isArray(ids) ? ids.filter((x): x is number => Number.isInteger(x)) : undefined)
-    syncSharedMeetingUpdate(id)
+    liveSync?.syncMeetingUpdate(id)
     void indexer.schedule()
     win?.webContents.send('transcript:speakers', id)
     sendWidgetTranscript('transcript:speakers', id)
@@ -1132,48 +1131,54 @@ app.whenReady().then(async () => {
   const removeUnsummarized = (id: string) => {
     if (store.meeting(id)?.summaryManual && !loadSettings(settingsFile).asrReread?.includes(id)) removeAfter(id)
   }
-  // Escriba no usa diarización acústica presencial (`voices`): se apoya en pistas separadas me/them + callNames.
+  // Medical no distingue voces por el sonido: usa las pistas separadas me/them y los nombres de la llamada.
+  // Con esto apagado, el modelo no se baja y nada de lo que sigue corre.
   const speakersApart = () => false
+  // its model comes in the background once recording works, like the other models after the first (never in fake mode)
   const voicesModel = voiceModel({
-    item: undefined, dir: modelsFolder(), download: modelDownloads(), on: speakersApart,
-    ready: () => false,
+    item: bundledCatalog.voices, dir: modelsFolder(), download: modelDownloads(), on: speakersApart,
+    ready: () => !isFake() && setup.state.phase === 'ready',
     changed: state => win?.webContents.send('voices:state', state),
   })
-  const fetchVoiceModel = () => {}
+  // once it is here, meetings recorded earlier whose recording is still on the computer are told apart by themselves
+  const fetchVoiceModel = () => { if (setup.state.phase === 'ready') void voicesModel.ensure().then(() => voices.catchUp()) }
   setup.onState(fetchVoiceModel)
-  speakersApartChanged = () => { win?.webContents.send('voices:state', voicesModel.state()) }
-  voiceActivity = () => undefined
+  speakersApartChanged = () => { win?.webContents.send('voices:state', voicesModel.state()); fetchVoiceModel() }
+  voiceActivity = () => {
+    const file = voicesModel.file, state = voicesModel.state()
+    return file ? { file, inUse: state.phase !== 'off', ...(state.phase === 'downloading' ? { fraction: state.fraction } : {}) } : undefined
+  }
   ipcMain.handle('voices:state', () => voicesModel.state())
-  ipcMain.handle('voices:retry', () => {})
+  ipcMain.handle('voices:retry', () => { void voicesModel.retry().then(() => voices.catchUp()) })
+  // the slow part, listening, is done while the meeting records, so little is left when it stops (voices/precompute.ts).
+  // Not on a small Mac: the speech models need its memory while it records, and the pass does it all afterwards
   const early = hookPrecompute({
-    store, on: () => false, model: voicesModel.path, backlogMs: transcriptionBacklogMs,
+    store, on: () => !isFake() && !smallMac && speakersApart(), model: voicesModel.path, backlogMs: transcriptionBacklogMs,
     onStart: onMeetingStart, onStop: onMeetingStop,
     onAudio: (fn) => onCaptureStart((c, id) => fn(id, (cb) => c.on('pcm', (track, ms, samples) => cb(track, ms, samples)))),
     embed: embedProcess(join(__dirname, 'voices.js')), dirOf: (id) => join(userDataDir(), 'meetings', id),
   })
   const voices = hookVoices({
     early,
-    store, queue, on: speakersApart, model: voicesModel.path, off: true, fake: isFake(),
+    store, queue, on: speakersApart, model: voicesModel.path, off: isFake() && process.env.YOGURT_FAKE_VOICES !== '1', fake: isFake(),
     trackFile: (id, track) => trackFile(meetingDir(id), track, audioKinds),
     passed: passedMeetings(join(userDataDir(), 'voices-passed.json')),
     meetings: () => store.meetings({ limit: 1000 }).filter(m => m.state === 'stopped' || m.state === 'done').map(m => m.id),
     helper: audioHelperPath, tellApart: voicesProcess(join(__dirname, 'voices.js')),
     changed: (id) => { win?.webContents.send('transcript:speakers', id); sendWidgetTranscript('transcript:speakers', id); win?.webContents.send('meetings:changed'); notes.applyPeople(id) },
   })
-  let syncSharedMeetingUpdate = (_id: string, _debounceMs?: number) => {}
   // Stop runs once even if saving the meeting fails. The helper and the echo-free mic must both be closed.
   onMeetingStop(m => {
     void secureAudio(m.id, recordingFinished(m.id)).catch(e => console.error('audio-encrypt after meeting failed', e))
   })
   onMeetingStopSaved((m) => {
-    const transcript = m.transcriptionDeferred ? Promise.resolve() : recordingFinished(m.id).then(() => transcriptFinished(m.id))
-    if (!m.transcriptionDeferred) {
-      void transcript.then(
-        () => liveSync?.transcriptSettled(m.id, !!store.meeting(m.id)?.transcriptionPending),
-        () => liveSync?.transcriptSettled(m.id, true),
-      ).catch(e => console.error('escriba live close failed', e))
-    }
-    if (!m.transcriptionDeferred) void transcript.then(() => removeUnsummarized(m.id), () => undefined)
+    if (m.transcriptionDeferred) return
+    const transcript = recordingFinished(m.id).then(() => transcriptFinished(m.id))
+    void transcript.then(
+      () => liveSync?.transcriptSettled(m.id, !!store.meeting(m.id)?.transcriptionPending),
+      () => liveSync?.transcriptSettled(m.id, true),
+    ).catch(e => console.error('escriba live close failed', e))
+    void transcript.then(() => removeUnsummarized(m.id), () => undefined)
       .then(() => qwen3Asr.unloadIfIdle(transcribing)).catch(e => console.warn('ASR unload failed', e))
   })
   const notes = hookNotes({
@@ -1182,8 +1187,8 @@ app.whenReady().then(async () => {
       ? () => !lockingVault && vaultGate.isVaultActive() && loadEscribaBridge().licenseStatus(userDataDir()).allowsUse
       : undefined,
     voiced: (id) => voices.forSummary(id),
-    titled: id => syncSharedMeetingUpdate(id),
-    summarized: id => { folderSuggestions.schedule(id); removeAfter(id); syncSharedMeetingUpdate(id) },
+    titled: id => liveSync?.syncMeetingUpdate(id),
+    summarized: id => { folderSuggestions.schedule(id); removeAfter(id); liveSync?.syncMeetingUpdate(id) },
     // Windows and Linux: a note waiting while the model loads says so (a Mac shows what it always did)
     showLoading: platform !== 'darwin',
     summaryLanguage: () => summaryLanguageSetting(loadSettings(settingsFile)),
@@ -1492,7 +1497,7 @@ app.whenReady().then(async () => {
   const saveEdit = (id: unknown, side: unknown, md: unknown, revision: unknown): NoteSaveResult => {
     if (!isId(id) || typeof md !== 'string' || !Number.isSafeInteger(revision) || Number(revision) < 1 || (side !== 'mine' && side !== 'enhanced')) return { revision: Number(revision) || 0, status: 'failed', retained: false }
     const res = side === 'mine' ? notes.setMine(id, md, Number(revision)) : notes.setEnhanced(id, md, Number(revision))
-    if (side === 'enhanced' && res.status === 'saved') syncSharedMeetingUpdate(id, 2000)
+    if (side === 'enhanced' && res.status === 'saved') liveSync?.syncMeetingUpdate(id, 2000)
     return res
   }
   ipcMain.handle('notes:set-mine', (_e, id: unknown, md: unknown, revision: unknown) => saveEdit(id, 'mine', md, revision))
@@ -1645,12 +1650,12 @@ app.whenReady().then(async () => {
           throw new Error('La sesión cambió. Volvé a pedir una sugerencia.')
         }
       }
-      const linked = vaultGate.isVaultActive() && loadEscribaBridge().divisionInfo(id)?.participants.length
+      const linked = vaultGate.isVaultActive() && loadEscribaBridge().divisionInfo(id, true)?.participants.length
       const clean = Array.from(title.replace(/\s+/g, ' ').trim()).slice(0, linked ? 80 : 200).join('')
       if (!clean || clean === store.meeting(id)?.title) return
       escribaIpc.proposeTitle(id, clean)
       renameMeeting(id, clean)
-      syncSharedMeetingUpdate(id)
+      liveSync?.syncMeetingUpdate(id)
     }
   })
   // who was there, by hand, or from a calendar event picked for the note: unedited notes are written again with them
@@ -1879,7 +1884,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('nav:current', () => route)
   ipcMain.handle('nav:take-ask', () => { const pending = pendingAsk; pendingAsk = false; return pending })
   const escribaIpc = registerEscribaIpc({
-    store, userDataDir, meetingsDir: () => join(userDataDir(), 'meetings'), isVaultActive: () => vaultGate.isVaultActive(),
+    store, userDataDir, meetingsDir: () => meetingsDir, isVaultActive: vaultGate.isVaultActive,
     onMeetingsChanged: (index = true) => { win?.webContents.send('meetings:changed'); if (index) void indexer.schedule() },
     onNotesChanged: id => win?.webContents.send('notes:changed', notes.view(id)),
     // one under way was reading what is now two sessions
@@ -1888,7 +1893,6 @@ app.whenReady().then(async () => {
     broadcast: (ch, payload) => { win?.webContents.send(ch, payload) },
   })
   liveSync = escribaIpc
-  syncSharedMeetingUpdate = escribaIpc.syncMeetingUpdate
   app.on('will-quit', () => escribaIpc.stop())
   const closeMedicalMcp = medicalMcp(store, userDataDir(), vaultGate.isVaultActive, escribaIpc,
     value => {
