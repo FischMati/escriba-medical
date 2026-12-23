@@ -90,13 +90,12 @@ export function SessionDivisionModal({
       {info && info.segments.length > 1 && (
         <div className="escriba-stack" style={{ maxHeight: '46vh', overflowY: 'auto' }}>
           {info.segments.map(seg => {
-            const gap = seg.pauseMs
-            const isSelected = selectedSeq !== null && selectedSeq === seg.boundary
+            const isSelected = seg === selected
             return (
               <div key={seg.seq} className="escriba-stack" style={{ gap: 6 }}>
-                {gap > 0 && seg.boundary != null && (
+                {seg.pauseMs > 0 && (
                   <div className="escriba-notice escriba-row between">
-                    <span>Pausa de {pauseLength(gap)}. ¿Es otra sesión?</span>
+                    <span>Pausa de {pauseLength(seg.pauseMs)}. ¿Es otra sesión?</span>
                     <div className="escriba-row">
                       <SmallButton kind="primary" onClick={() => setSelectedSeq(seg.boundary)}>Elegir este corte</SmallButton>
                       <SmallButton kind="ghost" onClick={() => void dismiss(seg.boundary!)}>Ignorar</SmallButton>
