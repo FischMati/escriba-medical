@@ -153,29 +153,14 @@ impl Vault {
 
     /// Comprueba un código de recuperación sin modificar nada (ni el disco ni el llavero).
     pub fn check_recovery(path: &Path, recovery_code: &str) -> Result<()> {
-        if !path.exists() {
-            return Err(Error::NotFound("bóveda"));
-        }
-        let code = codes::normalize(recovery_code, RECOVERY_LEN)?;
-        let conn = open_db(path)?;
-        let header = read_header(&conn)?;
-        crypto::open(&recovery_kek(&code), b"escriba/v1/mk-recovery", &header.wrapped_mk_recovery)
-            .map(|_| ())
-            .map_err(|_| Error::InvalidCode)
+        open_with_recovery(path, recovery_code).map(drop)
     }
 
     /// Recupera con el código impreso (p. ej. si se perdió el llavero) y fija una nueva contraseña.
     pub fn recover(path: &Path, recovery_code: &str, new_passphrase: &str, device_secret: &[u8]) -> Result<UnlockedVault> {
         Self::check_passphrase(new_passphrase)?;
-        if !path.exists() {
-            return Err(Error::NotFound("bóveda"));
-        }
-        let code = codes::normalize(recovery_code, RECOVERY_LEN)?;
-        let conn = open_db(path)?;
-        let header = read_header(&conn)?;
-        let mk_bytes = crypto::open(&recovery_kek(&code), b"escriba/v1/mk-recovery", &header.wrapped_mk_recovery)
-            .map_err(|_| Error::InvalidCode)?;
-        let vault = UnlockedVault::load(conn, SecretKey::from_slice(&mk_bytes)?)?;
+        let (conn, mk) = open_with_recovery(path, recovery_code)?;
+        let vault = UnlockedVault::load(conn, mk)?;
         vault.change_passphrase(new_passphrase, device_secret)?;
         Ok(vault)
     }
@@ -190,6 +175,18 @@ fn derive_kek(passphrase: &str, device_secret: &[u8], salt: &[u8], kdf: KdfParam
 
 fn recovery_kek(code: &str) -> SecretKey {
     crypto::hkdf(Some(b"escriba/v1/recovery"), code.as_bytes(), b"recovery-kek")
+}
+
+fn open_with_recovery(path: &Path, recovery_code: &str) -> Result<(Connection, SecretKey)> {
+    if !path.exists() {
+        return Err(Error::NotFound("bóveda"));
+    }
+    let code = codes::normalize(recovery_code, RECOVERY_LEN)?;
+    let conn = open_db(path)?;
+    let header = read_header(&conn)?;
+    let mk_bytes = crypto::open(&recovery_kek(&code), b"escriba/v1/mk-recovery", &header.wrapped_mk_recovery)
+        .map_err(|_| Error::InvalidCode)?;
+    Ok((conn, SecretKey::from_slice(&mk_bytes)?))
 }
 
 fn create_private_file(path: &Path) -> Result<()> {
