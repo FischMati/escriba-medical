@@ -122,12 +122,11 @@ export function createPrompts(d: {
     offer,
     askStop(m: Meeting) { prompt = null; show({ kind: 'stop', meetingId: m.id, title: m.title }) },
     hide: close,
-    /** the recording stopped by itself because the call ended: no card, a notification while Yogurt is away; clicking it opens the note to resume.
-     * `asleep`: because the computer went to sleep. Nobody was there to see it, so it is said with the window open too */
-    stopped(m: Meeting, asleep = false) {
+    /** the recording stopped by itself because the call ended: no card, a notification while Yogurt is away; clicking it opens the note to resume */
+    stopped(m: Meeting) {
       close()
-      if (!asleep && d.windowVisible()) return
-      const title = asleep ? 'La grabación se detuvo porque la computadora entró en reposo.' : t('Recording stopped when the call ended.')
+      if (d.windowVisible()) return
+      const title = t('Recording stopped when the call ended.')
       const click = () => {
         if (notice?.click !== click) return
         close()

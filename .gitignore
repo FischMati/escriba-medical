@@ -154,6 +154,7 @@ CLAUDE.md
 /app/src/main/recordingReminder.ts
 /app/src/main/recordingShortcut.ts
 /app/src/main/recordingShortcuts.ts
+/app/src/main/sleepNotice.ts
 /app/src/main/speakerName.ts
 /app/src/main/tray.ts
 /app/src/main/trayMenu.ts
@@ -241,6 +242,7 @@ CLAUDE.md
 /app/test/recordingTime.test.ts
 /app/test/recordingToast.test.ts
 /app/test/shortAck.test.ts
+/app/test/sleepNotice.test.ts
 /app/test/startRecording.test.ts
 /app/test/toastPosition.test.ts
 /app/test/transcriptFind.test.ts
