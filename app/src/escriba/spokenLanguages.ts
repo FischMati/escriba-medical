@@ -30,7 +30,7 @@ type Piece = { heard: Heard; seconds: number }
 /** `split`: salió de partir una frase que cambia de idioma sin hacer una pausa */
 type Turn = Span & { language: string; split?: true }
 /** un recorte de la reunión y el motor que lo lee */
-type Clip<R = Reading> = Span & {
+export type Clip<R = Reading> = Span & {
   /** el audio, desde `start` */
   pcm: Float32Array
   /** lo que el detector tomó como voz */
