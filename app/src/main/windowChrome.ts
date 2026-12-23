@@ -5,7 +5,7 @@ const TITLE_BAR_HEIGHT = 52
 
 /** Windows and Linux: the system's window buttons, drawn in the colours of the bar under them (styles.css --chrome and --ink) */
 export const titleBarOverlay = (dark: boolean) =>
-  ({ ...(dark ? { color: '#15191d', symbolColor: '#eaf1f4' } : { color: '#f4f4f1', symbolColor: '#222923' }), height: TITLE_BAR_HEIGHT })
+  ({ ...(dark ? { color: '#191e23', symbolColor: '#eaf1f4' } : { color: '#eff1ee', symbolColor: '#222923' }), height: TITLE_BAR_HEIGHT })
 
 /**
  * The main window's frame. A Mac: inset traffic lights over native glass, as always.

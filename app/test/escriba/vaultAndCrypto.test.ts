@@ -181,18 +181,22 @@ describe('Fase 2: Bóveda SQLCipher + Audio cifrado + Retrocompatibilidad', () =
     const got = Buffer.from(await res.arrayBuffer())
     expect(got.equals(plainClean.subarray(65000, 132001))).toBe(true)
 
-    // Lectura temporal para re-transcripción borra el archivo efímero al finalizar.
+    // Lectura temporal para re-transcripción borra el archivo efímero, también si se corta.
     let readBytes = 0
+    let plainPath = ''
     const iter = decryptedTrackIterable(`${mePath}.enc`, (plain) => ({
       async *[Symbol.asyncIterator]() {
+        plainPath = plain
         readBytes = readFileSync(plain).length
         yield new Float32Array([0.1, 0.2])
       },
     }))
     for await (const chunk of iter) {
       expect(chunk.length).toBe(2)
+      break
     }
     expect(readBytes).toBe(plainMe.length)
+    expect(existsSync(plainPath)).toBe(false)
   })
 
   it('exporta backup cifrado (sin DB en claro) e importa tanto backup cifrado como backup legacy en claro', async () => {

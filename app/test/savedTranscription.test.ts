@@ -1,7 +1,7 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {openStore,type Store} from '../src/main/store'
 import {createSavedTranscriptions} from '../src/main/savedTranscription'
-import {feedRecording} from '../src/main/asr/backfill'
+import {feedRecording} from '../src/main/yogurt/backfill'
 let store:Store,model=true,recording=false
 const transcribe=vi.fn(),summarize=vi.fn(),changed=vi.fn(),titleOnly=vi.fn()
 let jobs:ReturnType<typeof createSavedTranscriptions>

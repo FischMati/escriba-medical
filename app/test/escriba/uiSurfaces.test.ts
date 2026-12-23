@@ -85,7 +85,9 @@ describe('Escriba paleta dark mode (indice.css) y logo de arranque', () => {
     expect(css).not.toContain('#2f6b5a')
 
     expect(windowChrome('darwin', true).backgroundColor).toBe('#15191d')
-    expect(titleBarOverlay(true)).toMatchObject({ color: '#15191d', symbolColor: '#eaf1f4' })
+    // los botones de la ventana en Windows y Linux van del color de la barra que tienen debajo
+    expect(css).toContain(`--chrome: ${titleBarOverlay(true).color};`)
+    expect(css).toContain(`--chrome: ${titleBarOverlay(false).color};`)
   })
 
   it('muestra la marca oficial de Escriba (y nunca la de Yogurt) en BootScreen, MacLaunch y Logo', () => {

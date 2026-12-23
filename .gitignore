@@ -114,10 +114,12 @@ CLAUDE.md
 /app/native/yogurt-system/src/win.rs
 /app/native/yogurt-system/src/wincalls.rs
 /app/src/escriba-work/audioScribe/captureActivity.ts
+/app/src/escriba-work/audioScribe/conversationWatcher.ts
 /app/src/escriba-work/audioScribe/recordingAppend.ts
 /app/src/escriba-work/audioScribe/workWatcher.ts
 /app/src/main/asr/aec.ts
 /app/src/main/asr/aec3.ts
+/app/src/main/asr/backfill.ts
 /app/src/main/asr/cleanMic.ts
 /app/src/main/asr/echo.ts
 /app/src/main/asr/echoDetect.ts
@@ -133,6 +135,7 @@ CLAUDE.md
 /app/src/main/crashPolicy.ts
 /app/src/main/detect.ts
 /app/src/main/detectSignals.ts
+/app/src/main/disabledSurfaces.ts
 /app/src/main/displayNotch.ts
 /app/src/main/fakeCapture.ts
 /app/src/main/float.ts
@@ -176,11 +179,13 @@ CLAUDE.md
 /app/src/renderer/src/components/ShortcutKeys.tsx
 /app/src/renderer/src/components/ShortcutSetting.tsx
 /app/src/renderer/src/components/StartRecording.tsx
+/app/src/renderer/src/escribaReading.css
 /app/src/renderer/src/recorder.ts
 /app/src/renderer/src/recordingShortcuts.css
 /app/src/renderer/src/transcriptFindRanges.ts
 /app/src/renderer/src/useRecorderSwap.ts
 /app/src/renderer/src/useSwapGuard.ts
+/app/src/renderer/src/useTranscriptLines.ts
 /app/src/renderer/src/windows/Widget.tsx
 /app/src/renderer/src/windows/notch.css
 /app/src/renderer/src/windows/widgetMorph.ts
@@ -200,9 +205,11 @@ CLAUDE.md
 /app/test/callParse.test.ts
 /app/test/callWatchArgs.test.ts
 /app/test/capture.test.ts
+/app/test/conversationWatcher.test.ts
 /app/test/crashPolicy.test.ts
 /app/test/detect.test.ts
 /app/test/detectSignals.test.ts
+/app/test/disabledSurfaces.test.ts
 /app/test/displayNotch.test.ts
 /app/test/echo.test.ts
 /app/test/echoDetect.test.ts
@@ -213,6 +220,7 @@ CLAUDE.md
 /app/test/macTeamsTree.test.ts
 /app/test/meeting.test.ts
 /app/test/micDevice.test.ts
+/app/test/micResources.test.ts
 /app/test/micShortcut.test.ts
 /app/test/micToggle.test.ts
 /app/test/micVoice.test.ts
@@ -235,6 +243,7 @@ CLAUDE.md
 /app/test/toastPosition.test.ts
 /app/test/transcriptFind.test.ts
 /app/test/transcriptReplacement.test.ts
+/app/test/useTranscriptLines.test.ts
 /app/test/watch.test.ts
 /app/test/widgetGesture.test.ts
 /app/test/widgetHover.test.ts

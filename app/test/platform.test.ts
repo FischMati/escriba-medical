@@ -3,12 +3,12 @@ import { capabilities, commandKey, helperFile, micListHelper, platformOf, shortc
 import { PERMISSION_KINDS } from '../src/main/permissions'
 
 describe('what each computer can do', () => {
-  it('a Mac has every feature, exactly as before', () => {
-    expect(capabilities('darwin')).toEqual({ calendar: true, calendarLink: false, callNames: true, permissionPrompts: true, mediaPause: true })
+  it('a Mac has every feature but the calendar and Granola, which Escriba turns off', () => {
+    expect(capabilities('darwin')).toEqual({ calendar: false, calendarLink: false, granola: false, callNames: true, permissionPrompts: true, mediaPause: true })
   })
-  it('Windows and Linux have a calendar through a calendar link (no system calendar to ask), and names from calls', () => {
-    expect(capabilities('win32')).toEqual({ calendar: true, calendarLink: true, callNames: true, permissionPrompts: false, mediaPause: false })
-    expect(capabilities('linux')).toEqual({ calendar: true, calendarLink: true, callNames: true, permissionPrompts: false, mediaPause: false })
+  it('Windows and Linux have names from calls, and no calendar or Granola either', () => {
+    expect(capabilities('win32')).toEqual({ calendar: false, calendarLink: false, granola: false, callNames: true, permissionPrompts: false, mediaPause: false })
+    expect(capabilities('linux')).toEqual({ calendar: false, calendarLink: false, granola: false, callNames: true, permissionPrompts: false, mediaPause: false })
   })
   it('only fake mode can pretend to be another computer, so the Mac CI can try the Windows and Linux screens', () => {
     expect(platformOf('darwin', { YOGURT_FAKE: '1', YOGURT_FAKE_PLATFORM: 'win32' })).toBe('win32')
@@ -36,8 +36,8 @@ describe('the mic list', () => {
 })
 
 describe('permissions to ask for', () => {
-  it('a Mac asks for every one, in the same order', () => {
-    expect(supportedKinds(capabilities('darwin'))).toEqual(PERMISSION_KINDS)
+  it('a Mac asks for every one but the calendar, in the same order', () => {
+    expect(supportedKinds(capabilities('darwin'))).toEqual(PERMISSION_KINDS.filter(k => k !== 'calendar'))
   })
   it('without a calendar, it is never asked', () => {
     expect(supportedKinds(capabilities('win32'))).toEqual(['mic', 'systemAudio', 'notifications', 'accessibility'])
