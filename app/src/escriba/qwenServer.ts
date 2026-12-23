@@ -78,28 +78,27 @@ export function qwenTokens(result: Qwen3TranscriptResult, start: number, end: nu
   })
 }
 
-const speechIn = (part: Span, speech: Span[]) => speech.filter(s => s.end > part.start && s.start < part.end)
-
-/** Qwen gives no times. Each part has those of its first and last speech, in seconds. */
-function timesOf(part: Span, speech: Span[]): { start: number; end: number } {
-  const inside = speechIn(part, speech)
-  return { start: Math.max(part.start, inside[0].start) / 16000, end: Math.min(part.end, inside.at(-1)!.end) / 16000 }
+/** Qwen gives no times. Each part has those of its first and last speech. */
+function saidIn(parts: Part[], speech: Span[]): Part[] {
+  return parts.flatMap(({ start, end, reading }) => {
+    const inside = speech.filter(s => s.end > start && s.start < end)
+    // Where the detector or the model itself hears no speech, what it writes is made up.
+    if (!reading.text || reading.heard[0]?.language === 'none' || !inside.length) return []
+    return [{ start: Math.max(start, inside[0].start), end: Math.min(end, inside.at(-1)!.end), reading }]
+  })
 }
 
 /** the parts as whisper-server would answer them. Yogurt starts a word at a leading space */
-const segmentsOf = (parts: Part[], speech: Span[]) =>
-  parts.map(part => ({ ...timesOf(part, speech), text: ' ' + part.reading.text }))
+const segmentsOf = (parts: Part[]) =>
+  parts.map(({ start, end, reading }) => ({ start: start / 16000, end: end / 16000, text: ' ' + reading.text }))
 
 /** the parts as parakeet-server would answer them */
-function tokensOf(parts: Part[], speech: Span[]): ParakeetToken[] {
-  const tokens: ParakeetToken[] = []
-  for (const part of parts) {
-    const { start, end } = timesOf(part, speech), said = qwenTokens(part.reading, start, end)
+function tokensOf(parts: Part[]): ParakeetToken[] {
+  return parts.flatMap(({ start, end, reading }) => {
+    const tokens = qwenTokens(reading, start / 16000, end / 16000)
     // Cut short for repeating itself: the rest is missing, so Whisper reads it again.
-    if (part.reading.looped) for (const token of said) token.logprob = -1
-    tokens.push(...said)
-  }
-  return tokens
+    return reading.looped ? tokens.map(token => ({ ...token, logprob: -1 })) : tokens
+  })
 }
 
 /** Only this process knows the path, and all it sends there is chunks of audio. */
@@ -149,9 +148,7 @@ export function qwenServer(infer: Infer, detect: Detect = detectSpeech, cpu = ()
     const listen = async (from: number, to: number) => (await read(from, to, 'auto', 0)).heard
     const clip = { start, end, pcm: samples.subarray(start, end), speech, main, spoken: before, read, listen }
     const { parts, spoken } = await (partial || cpu() ? readAtOnce(clip) : readEachLanguage(clip))
-    // Where the detector or the model itself hears no speech, what it writes is made up.
-    const said = parts.filter(part => part.reading.text && part.reading.heard[0]?.language !== 'none' && speechIn(part, speech).length)
-    return { parts: said, spoken }
+    return { parts: saidIn(parts, speech), spoken }
   }
 
   /** a chunk as whisper-server or parakeet-server would answer it, and what medicalReader.ts wants to know besides */
@@ -159,8 +156,8 @@ export function qwenServer(infer: Infer, detect: Detect = detectSpeech, cpu = ()
     const wav = Buffer.from(await (form.get('file') as File).arrayBuffer()), samples = samplesOf(wav)
     const speech = samples.length ? await detect(wav, signal) : []
     const { parts, spoken } = await transcribe(samples, speech, form, signal)
-    const said = form.has('response_format') ? { segments: segmentsOf(parts, speech) }
-      : { text: parts.map(part => part.reading.text).join(' '), tokens: tokensOf(parts, speech) }
+    const said = form.has('response_format') ? { segments: segmentsOf(parts) }
+      : { text: parts.map(part => part.reading.text).join(' '), tokens: tokensOf(parts) }
     return { ...said, spoken, languages: [...new Set(parts.map(part => part.reading.language))] }
   }
 
