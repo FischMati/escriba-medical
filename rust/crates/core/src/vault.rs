@@ -1103,19 +1103,14 @@ impl UnlockedVault {
         if text.trim().is_empty() || text == source.text {
             return Err(Error::Format("Escribí una corrección antes de guardar".into()));
         }
-        let citations = source.citations_after_edit(text);
         let edited = Summary {
-            citations,
+            citations: source.citations_after_edit(text),
             id: Uuid::new_v4(),
             text: text.into(),
             created_at: now_ms(),
             edited: true,
             shared: false,
-            meeting_id: source.meeting_id,
-            template: source.template,
-            model: source.model,
-            author: source.author,
-            speaker_revision: source.speaker_revision,
+            ..source
         };
         self.put("summary", &edited.id.to_string(), &edited)?;
         self.put("summary-selection", &edited.meeting_id.to_string(), &edited.id)?;
