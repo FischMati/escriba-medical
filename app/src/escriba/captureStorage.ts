@@ -79,6 +79,7 @@ export function createCaptureStorage(o: StorageOptions) {
   const prepare = o.prepare ?? prepareAppend
   const bridge = () => o.bridge ?? loadEscribaBridge()
   const failed = new Set<string>()
+  const prefix = joinPrefix(root)
 
   function writerDir(dir: string) {
     if (!o.encrypted) return dir
@@ -199,9 +200,10 @@ export function createCaptureStorage(o: StorageOptions) {
     if (failure) throw failure
   }
 
-  async function withInputs<T>(dir: string, run: (temp: string) => Promise<T>) {
-    const temp = mkdtempSync(join(tmpdir(), joinPrefix(root)))
+  async function withInputs<T>(dir: string, run: (temp: string, files: string[]) => Promise<T>) {
+    const temp = mkdtempSync(join(tmpdir(), prefix))
     try {
+      const files: string[] = []
       for (const name of names(dir)) {
         const file = join(dir, name)
         if (timing.test(name)) {
@@ -223,9 +225,11 @@ export function createCaptureStorage(o: StorageOptions) {
         if (!meta.plainSize || (o.format === 'm4a' && !(await readFile(dest)).includes('moov'))) {
           rmSync(dest)
           renameSync(file, archive(dir, name))
+          continue
         }
+        files.push(plain)
       }
-      return await run(temp)
+      return await run(temp, files)
     } finally {
       rmSync(temp, { recursive: true, force: true })
     }
@@ -238,9 +242,9 @@ export function createCaptureStorage(o: StorageOptions) {
     await sealInputs(dir)
     if (existsSync(join(dir, ready))) throw new Error('Hay una unión pendiente de recuperar.')
     const stage = join(dir, writing)
-    await withInputs(dir, async temp => {
+    await withInputs(dir, async (temp, files) => {
       // None if the new part ended before any sound: publishing then only clears its start time.
-      const tracks = new Set(names(temp).filter(file => piece.test(file)).map(file => file.split('.')[0]))
+      const tracks = new Set(files.filter(file => piece.test(file)).map(file => file.split('.')[0]))
       if (tracks.size) await helper(temp)
       if (names(temp).some(name => piece.test(name))) throw new Error('Quedaron tramos sin unir.')
       mkdirSync(stage, { mode: 0o700 })
@@ -313,7 +317,7 @@ export function createCaptureStorage(o: StorageOptions) {
     await recoverFiles(dir)
     if (names(dir).some(name => timing.test(name) || piece.test(name))) await joinRecording(dir)
     assertComplete(dir)
-    return withInputs(dir, prepare)
+    return withInputs(dir, temp => prepare(temp))
   }
 
   async function recover(canJoin: (id: string) => boolean, busy: (id: string) => boolean) {
