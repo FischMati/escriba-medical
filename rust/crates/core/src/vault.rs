@@ -422,6 +422,14 @@ impl UnlockedVault {
         self.get("contact", &id.to_string())?.ok_or(Error::NotFound("contacto"))
     }
 
+    fn active_contact(&self, id: &Uuid) -> Result<Contact> {
+        let c = self.contact(id)?;
+        if c.status != ContactStatus::Active {
+            return Err(Error::Forbidden("el contacto todavía no confirmó la vinculación"));
+        }
+        Ok(c)
+    }
+
     fn contact_by_sign_pk(&self, pk: &[u8; 32]) -> Result<Option<Contact>> {
         Ok(self.list::<Contact>("contact")?.into_iter().find(|c| &c.identity.sign_pk == pk))
     }
@@ -618,6 +626,9 @@ impl UnlockedVault {
         if !self.is_mine(&m) || !confirmed {
             return Err(Error::Forbidden("confirmá con quién compartís la sesión"));
         }
+        for cid in recipients {
+            self.active_contact(cid)?;
+        }
         if m.status != MeetingStatus::Recording {
             self.start_in_transaction(id)?;
         }
@@ -642,10 +653,7 @@ impl UnlockedVault {
             if meeting.shared_with.contains(cid) {
                 continue;
             }
-            let c = &self.contact(cid)?;
-            if c.status != ContactStatus::Active {
-                return Err(Error::Forbidden("el contacto todavía no confirmó la vinculación"));
-            }
+            let c = &self.active_contact(cid)?;
             meeting.shared_with.push(c.id);
             self.queue(c, Body::MeetingShare {
                 meeting: shared_view(&meeting),
@@ -1751,6 +1759,29 @@ mod tests {
         transfer(&b, &a);
         assert!(a.list::<Uuid>("pending-name").unwrap().is_empty());
         assert_eq!(b.contacts().unwrap()[0].display_name, "Dos");
+    }
+
+    #[test]
+    fn seguir_en_vivo_exige_que_el_contacto_siga_confirmado() {
+        let v = new_vault("en-vivo");
+        let mut contact = Contact {
+            id: Uuid::new_v4(),
+            display_name: "Contacto".into(),
+            identity: Identity::generate().unwrap().public().clone(),
+            relay_url: "https://relay.example.com".into(),
+            status: ContactStatus::Active,
+            verified: false,
+            paired_at: 0,
+        };
+        v.save_contact(&contact).unwrap();
+        let id = v.create_meeting("En vivo", "es", &[]).unwrap().id;
+        // La primera vez la comparte y la segunda sigue con la misma persona.
+        v.start_live_share(&id, &[contact.id]).unwrap();
+        v.start_live_share(&id, &[contact.id]).unwrap();
+
+        contact.status = ContactStatus::Pending;
+        v.save_contact(&contact).unwrap();
+        assert!(matches!(v.start_live_share(&id, &[contact.id]), Err(Error::Forbidden(_))));
     }
 
     #[test]
