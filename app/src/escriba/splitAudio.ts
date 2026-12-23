@@ -7,7 +7,8 @@ type Cut = NonNullable<LegacyMeetingExport['cuts']>[number]
 
 /**
  * Dividing a session moves its lines, not its audio: the first one's recording still holds the others, maybe another
- * patient's. They are read as silence, so whatever this session recorded after the split keeps its time and its words.
+ * patient's. What each cut took is read as silence, so whatever this session recorded after the split keeps its time and
+ * its words.
  */
 export function ownAudio(
   id: string, store: Pick<Store, 'meeting' | 'segments'>, tracks: Tracks,
@@ -26,17 +27,18 @@ export function ownAudio(
       ...(moved.cuts ?? []).filter(c => c.first <= cut.last).map(endOf))
   }
   const meeting = store.meeting(id), lines = store.segments(id)
-  const continued = (meeting?.endedAt ?? 0) > Math.max(...cuts.map(cut => cut.at))
-  const others = cuts.map(cut => {
-    const before = lines.filter(line => line.startMs <= cut.offset).map(line => Math.min(line.endMs, cut.offset))
-    // Read again, it goes on from the first line it has after the split, if any. Read for the first time, lines may be missing.
+  // Words nobody caught in the pause could be from either: each half stays with the line next to it.
+  const startOf = (cut: Cut): number =>
+    (Math.max(0, ...lines.filter(line => line.startMs <= cut.offset).map(line => Math.min(line.endMs, cut.offset))) + cut.offset) / 2
+  /** Where this session goes on after a split that does not say it. */
+  const resumedAfter = (cut: Cut): number => {
+    // Cut off, a session has no end: only a split from before could have gone on without writing it down.
+    if ((meeting?.endedAt ?? (cut.from == null ? Infinity : 0)) <= cut.at) return Infinity
+    // Read again, from the first line it has after the split, if any. Read for the first time, lines may be missing.
     const after = meeting?.transcriptionAgain ? lines.filter(line => line.startMs > cut.offset).map(line => line.startMs) : []
-    return {
-      // Words nobody caught in the pause could be from either: each half stays with the line next to it.
-      from: (Math.max(0, ...before) + cut.offset) / 2,
-      to: continued && !after.length ? endOf(cut) : Math.min(...after),
-    }
-  })
+    return after.length ? Math.min(...after) : endOf(cut)
+  }
+  const others = cuts.map(cut => ({ from: cut.from ?? startOf(cut), to: cut.to ?? resumedAfter(cut) }))
 
   async function* silenced(audio: AsyncIterable<Float32Array>) {
     let start = 0

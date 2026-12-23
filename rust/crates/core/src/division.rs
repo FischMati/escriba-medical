@@ -26,6 +26,12 @@ pub struct Cut {
     pub last: u32,
     pub child: Uuid,
     pub offset: u64,
+    /// Qué parte del audio de la primera se llevó, que sigue en su grabación: desde la mitad de la pausa anterior
+    /// hasta donde empieza lo que se grabó después de dividir. Los cortes viejos no lo tienen.
+    #[serde(default)]
+    pub from: Option<u64>,
+    #[serde(default)]
+    pub to: Option<u64>,
 }
 
 /// Coordenadas originales de las firmas. Sólo el corte autenticado de una sesión

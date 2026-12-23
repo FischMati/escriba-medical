@@ -1306,7 +1306,7 @@ app.whenReady().then(async () => {
       const m = continueMeeting(store, id, append)
       if (!m) return { error: 'failed' }
       started = true
-      try { liveSync?.resumed(id, existing.endedAt) }
+      try { liveSync?.resumed(id, existing.endedAt, append.startMs) }
       catch { console.warn('No se pudo registrar la pausa de la sesión.') }
       goTo(`/note/${id}`)
       return { id }

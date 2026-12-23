@@ -100,7 +100,8 @@ export type LegacySegmentExport = {
 export type LegacyMeetingExport = {
   speakerRevision?: number
   splitCount?: number
-  cuts?: Array<{ at: number; child: string; first: number; last: number; offset: number }>
+  /** from, to: which part of the first one's audio it took. Splits from before that was written down have none */
+  cuts?: Array<{ at: number; child: string; first: number; last: number; offset: number; from?: number | null; to?: number | null }>
   recording?: boolean
   partial?: boolean
   id: string
@@ -260,6 +261,7 @@ export type EscribaNativeBridge = {
   ): boolean
   divisionInfo(meetingId: string, metadataOnly?: boolean): DivisionInfoDto | null
   divisionSplit(meetingId: string, seq: number): SplitResultDto
+  divisionResumed(meetingId: string, closed: number | null, startMs: number): void
   divisionRequestSplit(meetingId: string, seq: number): boolean
   divisionDismissSplit(meetingId: string, seq: number): boolean
   syncTick(): Promise<SyncTickResult>

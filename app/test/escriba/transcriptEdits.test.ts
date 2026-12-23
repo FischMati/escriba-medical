@@ -58,6 +58,33 @@ it('avisa que hay palabras corregidas hasta que se vuelve a transcribir', async 
   expect(await corrected()).toBe(false)
 })
 
+it('también avisa si una frase quedó repartida entre dos voces', async () => {
+  const s = await session()
+  const { revision } = await s.call('review')
+  s.ipc.applyAssignments(s.id, revision, { 0: [[0, 'Paula'], [10, 'Marta']] })
+  expect((await s.call('details')).textCorrected).toBe(true)
+})
+
+it('una sesión abierta para poner nombres y vuelta a transcribir se puede dividir en cualquier frase, y conserva la pausa sugerida', async () => {
+  const s = await session()
+  const cuts = async () => (await handlers.get('escriba:division:info')!({}, { meetingId: s.id })).segments
+    .map((line: { boundary: number | null; pauseMs: number }) => [line.boundary != null, line.pauseMs > 0])
+  await s.call('review')
+  s.store.updateMeeting(s.id, { state: 'recording' })
+  s.ipc.resumed(s.id, 20_000, 10_000)
+  s.store.updateMeeting(s.id, { state: 'done' })
+  s.store.addSegments([s.line(11_000, 'Buen día.')])
+  expect(await cuts()).toEqual([[false, false], [true, false], [true, true]])
+
+  s.readAgain(s.line(1100, 'Toma 50 mg a la noche.'), s.line(5900, 'Sigue igual.'), s.line(10_900, 'Buen día, adelante.'))
+  expect(await cuts()).toEqual([[false, false], [true, false], [true, true]])
+
+  const [{ seq }] = await handlers.get('escriba:division:pauses')!({}, { meetingId: s.id })
+  await handlers.get('escriba:division:dismiss')!({}, { meetingId: s.id, seq })
+  s.readAgain(s.line(1000, 'Toma 50 mg por la noche.'), s.line(6000, 'Sigue igual.'), s.line(11_000, 'Buen día. Adelante.'))
+  expect(await cuts()).toEqual([[false, false], [true, false], [true, false]])
+})
+
 it('«Preguntar» lee la corrección aunque tenga la misma cantidad de letras', async () => {
   const s = await session()
   const library = new Library(s.store.db)

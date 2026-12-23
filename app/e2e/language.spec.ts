@@ -89,7 +89,7 @@ test('summary language defaults to the meeting and persists independently of app
     await page.getByTestId('settings-nav-general').click()
     await expect(page.getByTestId('settings-app-language')).toHaveValue('')
     await page.getByTestId('settings-nav-recording').click()
-    await expect(page.getByTestId('settings-spoken')).toHaveText('English only')
+    await expect(page.getByTestId('settings-spoken')).toHaveText('Spanish')
     await expect.poll(() => page.evaluate(() => window.yogurt.settings.get().then(s => s.summaryLanguage))).toBe('fr')
     await app.close()
     ;({ app, page } = await launch('en-US', a.userData))

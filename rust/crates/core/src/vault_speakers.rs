@@ -156,6 +156,40 @@ impl UnlockedVault {
         Ok(changed)
     }
 
+    /// Mientras nadie más tenga la sesión, las líneas que otra transcripción reemplazó se borran: ocultas viajarían
+    /// igual al compartirla, y con sus números no se podría dividir. Una pausa pasa a la línea que quedó en su lugar.
+    pub fn forget_replaced(&self, id: &Uuid, replaced: &std::collections::BTreeSet<u32>) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut meeting = self.meeting(id)?;
+        if replaced.is_empty() || !self.is_mine(&meeting) || !meeting.shared_with.is_empty() {
+            return Ok(false);
+        }
+        let mut notes = self.stored_notes(id)?;
+        let (old, kept): (Vec<_>, Vec<_>) = self.segments(id)?.into_iter().partition(|s| replaced.contains(&s.seq));
+        for line in &old {
+            let next = kept.iter().filter(|s| s.end_ms > line.start_ms).min_by_key(|s| (s.start_ms, s.seq)).map(|s| s.seq);
+            if let (Some(pause), Some(seq)) = (meeting.division.resumes.remove(&line.seq), next) {
+                meeting.division.resumes.entry(seq).or_insert(pause);
+            }
+            if let (true, Some(seq)) = (meeting.division.dismissed.remove(&line.seq), next) {
+                meeting.division.dismissed.insert(seq);
+            }
+            notes.turns.remove(&line.seq);
+            for table in ["segments", "call_names"] {
+                self.conn.execute(
+                    &format!("DELETE FROM {table} WHERE meeting_id=?1 AND seq=?2"),
+                    params![id.to_string(), line.seq],
+                )?;
+            }
+        }
+        notes.hidden.clear();
+        notes.call_names.clear();
+        self.store_speaker_notes(id, &self.meeting_key(id)?, &notes)?;
+        self.put("meeting", &id.to_string(), &meeting)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     pub fn hide_echo_segments(&self, id: &Uuid, seqs: &[u32]) -> Result<SpeakerNotes> {
         let mut hidden = self.hidden_echoes(id)?;
         hidden.extend(seqs.iter().copied());

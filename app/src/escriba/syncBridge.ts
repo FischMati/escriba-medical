@@ -226,7 +226,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
   syncNow: () => Promise<SyncStatusDto>
   syncMeetingUpdate: (meetingId: string, debounceMs?: number) => void
   drainBeforeClose: () => Promise<void>
-  resumed: (id: string, previousEnd: number | null) => void
+  resumed: (id: string, previousEnd: number | null, startMs: number) => void
   transcriptSaved: (id: string) => void
   transcriptSettled: (id: string, partial?: boolean) => void
 } {
@@ -743,10 +743,11 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
         await Promise.race([syncNow(), new Promise<void>(resolve => { wait = setTimeout(resolve, 1250) })])
       } finally { clearTimeout(wait) }
     },
-    resumed(id, previousEnd) {
+    resumed(id, previousEnd, startMs) {
       const at = Date.now()
       if (!deps.isVaultActive()) return
       getBridge().syncLocalCapture(id, true)
+      getBridge().divisionResumed(id, previousEnd, startMs)
       if (!previousEnd || at - previousEnd < LONG_PAUSE_MS) return
       const m = deps.store.meeting(id)
       if (!m || m.state !== 'recording') return

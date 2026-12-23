@@ -430,7 +430,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
         </div>
       </Modal>}
       {againConfirm && <Modal testId="transcribe-again-confirm" role="alertdialog" title="¿Transcribir de nuevo?"
-        description="Vas a perder las palabras que corregiste en esta transcripción."
+        description="Vas a perder lo que corregiste en esta transcripción."
         onCancel={() => setAgainConfirm(false)}>
         <div className="modal-actions">
           <button data-testid="transcribe-again-yes" onClick={() => void runTranscript(true, true)} className="modal-button primary">{t('Transcribe again')}</button>

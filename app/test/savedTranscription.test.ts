@@ -125,18 +125,20 @@ it.each([
 ] as const)('keeps the names given by hand when it reads again %s', async (_from, saved, file, heard) => {
   const id = note().id
   const said = (track: 'me' | 'them', startMs: number, endMs: number, speaker: string) => ({ ...line(id, startMs, endMs), track, speaker })
-  store.addSegments([said(saved, 1000, 5000, 'Paula'), said(saved, 7000, 11_000, 'Lucía'), said(saved, 13_000, 17_000, heard)])
+  store.addSegments([said(saved, 1000, 5000, 'Paula'), said(saved, 7000, 11_000, 'Lucía'), said(saved, 13_000, 17_000, heard), said(saved, 20_000, 24_000, 'Lucía / Paula')])
   jobs = createSavedTranscriptions({ store, ready: () => true, recording: () => false, transcribe, summarize, changed,
     tracks: async () => ({ [file]: (async function* () { yield new Float32Array(1600) })() }) })
   transcribe.mockImplementationOnce(async (_id, _tracks, options) => {
     options.save([said(file, 900, 5100, heard)])
     // the last line runs over two voices: whose it is has to be said again
     options.save([said(file, 6900, 11_100, heard), said(file, 13_000, 17_000, heard), said(file, 4000, 8000, heard)])
+    // told apart by hand between two people: no one is called by both names
+    options.save([said(file, 20_000, 24_000, heard)])
     return true
   })
   await jobs.start(id, true)
   await vi.waitFor(() => expect(store.meeting(id)?.transcriptionState).toBe('done'))
-  expect(store.segments(id).map(s => [s.startMs, s.speaker])).toEqual([[900, 'Paula'], [4000, heard], [6900, 'Lucía'], [13_000, heard]])
+  expect(store.segments(id).map(s => [s.startMs, s.speaker])).toEqual([[900, 'Paula'], [4000, heard], [6900, 'Lucía'], [13_000, heard], [20_000, heard]])
 })
 
 it('keeps the language of the transcript in place until another one replaces it', async () => {

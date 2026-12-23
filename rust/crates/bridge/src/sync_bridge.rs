@@ -445,6 +445,9 @@ fn reconcile_snapshot(
     if !missing.is_empty() {
         v.append_transcript(id, &missing).map_err(|e| e.to_string())?;
     }
+    if complete && v.forget_replaced(id, &hidden).map_err(|e| e.to_string())? {
+        return Ok(true);
+    }
     let visibility_changed = hidden != previous && v.set_echo_visibility(id, hidden).map_err(|e| e.to_string())?;
     Ok(visibility_changed || !missing.is_empty())
 }
@@ -1202,7 +1205,7 @@ mod tests {
 
     #[test]
     fn a_private_copy_keeps_only_the_lines_of_the_last_complete_transcript() {
-        let (dir, vault, _b, _) = paired();
+        let (dir, vault, b, contact) = paired();
         *slot().lock().unwrap() = Some(VaultSession { vault, data_dir: dir.clone(), legacy_vault_path: None });
         let line = |start_ms, text: &str| MirrorSegmentInput { start_ms, end_ms: start_ms + 900, speaker: Some("me".into()), text: text.into() };
         let old = [line(0, "Hola"), line(1_000, "Frase vieja")];
@@ -1234,6 +1237,12 @@ mod tests {
         mirror(&id, &new);
         assert_eq!(shown(&id), ["Hola", "Frase nueva", "Y otra"]);
         assert!(with_vault(|s| Ok(s.vault.outbox().unwrap().is_empty())).unwrap());
+
+        // Sharing it hands over nothing else, not even hidden: a replaced line can hold another patient's words.
+        mirror_and_share_meeting(&id, "Sesión", "es", 100, Some(9_000), &new, &[contact.to_string()], None, false).unwrap();
+        with_vault(|s| Ok(deliver(&s.vault, &b))).unwrap();
+        let received: Vec<_> = b.segments(&id.parse().unwrap()).unwrap().into_iter().map(|x| x.text).collect();
+        assert_eq!(received, ["Hola", "Frase nueva", "Y otra"]);
 
         *slot().lock().unwrap() = None;
         let _ = std::fs::remove_dir_all(dir);

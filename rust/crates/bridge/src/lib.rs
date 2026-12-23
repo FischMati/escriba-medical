@@ -623,6 +623,15 @@ pub fn division_split(meeting_id: String, seq: u32) -> Result<serde_json::Value>
     serde_json::to_value(res).map_err(err)
 }
 
+/// Se sigue grabando una sesión que terminó en `closed` (ninguno: se había cortado). Lo nuevo empieza en `start_ms` de su audio.
+#[napi]
+pub fn division_resumed(id: String, closed: Option<f64>, start_ms: f64) -> Result<()> {
+    let id = uuid::Uuid::parse_str(&id).map_err(err)?;
+    vault_state::with_vault(|s| {
+        s.vault.end_cuts(&id, closed.map(|end| end as i64), start_ms as u64).map_err(|e| e.to_string())
+    }).map_err(err)
+}
+
 #[napi]
 pub fn division_request_split(meeting_id: String, seq: u32) -> Result<bool> {
     sync_bridge::division_request_split(&meeting_id, seq).map_err(err)

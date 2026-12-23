@@ -680,9 +680,9 @@ export class Store {
     } catch (e) { this.db.exec('ROLLBACK'); throw e }
   }
 
-  /** The person corrected words of this transcript: reading the recording again would lose them. */
+  /** The person corrected words of this transcript, or told two voices apart within a line: reading the recording again would lose that. */
   hasCorrections(id: string): boolean {
-    return !!this.db.prepare('SELECT 1 FROM segments WHERE meeting_id = ? AND corrected = 1').get(id)
+    return !!this.db.prepare("SELECT 1 FROM segments WHERE meeting_id = ? AND (corrected = 1 OR speaker LIKE '% / %')").get(id)
   }
 
   /** The language of the most recent meeting that has one (Apple's speech starts out listening in it) */

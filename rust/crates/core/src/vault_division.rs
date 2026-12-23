@@ -48,6 +48,19 @@ impl UnlockedVault {
         Ok(child)
     }
 
+    /// Se sigue grabando a partir de `start_ms`: hasta ahí llega el audio que se llevaron los cortes. Después de un corte
+    /// viejo se pudo haber seguido sin anotarlo: si la sesión no terminó antes (`closed`), ese queda como estaba.
+    pub fn end_cuts(&self, id: &Uuid, closed: Option<i64>, start_ms: u64) -> Result<()> {
+        let divided = self.get::<Meeting>("meeting", &id.to_string())?.filter(|m| !m.division.cuts.is_empty());
+        let Some(mut m) = divided else { return Ok(()) };
+        for cut in m.division.cuts.iter_mut() {
+            if cut.to.is_none() && (cut.from.is_some() || closed.is_some_and(|end| end <= cut.at)) {
+                cut.to = Some(start_ms);
+            }
+        }
+        self.put("meeting", &id.to_string(), &m)
+    }
+
     /// El llamador ya comprobó el límite dentro de la misma transacción.
     pub(super) fn split_at_boundary(
         &self,
@@ -170,12 +183,21 @@ impl UnlockedVault {
             .map(|s| s.start_ms.min(s.end_ms))
             .min()
             .unwrap();
+        let hidden = self.hidden_echoes(&source.id)?;
+        let kept = segments[..first]
+            .iter()
+            .filter(|s| s.start_ms <= offset && !hidden.contains(&s.seq))
+            .map(|s| s.end_ms.min(offset))
+            .max()
+            .unwrap_or(0);
         let cut = Cut {
             at: now_ms(),
             first: split.first,
             last: split.last,
             child: split.child,
             offset,
+            from: Some((kept + offset) / 2),
+            to: None,
         };
 
         let mut child = Meeting {

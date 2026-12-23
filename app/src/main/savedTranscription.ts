@@ -55,7 +55,8 @@ export function createSavedTranscriptions(d: {
           // a phone recording is heard in the language the phone said; everything else follows the spoken setting
           const language=phoneLanguage(current)
           // Names given by hand stay with their voice. A migrated recording keeps every voice in the microphone's file.
-          const before=meeting.transcriptionAgain?d.store.segments(id).map(line=>tracks.them?line:{...line,track:'me' as const}):[]
+          // A line told apart between two voices carries both names, and nobody is called that.
+          const before=meeting.transcriptionAgain?d.store.segments(id).map(line=>({...line,track:tracks.them?line.track:'me',speaker:line.speaker?.includes(' / ')?null:line.speaker})):[]
           // The engine can catch a write error and still deliver later chunks.
           // Keep the last durable cursor before that gap, including on shutdown.
           const save: RecordedOptions['save'] = meeting.transcriptionAgain ? segs => {
