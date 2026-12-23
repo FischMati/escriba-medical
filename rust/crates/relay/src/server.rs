@@ -20,7 +20,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::*;
 
-/// `bytes` y `count` ya no se usan: el cupo sale de los mensajes que hay. Quedan por las bases ya creadas.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS mailboxes (mailbox TEXT PRIMARY KEY, bytes INTEGER NOT NULL DEFAULT 0, count INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS envelopes (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, mailbox TEXT NOT NULL, data BLOB NOT NULL, created_at INTEGER NOT NULL);
@@ -64,6 +63,11 @@ impl Relay {
         let _ = db.execute("DELETE FROM slots WHERE created_at < ?1", params![now - SLOT_TTL_MS]);
         let _ = db.execute("DELETE FROM mailboxes WHERE last_seen < ?1", params![now - MAILBOX_TTL_MS]);
         let _ = db.execute("DELETE FROM envelopes WHERE mailbox NOT IN (SELECT mailbox FROM mailboxes)", []);
+        let _ = db.execute(
+            "UPDATE mailboxes SET bytes = (SELECT COALESCE(SUM(LENGTH(data)), 0) FROM envelopes e WHERE e.mailbox = mailboxes.mailbox),
+                                  count = (SELECT COUNT(*) FROM envelopes e WHERE e.mailbox = mailboxes.mailbox)",
+            [],
+        );
         self.buckets.lock().unwrap().retain(|_, (t, _)| t.elapsed() < Duration::from_secs(60));
     }
 
@@ -109,7 +113,7 @@ impl Relay {
 
     fn touch_mailbox(db: &Connection, mailbox: &str) -> rusqlite::Result<()> {
         db.execute(
-            "INSERT INTO mailboxes (mailbox, last_seen) VALUES (?1, ?2)
+            "INSERT INTO mailboxes (mailbox, bytes, count, last_seen) VALUES (?1, 0, 0, ?2)
              ON CONFLICT (mailbox) DO UPDATE SET last_seen = excluded.last_seen",
             params![mailbox, now_ms()],
         )?;
@@ -222,29 +226,38 @@ async fn post_message(
     if body.is_empty() {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let db = r.db.lock().unwrap();
-    let usage: Option<(i64, i64)> = db
-        .query_row(
-            "SELECT COALESCE(SUM(LENGTH(data)), 0), COUNT(id) FROM mailboxes LEFT JOIN envelopes USING (mailbox)
-             WHERE mailbox = ?1 GROUP BY mailbox",
-            params![mailbox],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+    let len = body.len() as i64;
+    let mut db = r.db.lock().unwrap();
+    let Ok(tx) = db.transaction() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let usage: Option<(i64, i64)> = tx
+        .query_row("SELECT bytes, count FROM mailboxes WHERE mailbox = ?1", params![mailbox], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
         .optional()
         .unwrap_or(None);
     let Some((bytes, count)) = usage else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if count >= MAX_MAILBOX_MESSAGES || bytes + body.len() as i64 > MAX_MAILBOX_BYTES {
+    if count >= MAX_MAILBOX_MESSAGES || bytes + len > MAX_MAILBOX_BYTES {
         return StatusCode::INSUFFICIENT_STORAGE.into_response();
     }
     let id = random_id();
-    let stored = db.execute(
-        "INSERT INTO envelopes (id, mailbox, data, created_at) VALUES (?1, ?2, ?3, ?4)",
-        params![id, mailbox, body.as_ref(), now_ms()],
-    );
-    match stored {
-        Ok(_) => (StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response(),
+    let ok = tx
+        .execute(
+            "INSERT INTO envelopes (id, mailbox, data, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, mailbox, body.as_ref(), now_ms()],
+        )
+        .and_then(|_| {
+            tx.execute(
+                "UPDATE mailboxes SET bytes = bytes + ?2, count = count + 1 WHERE mailbox = ?1",
+                params![mailbox, len],
+            )
+        })
+        .and_then(|_| tx.commit());
+    match ok {
+        Ok(()) => (StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
@@ -274,7 +287,21 @@ async fn delete_message(
         return StatusCode::INTERNAL_SERVER_ERROR;
     };
     let _ = Relay::touch_mailbox(&tx, &mailbox);
-    let _ = tx.execute("DELETE FROM envelopes WHERE mailbox = ?1 AND id = ?2", params![mailbox, msg_id]);
+    let len: Option<i64> = tx
+        .query_row(
+            "SELECT LENGTH(data) FROM envelopes WHERE mailbox = ?1 AND id = ?2",
+            params![mailbox, msg_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    if let Some(len) = len {
+        let _ = tx.execute("DELETE FROM envelopes WHERE mailbox = ?1 AND id = ?2", params![mailbox, msg_id]);
+        let _ = tx.execute(
+            "UPDATE mailboxes SET bytes = MAX(0, bytes - ?2), count = MAX(0, count - 1) WHERE mailbox = ?1",
+            params![mailbox, len],
+        );
+    }
     let _ = tx.commit();
     StatusCode::NO_CONTENT
 }
