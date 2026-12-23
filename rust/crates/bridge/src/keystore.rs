@@ -2,10 +2,9 @@
 //! las entradas creadas por la app Tauri previa de Escriba (`service = "escriba"`,
 //! `account = "device-secret-<sha256(vault_path)[..8]>"`).
 //!
-//! Además permite modo determinístico para tests (`ESCRIBA_TEST_DEVICE_SECRET` o
-//! `ESCRIBA_INSECURE_DEV_SECRET`) sin disparar diálogos del Llavero de macOS.
+//! Las pruebas ponen `ESCRIBA_TEST_DEVICE_SECRET` para no abrir diálogos del Llavero de macOS.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use zeroize::Zeroizing;
 
@@ -14,15 +13,6 @@ const SERVICE: &str = "escriba";
 pub fn account_for(vault: &Path) -> String {
     let h = escriba_core::crypto::sha256(&[vault.to_string_lossy().as_bytes()]);
     format!("device-secret-{}", data_encoding::HEXLOWER.encode(&h[..8]))
-}
-
-fn dev_file(vault: &Path) -> PathBuf {
-    vault.with_extension("device-secret.dev")
-}
-
-fn use_file_secret() -> bool {
-    std::env::var_os("ESCRIBA_INSECURE_DEV_SECRET").is_some()
-        || std::env::var_os("ESCRIBA_TEST_DEVICE_SECRET").is_some()
 }
 
 fn test_secret_override() -> Option<Zeroizing<Vec<u8>>> {
@@ -34,11 +24,6 @@ fn test_secret_override() -> Option<Zeroizing<Vec<u8>>> {
 pub fn get(vault: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
     if let Some(secret) = test_secret_override() {
         return Ok(secret);
-    }
-    if use_file_secret() {
-        return std::fs::read(dev_file(vault))
-            .map(Zeroizing::new)
-            .map_err(|_| "Falta el secreto de desarrollo del dispositivo".into());
     }
     let entry = keyring::Entry::new(SERVICE, &account_for(vault))
         .map_err(|e| format!("Llavero no disponible: {e}"))?;
@@ -55,16 +40,6 @@ pub fn get(vault: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
 
 pub fn set(vault: &Path, secret: &[u8]) -> Result<(), String> {
     if test_secret_override().is_some() {
-        return Ok(());
-    }
-    if use_file_secret() {
-        let path = dev_file(vault);
-        std::fs::write(&path, secret).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
         return Ok(());
     }
     let entry = keyring::Entry::new(SERVICE, &account_for(vault))
