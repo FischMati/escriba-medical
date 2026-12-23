@@ -7,6 +7,7 @@
 use std::io::{self, Read, Write};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 pub mod process;
 #[cfg(windows)]
@@ -16,7 +17,7 @@ mod win_sandbox;
 pub const MAX_FRAME: usize = 64 * 1024 * 1024;
 
 pub fn write_frame<W: Write, T: Serialize>(w: &mut W, msg: &T) -> io::Result<()> {
-    let bytes = zeroize::Zeroizing::new(postcard::to_stdvec(msg).map_err(io::Error::other)?);
+    let bytes = Zeroizing::new(postcard::to_stdvec(msg).map_err(io::Error::other)?);
     if bytes.len() > MAX_FRAME {
         return Err(io::Error::other("trama demasiado grande"));
     }
@@ -37,13 +38,15 @@ pub fn read_frame<R: Read, T: DeserializeOwned>(r: &mut R) -> io::Result<Option<
     if len > MAX_FRAME {
         return Err(io::Error::other("trama demasiado grande"));
     }
-    let mut buf = zeroize::Zeroizing::new(vec![0u8; len]);
+    let mut buf = Zeroizing::new(vec![0u8; len]);
     r.read_exact(&mut buf)?;
     postcard::from_bytes(&buf).map(Some).map_err(io::Error::other)
 }
 
+/// Lleva audio y texto de pacientes: se borra de la memoria al soltarlo, en la app y en el worker.
+///
 /// La trama lleva el número de orden de cada variante: la app y el worker se compilan siempre juntos.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ZeroizeOnDrop)]
 pub enum Request {
     Shutdown,
     /// Carga Qwen3-ASR GGUF + mmproj en llama.cpp (Metal/Vulkan) dentro del sandbox.
@@ -87,6 +90,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_request_is_wiped_from_memory() {
+        fn wiped<T: ZeroizeOnDrop>() {}
+        wiped::<Request>();
+    }
+
+    #[test]
     fn frames_roundtrip_and_eof() {
         let samples = [-1.0_f32, -0.0, 0.25, 1.0];
         let mut buf = Vec::new();
@@ -103,9 +112,9 @@ mod tests {
         let mut r = &buf[..];
         assert!(matches!(
             read_frame(&mut r).unwrap(),
-            Some(Request::LoadQwen3Asr { model_path, mmproj_path, gpu: true }) if model_path == "m.gguf" && mmproj_path == "p.gguf"
+            Some(Request::LoadQwen3Asr { ref model_path, ref mmproj_path, gpu: true }) if model_path == "m.gguf" && mmproj_path == "p.gguf"
         ));
-        let Some(Request::TranscribeAudio { id: 42, pcm, language, prompt, max_tokens: 192 }) = read_frame(&mut r).unwrap() else {
+        let Some(Request::TranscribeAudio { id: 42, ref pcm, ref language, ref prompt, max_tokens: 192 }) = read_frame(&mut r).unwrap() else {
             panic!("se esperaba un pedido de transcripción");
         };
         // Bit por bit: la comparación común da por iguales a 0 y -0.

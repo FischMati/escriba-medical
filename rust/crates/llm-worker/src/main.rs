@@ -13,7 +13,6 @@ use std::{
 use escriba_ipc::{Request, Response, read_frame, write_frame};
 use escriba_llm_worker::qwen3_asr::Qwen3AsrEngine;
 use llama_cpp_2::llama_backend::LlamaBackend;
-use zeroize::Zeroize;
 
 fn main() {
     escriba_core::hardening::harden_process();
@@ -24,27 +23,24 @@ fn main() {
 }
 
 fn serve(backend: &LlamaBackend, input: &mut impl Read, out: &mut impl Write) -> io::Result<()> {
-    let Some(Request::LoadQwen3Asr { model_path, mmproj_path, gpu }) = read_frame(input)? else {
+    let Some(Request::LoadQwen3Asr { ref model_path, ref mmproj_path, gpu }) = read_frame(input)? else {
         return Ok(());
     };
-    let mut engine = match Qwen3AsrEngine::load(backend, &model_path, &mmproj_path, gpu) {
+    let mut engine = match Qwen3AsrEngine::load(backend, model_path, mmproj_path, gpu) {
         Ok(engine) => engine,
         Err(message) => return write_frame(out, &Response::Error { id: None, message }),
     };
     let ready = Response::Ready {
-        model: Path::new(&model_path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        model: Path::new(model_path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
         n_ctx: 4096,
         info: format!("llama.cpp+mtmd (Qwen3-ASR), gpu={gpu}"),
     };
     write_frame(out, &ready)?;
 
     let mut reader = engine.reader(backend);
-    while let Some(Request::TranscribeAudio { id, mut pcm, language, mut prompt, max_tokens }) = read_frame(input)? {
+    while let Some(Request::TranscribeAudio { id, ref pcm, ref language, ref prompt, max_tokens }) = read_frame(input)? {
         let started = Instant::now();
-        let result = reader.transcribe(&pcm, language.as_deref(), prompt.as_deref(), max_tokens);
-        pcm.zeroize();
-        prompt.zeroize();
-        let response = match result {
+        let response = match reader.transcribe(pcm, language.as_deref(), prompt.as_deref(), max_tokens) {
             Ok(reading) => Response::Transcript {
                 id,
                 text: reading.text,

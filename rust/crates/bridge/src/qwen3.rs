@@ -18,7 +18,6 @@ use escriba_ipc::{
     Request, Response,
     process::{Worker, find_worker},
 };
-use zeroize::Zeroize;
 
 struct LoadedQwen3 {
     worker: Worker,
@@ -250,18 +249,21 @@ pub fn load_blocking(
 }
 
 pub fn transcribe_blocking(
-    mut pcm: Vec<f32>,
+    pcm: Vec<f32>,
     language: Option<String>,
-    mut prompt: Option<String>,
+    prompt: Option<String>,
     partial: bool,
     max_tokens: Option<u32>,
 ) -> Result<Qwen3Transcript, String> {
     let audio_ms = pcm.len() as u64 / 16;
+    let request = Request::TranscribeAudio {
+        id: next_req_id(),
+        pcm,
+        language,
+        prompt,
+        max_tokens: max_tokens.unwrap_or(if partial { 192 } else { 384 }),
+    };
     if audio_ms < 80 {
-        pcm.zeroize();
-        if let Some(p) = prompt.as_mut() {
-            p.zeroize();
-        }
         return Ok(Qwen3Transcript {
             text: String::new(),
             pieces: vec![],
@@ -279,25 +281,16 @@ pub fn transcribe_blocking(
         .as_mut()
         .ok_or_else(|| "Qwen3-ASR no está cargado".to_string())?;
 
-    let req_id = next_req_id();
     // Con aceleración, lo que Yogurt espera antes de dar por colgado a un motor: 4 veces el audio, 30 s como mínimo.
     let timeout = if loaded.gpu {
         Duration::from_millis((audio_ms * 4).max(30_000))
     } else {
         Duration::from_secs(if partial { 60 } else { 180 })
     };
-    let limit = max_tokens.unwrap_or(if partial { 192 } else { 384 });
 
     let result = {
         let _dog = Watchdog::arm(loaded.worker.pid(), timeout);
-        let send_res = loaded.worker.send(&Request::TranscribeAudio {
-            id: req_id,
-            pcm: std::mem::take(&mut pcm),
-            language,
-            prompt: prompt.take(),
-            max_tokens: limit,
-        });
-        match send_res {
+        match loaded.worker.send(&request) {
             Err(e) => Err(format!("Error enviando audio al worker Qwen3-ASR: {e}")),
             Ok(()) => match loaded.worker.recv::<Response>() {
                 Ok(Response::Transcript { text, pieces, logprobs, language, heard, looped, elapsed_ms, .. }) => Ok(Qwen3Transcript {
@@ -316,12 +309,6 @@ pub fn transcribe_blocking(
             },
         }
     };
-
-    // Limpiar buffers locales ante cualquier camino de salida.
-    pcm.zeroize();
-    if let Some(p) = prompt.as_mut() {
-        p.zeroize();
-    }
 
     if result.is_err() {
         // Descartar worker caído/colgado para que el próximo intento lo relance limpio.
