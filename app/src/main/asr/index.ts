@@ -1,5 +1,6 @@
 // Medical owns persistence and distribution. All ASR decisions live in Core.
 import * as local from '../yogurt'
+import { keepErrorHandlers } from '../keepErrorHandlers'
 import type { Store } from '../store'
 import type { HookTranscriptionOptions } from './recordingBackend'
 export * from '../yogurt'
@@ -55,7 +56,8 @@ export function hookTranscription({ store, send, warn, ...options }: LocalOption
       return ids.slice(late.length)
     },
   }
-  return local.hookTranscription({ ...options, store: storage, warn(code) {
+  // Yogurt loads its echo canceller in there.
+  return keepErrorHandlers(() => local.hookTranscription({ ...options, store: storage, warn(code) {
     if (code === 'transcribe-failed' || code === 'falling-behind') for (const id of open.keys()) open.set(id, true)
     warn(code)
   }, send(line) {
@@ -63,5 +65,5 @@ export function hookTranscription({ store, send, warn, ...options }: LocalOption
     if (id === undefined) return
     committed.delete(line)
     send({ ...line, id })
-  } })
+  } }))
 }

@@ -141,6 +141,7 @@ CLAUDE.md
 /app/src/main/fakeCapture.ts
 /app/src/main/float.ts
 /app/src/main/keepAwake.ts
+/app/src/main/keepErrorHandlers.ts
 /app/src/main/levelLog.ts
 /app/src/main/meeting.ts
 /app/src/main/micDevice.ts
@@ -217,6 +218,7 @@ CLAUDE.md
 /app/test/echoDetect.test.ts
 /app/test/float.test.ts
 /app/test/keepAwake.test.ts
+/app/test/keepErrorHandlers.test.ts
 /app/test/levelLog.test.ts
 /app/test/liveWords.test.ts
 /app/test/macTeamsTree.test.ts
