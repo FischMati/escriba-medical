@@ -6,10 +6,10 @@ it('a Mac keeps its inset traffic lights and native glass, exactly as before', (
   expect(windowChrome('darwin', true)).toMatchObject({ backgroundColor: '#15191d' })
 })
 
-it('Windows and Linux: no title or menu bar; the system draws its window buttons over the top right, in the page colours', () => {
+it('Windows and Linux: no title or menu bar; the system draws its window buttons over the top right, in the colours of the bar under them', () => {
   for (const os of ['win32', 'linux']) {
-    expect(windowChrome(os, false)).toEqual({ titleBarStyle: 'hidden', titleBarOverlay: { color: '#f4f4f1', symbolColor: '#222923', height: 52 }, autoHideMenuBar: true, backgroundColor: '#f4f4f1' })
-    expect(windowChrome(os, true)).toEqual({ titleBarStyle: 'hidden', titleBarOverlay: { color: '#15191d', symbolColor: '#eaf1f4', height: 52 }, autoHideMenuBar: true, backgroundColor: '#15191d' })
+    expect(windowChrome(os, false)).toEqual({ titleBarStyle: 'hidden', titleBarOverlay: { color: '#eff1ee', symbolColor: '#222923', height: 52 }, autoHideMenuBar: true, backgroundColor: '#eff1ee' })
+    expect(windowChrome(os, true)).toEqual({ titleBarStyle: 'hidden', titleBarOverlay: { color: '#191e23', symbolColor: '#eaf1f4', height: 52 }, autoHideMenuBar: true, backgroundColor: '#191e23' })
   }
-  expect(titleBarOverlay(true)).toEqual({ color: '#15191d', symbolColor: '#eaf1f4', height: 52 })
+  expect(titleBarOverlay(true)).toEqual({ color: '#191e23', symbolColor: '#eaf1f4', height: 52 })
 })
