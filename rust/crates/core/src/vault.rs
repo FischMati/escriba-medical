@@ -1187,11 +1187,8 @@ impl UnlockedVault {
 
     /// El contacto puede haberse eliminado mientras se enviaba otro sobre.
     pub fn outbox_pending(&self, id: &Uuid) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM records WHERE kind = 'outbox' AND id = ?1)",
-            params![id.to_string()],
-            |row| row.get(0),
-        )?)
+        let mut stmt = self.conn.prepare("SELECT 1 FROM records WHERE kind = 'outbox' AND id = ?1")?;
+        Ok(stmt.exists([id.to_string()])?)
     }
 
     pub fn outbox_done(&self, id: &Uuid) -> Result<()> {
@@ -1199,11 +1196,7 @@ impl UnlockedVault {
     }
 
     fn seen(&self, id: &Uuid) -> Result<bool> {
-        Ok(self
-            .conn
-            .query_row("SELECT 1 FROM seen WHERE msg_id = ?1", params![id.to_string()], |_| Ok(()))
-            .optional()?
-            .is_some())
+        Ok(self.conn.prepare("SELECT 1 FROM seen WHERE msg_id = ?1")?.exists([id.to_string()])?)
     }
 
     /// Abre, autentica y aplica un sobre recibido del relay.
