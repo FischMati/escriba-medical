@@ -1,5 +1,5 @@
 //! Puente `napi-rs` (Node-API v9) de Escriba para Electron. Acá solo se convierten los tipos
-//! que cruzan a JavaScript; cada módulo hace lo suyo.
+//! que cruzan a JavaScript: lo que resuelve la bóveda se le pide directo y lo demás lo hace cada módulo.
 
 mod audio_crypto;
 mod keystore;
@@ -12,21 +12,37 @@ mod vault_state;
 
 use std::path::Path;
 
-use napi::{
-    Error, Result, Status,
-    bindgen_prelude::{Buffer, Float32Array},
-};
+use napi::{Error, Result, Status, bindgen_prelude::Buffer};
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use escriba_core::model::{Profile, RawSegment};
+use escriba_core::{
+    model::{MeetingStatus, Profile, RawSegment},
+    vault::UnlockedVault,
+};
 
+use qwen3::{Qwen3LoadOpts, Qwen3ReadyInfo, Qwen3Status, Qwen3TranscribeOpts, Qwen3TranscriptResult};
+// Lo que cada módulo exporta por su cuenta.
 pub use sqlcipher::{SqlCipherDb, SqlRunResult};
+pub use sync_bridge::{
+    division_info, sync_begin_live, sync_edit_speakers, sync_live_transcript, sync_mirror_and_share, sync_update_shared_meeting,
+};
 
 fn err(msg: impl ToString) -> Error {
     Error::new(Status::GenericFailure, msg.to_string())
+}
+
+/// Deja el archivo o la carpeta solo para la cuenta de quien usa el equipo. En Windows no hace nada.
+fn keep_private(path: &Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
 }
 
 /// Lo que tarda no puede ocupar el hilo de la ventana.
@@ -39,11 +55,16 @@ async fn blocking<T: Send + 'static>(
         .map_err(err)
 }
 
+/// Lo que la bóveda abierta resuelve sola.
+fn in_vault<T>(work: impl FnOnce(&UnlockedVault) -> escriba_core::Result<T>) -> Result<T> {
+    vault_state::with_vault(|s| Ok(work(&s.vault)?)).map_err(err)
+}
+
 fn to_json<T: Serialize>(result: std::result::Result<T, String>) -> Result<Value> {
     serde_json::to_value(result.map_err(err)?).map_err(err)
 }
 
-fn segments(json: &str) -> Result<Vec<RawSegment>> {
+fn parse_segments(json: &str) -> Result<Vec<RawSegment>> {
     serde_json::from_str(json).map_err(err)
 }
 
@@ -51,61 +72,12 @@ fn session_id(id: &str) -> Result<Uuid> {
     Uuid::parse_str(id).map_err(err)
 }
 
+fn parse_id(id: &str, invalid: &str) -> Result<Uuid> {
+    Uuid::parse_str(id).map_err(|_| err(invalid))
+}
+
 fn profile_json(p: Profile) -> Value {
     serde_json::json!({ "displayName": p.display_name, "createdAt": p.created_at })
-}
-
-#[napi(object)]
-pub struct Qwen3LoadOpts {
-    pub worker_path: Option<String>,
-    pub model_path: String,
-    pub mmproj_path: String,
-    pub gpu: Option<bool>,
-}
-
-#[napi(object)]
-pub struct Qwen3ReadyInfo {
-    pub gpu: bool,
-    pub model: String,
-    pub n_ctx: u32,
-    pub info: String,
-    pub sandboxed: bool,
-    pub pid: Option<u32>,
-}
-
-#[napi(object)]
-pub struct Qwen3TranscribeOpts {
-    pub pcm: Float32Array,
-    pub language: Option<String>,
-    pub prompt: Option<String>,
-    pub partial: Option<bool>,
-    pub max_tokens: Option<u32>,
-}
-
-#[napi(object)]
-pub struct Qwen3Heard {
-    pub language: String,
-    pub probability: f64,
-}
-
-#[napi(object)]
-pub struct Qwen3TranscriptResult {
-    pub text: String,
-    pub pieces: Vec<String>,
-    pub logprobs: Vec<f64>,
-    pub language: String,
-    pub heard: Vec<Qwen3Heard>,
-    pub looped: bool,
-    pub elapsed_ms: f64,
-    pub audio_ms: f64,
-}
-
-#[napi(object)]
-pub struct Qwen3Status {
-    pub loaded: bool,
-    pub sandboxed: Option<bool>,
-    pub pid: Option<u32>,
-    pub model: Option<String>,
 }
 
 #[napi(object)]
@@ -123,39 +95,12 @@ impl From<audio_crypto::AudioEncHeader> for AudioEncMeta {
 
 #[napi]
 pub async fn qwen3_asr_load(opts: Qwen3LoadOpts) -> Result<Qwen3ReadyInfo> {
-    let gpu = opts.gpu.unwrap_or(true);
-    let ready = blocking(move || {
-        qwen3::load_blocking(opts.worker_path, opts.model_path, opts.mmproj_path, gpu)
-    })
-    .await?;
-    Ok(Qwen3ReadyInfo {
-        gpu: ready.gpu,
-        model: ready.model,
-        n_ctx: ready.n_ctx,
-        info: ready.info,
-        sandboxed: ready.sandboxed,
-        pid: ready.pid,
-    })
+    blocking(move || qwen3::load_blocking(opts)).await
 }
 
 #[napi]
 pub async fn qwen3_asr_transcribe(opts: Qwen3TranscribeOpts) -> Result<Qwen3TranscriptResult> {
-    let pcm = opts.pcm.to_vec();
-    let partial = opts.partial.unwrap_or(false);
-    let res = blocking(move || {
-        qwen3::transcribe_blocking(pcm, opts.language, opts.prompt, partial, opts.max_tokens)
-    })
-    .await?;
-    Ok(Qwen3TranscriptResult {
-        text: res.text,
-        pieces: res.pieces,
-        logprobs: res.logprobs,
-        language: res.language,
-        heard: res.heard.into_iter().map(|(language, probability)| Qwen3Heard { language, probability }).collect(),
-        looped: res.looped,
-        elapsed_ms: res.elapsed_ms as f64,
-        audio_ms: res.audio_ms as f64,
-    })
+    blocking(move || qwen3::transcribe_blocking(opts)).await
 }
 
 #[napi]
@@ -165,20 +110,14 @@ pub async fn qwen3_asr_unload() -> Result<bool> {
 
 #[napi]
 pub fn qwen3_asr_status() -> Qwen3Status {
-    let s = qwen3::status_snapshot();
-    Qwen3Status {
-        loaded: s.loaded,
-        sandboxed: s.sandboxed,
-        pid: s.pid,
-        model: s.model,
-    }
+    qwen3::status_snapshot()
 }
 
 // ---------- bóveda, base cifrada y audio ----------
 
 #[napi]
-pub fn vault_status(data_dir: String, legacy_dir: Option<String>) -> Result<Value> {
-    to_json(Ok(vault_state::status(Path::new(&data_dir), legacy_dir.as_deref().map(Path::new))))
+pub fn vault_status(data_dir: String, legacy_dir: Option<String>) -> Value {
+    vault_state::status(Path::new(&data_dir), legacy_dir.as_deref().map(Path::new))
 }
 
 #[napi]
@@ -252,8 +191,8 @@ pub fn open_vault_store_db(db_path: String) -> Result<SqlCipherDb> {
 
 /// Exporta sesiones de `vault.db` (bóveda legacy o compartidas) para poblar `yogurt.db` sin perder ninguna.
 #[napi]
-pub fn vault_export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: Option<bool>) -> Result<Value> {
-    to_json(vault_state::export_legacy_sessions(ids, transcript_only.unwrap_or(false)))
+pub fn vault_export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: Option<bool>) -> Result<Vec<Value>> {
+    vault_state::export_legacy_sessions(ids, transcript_only.unwrap_or(false)).map_err(err)
 }
 
 #[napi]
@@ -319,13 +258,14 @@ pub fn sync_save_settings(sync_enabled: Option<bool>, relay_url: Option<String>)
 }
 
 #[napi]
-pub fn contacts_list() -> Result<Value> {
-    to_json(sync_bridge::contacts_list())
+pub fn contacts_list() -> Result<Vec<Value>> {
+    in_vault(|v| Ok(v.contacts()?.iter().map(|c| sync_bridge::contact_json(v, c)).collect()))
 }
 
 #[napi]
-pub fn invites_list() -> Result<Value> {
-    to_json(sync_bridge::invites_list())
+pub fn invites_list() -> Result<Vec<Value>> {
+    let invites = in_vault(UnlockedVault::invites)?;
+    Ok(invites.into_iter().map(|i| serde_json::json!({ "inviteId": i.invite_id, "label": i.label })).collect())
 }
 
 #[napi]
@@ -336,7 +276,7 @@ pub async fn invite_create(label: Option<String>) -> Result<Value> {
 
 #[napi]
 pub fn invite_code(invite_id: String) -> Result<String> {
-    sync_bridge::invite_code(&invite_id).map_err(err)
+    in_vault(|v| v.invite_code(&invite_id))?.ok_or_else(|| err("La invitación ya no está disponible"))
 }
 
 #[napi]
@@ -346,67 +286,43 @@ pub async fn invite_cancel(invite_id: String) -> Result<bool> {
 
 #[napi]
 pub async fn invite_join(code: String) -> Result<Value> {
-    to_json(sync_bridge::invite_join(code).await)
+    sync_bridge::invite_join(code).await.map_err(err)
 }
 
 #[napi]
 pub fn contact_verify(id: String, verified: bool) -> Result<Value> {
-    to_json(sync_bridge::contact_verify(&id, verified))
+    let id = parse_id(&id, "ID de contacto inválido")?;
+    in_vault(|v| Ok(sync_bridge::contact_json(v, &v.set_contact_verified(&id, verified)?)))
 }
 
 #[napi]
 pub fn contact_delete(id: String) -> Result<bool> {
-    sync_bridge::contact_delete(&id).map_err(err)
-}
-
-#[napi]
-pub fn sync_mirror_and_share(
-    meeting_id: String,
-    title: String,
-    language: String,
-    started_at: f64,
-    ended_at: Option<f64>,
-    segments_json: String,
-    share_with_ids: Vec<String>,
-    summary: Option<String>,
-    summary_edited: Option<bool>,
-) -> Result<u32> {
-    let n = sync_bridge::mirror_and_share_meeting(
-        &meeting_id,
-        &title,
-        &language,
-        started_at as i64,
-        ended_at.map(|v| v as i64),
-        &segments(&segments_json)?,
-        &share_with_ids,
-        summary.as_deref(),
-        summary_edited.unwrap_or(false),
-    )
-    .map_err(err)?;
-    Ok(n as u32)
+    let id = parse_id(&id, "ID de contacto inválido")?;
+    in_vault(|v| v.delete_contact(&id))?;
+    Ok(true)
 }
 
 #[napi]
 pub fn vault_delete_local_data(meeting_id: String, audio_only: bool) -> Result<()> {
     let id = session_id(&meeting_id)?;
-    vault_state::with_vault(|s| {
+    in_vault(|v| {
         if audio_only {
-            return Ok(s.vault.delete_meeting_audio(&id)?);
+            return v.delete_meeting_audio(&id);
         }
-        match s.vault.delete_meeting(&id) {
+        match v.delete_meeting(&id) {
             Err(escriba_core::Error::NotFound(_)) => Ok(()),
-            result => Ok(result?),
+            result => result,
         }
-    }).map_err(err)
+    })
 }
 
 #[napi]
 pub fn sync_local_capture(id: String, active: bool) -> Result<()> {
     let id = session_id(&id)?;
-    vault_state::with_vault(|s| {
-        s.vault.set_local_capture(id, active);
+    in_vault(|v| {
+        v.set_local_capture(id, active);
         Ok(())
-    }).map_err(err)
+    })
 }
 
 #[napi]
@@ -421,7 +337,7 @@ pub fn sync_remember_pause(
     segments_json: String,
 ) -> Result<()> {
     let id = session_id(&id)?;
-    let rows = segments(&segments_json)?;
+    let rows = parse_segments(&segments_json)?;
     vault_state::with_vault(|s| {
         let v = &s.vault;
         let m = v.ensure_local_meeting_with_id(id, &title, &language, started_at as i64, Some(closed as i64))?;
@@ -435,94 +351,52 @@ pub fn sync_remember_pause(
 }
 
 #[napi]
-pub fn sync_begin_live(id: String, title: String, language: String, started_at: f64, recipients: Vec<String>) -> Result<()> {
-    sync_bridge::begin_live(&id, &title, &language, started_at as i64, recipients).map_err(err)
-}
-
-#[napi]
-pub fn sync_live_transcript(
-    id: String, segments_json: String, snapshot: bool, ended_at: Option<f64>,
-    partial: Option<bool>, echoes_json: Option<String>,
-) -> Result<()> {
-    let segs = segments(&segments_json)?;
-    let echoes: Vec<sync_bridge::EchoTag> = serde_json::from_str(echoes_json.as_deref().unwrap_or("[]")).map_err(err)?;
-    sync_bridge::live_transcript(&id, &segs, snapshot, ended_at.map(|t| t as i64), partial.unwrap_or(false), &echoes).map_err(err)
-}
-
-#[napi]
 pub fn sync_open_live_ids() -> Result<Vec<String>> {
-    sync_bridge::open_live_ids().map_err(err)
-}
-
-#[napi]
-pub fn sync_update_shared_meeting(
-    meeting_id: String,
-    title: String,
-    segments_json: String,
-    summary: Option<String>,
-    summary_edited: Option<bool>,
-    ended_at: Option<f64>,
-    complete_transcript: Option<bool>,
-) -> Result<bool> {
-    sync_bridge::sync_update_shared_meeting(
-        &meeting_id,
-        &title,
-        &segments(&segments_json)?,
-        summary.as_deref(),
-        summary_edited.unwrap_or(false),
-        ended_at.map(|at| at as i64),
-        complete_transcript.unwrap_or(false),
-    )
-    .map_err(err)
+    in_vault(|v| {
+        let live = v.meetings()?.into_iter().filter(|m| v.is_mine(m) && m.status == MeetingStatus::Recording);
+        Ok(live.map(|m| m.id.to_string()).collect())
+    })
 }
 
 #[napi]
 pub fn sync_request_title(id: String, contact: String, previous: String, title: String) -> Result<()> {
-    sync_bridge::request_title(&id, &contact, &previous, &title).map_err(err)
+    let id = parse_id(&id, "Sesión inválida")?;
+    let contact = parse_id(&contact, "Contacto inválido")?;
+    in_vault(|v| v.request_meeting_title(&id, contact, &previous, &title))
 }
 
 #[napi]
 pub fn sync_correct_transcript(meeting_id: String, revision: u32, seq: u32, before: String, text: String, offsets: Vec<u32>) -> Result<()> {
     let id = session_id(&meeting_id)?;
     let offsets: Vec<usize> = offsets.into_iter().map(|v| v as usize).collect();
-    vault_state::with_vault(|s| {
-        Ok(s.vault.correct_transcript(&id, u64::from(revision), seq, &before, &text, &offsets)?)
-    }).map_err(err)
-}
-
-#[napi]
-pub fn sync_edit_speakers(meeting_id: String, revision: u32, changes_json: String) -> Result<()> {
-    let changes = serde_json::from_str(&changes_json).map_err(err)?;
-    sync_bridge::edit_speakers(&meeting_id, revision, changes).map_err(err)
-}
-
-#[napi]
-pub fn division_info(meeting_id: String, metadata_only: Option<bool>) -> Result<Value> {
-    to_json(sync_bridge::division_info(&meeting_id, metadata_only.unwrap_or(false)))
+    in_vault(|v| v.correct_transcript(&id, u64::from(revision), seq, &before, &text, &offsets))
 }
 
 #[napi]
 pub fn division_split(meeting_id: String, seq: u32) -> Result<String> {
-    sync_bridge::division_split(&meeting_id, seq).map_err(err)
+    let id = parse_id(&meeting_id, "ID de sesión inválido")?;
+    Ok(in_vault(|v| v.split_meeting(&id, seq))?.to_string())
 }
 
 /// Se sigue grabando una sesión que terminó en `closed` (ninguno: se había cortado). Lo nuevo empieza en `start_ms` de su audio.
 #[napi]
 pub fn division_resumed(id: String, closed: Option<f64>, start_ms: f64) -> Result<()> {
     let id = session_id(&id)?;
-    vault_state::with_vault(|s| {
-        Ok(s.vault.end_cuts(&id, closed.map(|end| end as i64), start_ms as u64)?)
-    }).map_err(err)
+    in_vault(|v| v.end_cuts(&id, closed.map(|end| end as i64), start_ms as u64))
 }
 
 #[napi]
 pub fn division_request_split(meeting_id: String, seq: u32) -> Result<bool> {
-    sync_bridge::division_request_split(&meeting_id, seq).map_err(err)
+    let id = parse_id(&meeting_id, "ID de sesión inválido")?;
+    in_vault(|v| v.request_meeting_split(&id, seq))?;
+    Ok(true)
 }
 
 #[napi]
 pub fn division_dismiss_split(meeting_id: String, seq: u32) -> Result<bool> {
-    sync_bridge::division_dismiss_split(&meeting_id, seq).map_err(err)
+    let id = parse_id(&meeting_id, "ID de sesión inválido")?;
+    in_vault(|v| v.dismiss_split(&id, seq))?;
+    Ok(true)
 }
 
 #[napi]

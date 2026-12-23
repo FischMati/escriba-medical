@@ -21,13 +21,15 @@ fn test_secret_override() -> Option<Zeroizing<Vec<u8>>> {
     Some(Zeroizing::new(h.to_vec()))
 }
 
+fn entry(vault: &Path) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(SERVICE, &account_for(vault)).map_err(|e| format!("Llavero no disponible: {e}"))
+}
+
 pub fn get(vault: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
     if let Some(secret) = test_secret_override() {
         return Ok(secret);
     }
-    let entry = keyring::Entry::new(SERVICE, &account_for(vault))
-        .map_err(|e| format!("Llavero no disponible: {e}"))?;
-    match entry.get_secret() {
+    match entry(vault)?.get_secret() {
         Ok(s) if s.len() == 32 => Ok(Zeroizing::new(s)),
         Ok(_) => Err("La llave de este equipo guardada en el llavero está dañada".into()),
         Err(keyring::Error::NoEntry) => Err(
@@ -42,23 +44,14 @@ pub fn set(vault: &Path, secret: &[u8]) -> Result<(), String> {
     if test_secret_override().is_some() {
         return Ok(());
     }
-    let entry = keyring::Entry::new(SERVICE, &account_for(vault))
-        .map_err(|e| format!("Llavero no disponible: {e}"))?;
-    entry
-        .set_secret(secret)
-        .map_err(|e| format!("No se pudo guardar en el llavero: {e}"))?;
-    Ok(())
+    entry(vault)?.set_secret(secret).map_err(|e| format!("No se pudo guardar en el llavero: {e}"))
 }
 
 pub fn create(vault: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
     if let Some(secret) = test_secret_override() {
         return Ok(secret);
     }
-    let secret = Zeroizing::new(
-        escriba_core::crypto::random_array::<32>()
-            .map_err(|e| e.to_string())?
-            .to_vec(),
-    );
+    let secret = Zeroizing::new(escriba_core::crypto::random_array::<32>()?.to_vec());
     set(vault, &secret)?;
     Ok(secret)
 }

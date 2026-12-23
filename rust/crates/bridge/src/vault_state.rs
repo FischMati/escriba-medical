@@ -15,17 +15,16 @@ use std::{
 use escriba_core::{
     Error,
     crypto::{KdfParams, SecretKey},
-    division::Cut,
     model::{Meeting, MeetingStatus, Profile, Segment},
     now_ms,
     speakers::{SpeakerNotes, voice_aliases},
     vault::{UnlockedVault, Vault},
 };
-use serde::Serialize;
+use serde_json::{Value, json};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{audio_crypto, keystore, sqlcipher::SqlCipherDb};
+use crate::{audio_crypto, keep_private, keystore, sqlcipher::SqlCipherDb};
 
 const SQLCIPHER_INFO: &[u8] = b"escriba/v2/yogurt-sqlcipher";
 const AUDIO_CHUNKS_INFO: &[u8] = b"escriba/v2/audio-chunks";
@@ -79,47 +78,34 @@ fn kdf_params() -> KdfParams {
 fn adopt_legacy_vault_if_needed(data_dir: &Path, legacy_dir: Option<&Path>) -> Result<Option<PathBuf>, String> {
     let target = vault_file(data_dir);
     let origin_marker = data_dir.join("legacy-vault-origin.txt");
+    let legacy = legacy_dir.map(vault_file).filter(|p| p.is_file());
 
     if target.exists() {
         let recorded = fs::read_to_string(&origin_marker)
             .ok()
             .map(|s| PathBuf::from(s.trim()))
             .filter(|p| !p.as_os_str().is_empty());
-        let fallback = legacy_dir.map(|d| d.join("vault.db")).filter(|p| p.exists());
-        return Ok(recorded.or(fallback));
+        return Ok(recorded.or(legacy));
     }
-
-    let Some(ldir) = legacy_dir else {
+    let Some(legacy_vault) = legacy else {
         return Ok(None);
     };
-    let legacy_vault = ldir.join("vault.db");
-    if !legacy_vault.is_file() {
-        return Ok(None);
-    }
 
     fs::create_dir_all(data_dir).map_err(|e| format!("No se pudo crear carpeta de Escriba: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700));
-    }
+    keep_private(data_dir, 0o700);
 
     // Copia atómica de `vault.db` (nunca borra ni modifica `com.fischmati.escriba/vault.db`).
     let tmp = target.with_extension("db.migrate.tmp");
     fs::copy(&legacy_vault, &tmp)
         .map_err(|e| format!("No se pudo copiar la bóveda anterior: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
+    keep_private(&tmp, 0o600);
     fs::rename(&tmp, &target)
         .map_err(|e| format!("No se pudo instalar la bóveda anterior: {e}"))?;
     let _ = fs::write(&origin_marker, legacy_vault.to_string_lossy().as_bytes());
 
     // Preservar también licencia y registro de prueba si existen en la carpeta anterior.
     for extra in ["prueba.json", "licencia.txt"] {
-        let src = ldir.join(extra);
+        let src = legacy_vault.with_file_name(extra);
         let dst = data_dir.join(extra);
         if src.is_file() && !dst.exists() {
             let _ = fs::copy(&src, &dst);
@@ -129,29 +115,19 @@ fn adopt_legacy_vault_if_needed(data_dir: &Path, legacy_dir: Option<&Path>) -> R
     Ok(Some(legacy_vault))
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VaultStatusInfo {
-    pub exists: bool,
-    pub unlocked: bool,
-    pub has_legacy: bool,
-    pub display_name: Option<String>,
-    pub identity_fingerprint: Option<String>,
-}
-
-pub fn status(data_dir: &Path, legacy_dir: Option<&Path>) -> VaultStatusInfo {
+pub fn status(data_dir: &Path, legacy_dir: Option<&Path>) -> Value {
     let created = vault_file(data_dir).exists();
     let has_legacy = !created && legacy_dir.is_some_and(|d| vault_file(d).is_file());
 
     let guard = session().ok();
     let active = guard.as_ref().and_then(|g| g.as_ref());
-    VaultStatusInfo {
-        exists: created || has_legacy,
-        unlocked: active.is_some(),
-        has_legacy,
-        display_name: active.map(|s| s.vault.profile().display_name.clone()),
-        identity_fingerprint: active.map(|s| data_encoding::HEXLOWER.encode(&s.vault.identity().public().fingerprint())),
-    }
+    json!({
+        "exists": created || has_legacy,
+        "unlocked": active.is_some(),
+        "hasLegacy": has_legacy,
+        "displayName": active.map(|s| &s.vault.profile().display_name),
+        "identityFingerprint": active.map(|s| data_encoding::HEXLOWER.encode(&s.vault.identity().public().fingerprint())),
+    })
 }
 
 pub fn create(
@@ -181,42 +157,17 @@ pub fn unlock(data_dir: &Path, passphrase: String, legacy_dir: Option<&Path>) ->
         return Err("No se encontró ninguna bóveda".into());
     }
 
-    // 1) Intentar con el secreto del llavero de la ruta actual.
-    let mut last_err: Option<String> = None;
-    let unlocked = match keystore::get(&target) {
-        Ok(secret) => match Vault::unlock(&target, &passphrase, &secret) {
-            Ok(v) => Some(v),
-            Err(e) => {
-                last_err = Some(e.into());
-                None
-            }
-        },
-        Err(e) => {
-            last_err = Some(e);
-            None
-        }
-    };
-
-    // 2) Fallback retrocompatible: si la bóveda vino de `com.fischmati.escriba/vault.db`,
-    //    leer el secreto del llavero bajo la ruta original y espejarlo en la ruta nueva.
-    let vault = if let Some(v) = unlocked {
-        v
-    } else if let Some(ref legacy_path) = legacy_vault {
-        match keystore::get(legacy_path) {
-            Ok(legacy_secret) => {
-                let v = Vault::unlock(&target, &passphrase, &legacy_secret)?;
-                // Espejar secreto al nuevo path para que próximos desbloqueos sean directos.
-                let _ = keystore::set(&target, &legacy_secret);
-                v
-            }
-            Err(_) => {
-                return Err(last_err.unwrap_or_else(|| "Contraseña incorrecta".into()));
-            }
-        }
-    } else {
-        return Err(last_err.unwrap_or_else(|| "Contraseña incorrecta".into()));
-    };
-
+    let opened = keystore::get(&target).and_then(|secret| Ok(Vault::unlock(&target, &passphrase, &secret)?));
+    let vault = opened.or_else(|e| {
+        // Si la bóveda vino de `com.fischmati.escriba/vault.db`, su secreto puede estar en el llavero con esa ruta.
+        let Some(secret) = legacy_vault.as_deref().and_then(|origin| keystore::get(origin).ok()) else {
+            return Err(e);
+        };
+        let vault = Vault::unlock(&target, &passphrase, &secret)?;
+        // Espejar secreto al nuevo path para que próximos desbloqueos sean directos.
+        let _ = keystore::set(&target, &secret);
+        Ok(vault)
+    })?;
     keep_open(vault, data_dir, legacy_vault)
 }
 
@@ -238,13 +189,9 @@ pub fn recover(
 pub fn change_passphrase(current_passphrase: String, new_passphrase: String) -> Result<(), String> {
     with_vault(|s| {
         let target = vault_file(&s.data_dir);
-        let secret = keystore::get(&target)
-            .or_else(|_| {
-                s.legacy_vault_path
-                    .as_deref()
-                    .ok_or_else(|| "Falta secreto del dispositivo".to_string())
-                    .and_then(keystore::get)
-            })?;
+        let secret = keystore::get(&target).or_else(|_| {
+            keystore::get(s.legacy_vault_path.as_deref().ok_or("Falta secreto del dispositivo")?)
+        })?;
         // Verificar contraseña actual antes de cambiarla.
         let _ = Vault::unlock(&target, &current_passphrase, &secret)?;
         s.vault.change_passphrase(&new_passphrase, &secret)?;
@@ -255,17 +202,7 @@ pub fn change_passphrase(current_passphrase: String, new_passphrase: String) -> 
 
 /// Bloquea la bóveda y libera `UnlockedVault`, disparando `SecretKey::Drop` (`zeroize` + `munlock`).
 pub fn lock() -> bool {
-    let Ok(mut guard) = session() else {
-        return false;
-    };
-    guard.take().is_some()
-}
-
-fn sqlcipher_key_hex() -> Result<Zeroizing<String>, String> {
-    with_vault(|s| {
-        let sub = s.vault.derive_subkey(SQLCIPHER_INFO);
-        Ok(Zeroizing::new(data_encoding::HEXLOWER.encode(sub.expose())))
-    })
+    session().is_ok_and(|mut open| open.take().is_some())
 }
 
 pub fn audio_master_key() -> Result<SecretKey, String> {
@@ -273,45 +210,16 @@ pub fn audio_master_key() -> Result<SecretKey, String> {
 }
 
 pub fn open_vault_store_db(db_path: &str) -> Result<SqlCipherDb, String> {
-    SqlCipherDb::open_internal(db_path, Some(sqlcipher_key_hex()?), false)
+    let key_hex = with_vault(|s| {
+        let key = s.vault.derive_subkey(SQLCIPHER_INFO);
+        Ok(Zeroizing::new(data_encoding::HEXLOWER.encode(key.expose())))
+    })?;
+    SqlCipherDb::open_internal(db_path, Some(key_hex), false)
 }
 
-/// Representación plana (en memoria durante la migración) de una sesión guardada en `vault.db`
-/// para poblar idempotentemente `yogurt.db` cifrado sin perder ninguna sesión previa.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LegacySegmentExport {
-    pub corrected: bool,
-    pub turns: Vec<(usize, String)>,
-    pub seq: u32,
-    pub track: &'static str,
-    pub start_ms: u64,
-    pub end_ms: u64,
-    pub text: String,
-    pub speaker: Option<String>,
-    pub hidden: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LegacyMeetingExport {
-    pub speaker_revision: u64,
-    pub cuts: Vec<Cut>,
-    pub id: Uuid,
-    pub title: String,
-    pub started_at: i64,
-    pub ended_at: Option<i64>,
-    pub language: String,
-    pub summary: Option<String>,
-    pub summary_edited: bool,
-    pub has_audio: bool,
-    pub is_mine: bool,
-    pub recording: bool,
-    pub partial: bool,
-    pub segments: Vec<LegacySegmentExport>,
-}
-
-pub fn export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: bool) -> Result<Vec<LegacyMeetingExport>, String> {
+/// Las sesiones guardadas en `vault.db`, como las lee la app para poblar `yogurt.db` cifrado
+/// sin perder ninguna sesión previa.
+pub fn export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: bool) -> Result<Vec<Value>, String> {
     with_vault(|s| {
         let v = &s.vault;
         let meetings = match ids {
@@ -333,7 +241,7 @@ pub fn export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: bool) -
     })
 }
 
-fn export_meeting(v: &UnlockedVault, m: Meeting, transcript_only: bool) -> Result<LegacyMeetingExport, String> {
+fn export_meeting(v: &UnlockedVault, m: Meeting, transcript_only: bool) -> Result<Value, String> {
     let is_mine = v.is_mine(&m);
     let recorder = if is_mine {
         "me".to_owned()
@@ -350,28 +258,30 @@ fn export_meeting(v: &UnlockedVault, m: Meeting, transcript_only: bool) -> Resul
     // Incremental transcript events for an existing receiver must not
     // decrypt the summary archive or scan audio clips on every line.
     let summary = if transcript_only { None } else { v.current_summary(&m.id).unwrap_or_default() };
-    Ok(LegacyMeetingExport {
-        segments: signed.into_iter().map(|seg| export_segment(seg, &notes, &aliases, &recorder, is_mine)).collect(),
-        speaker_revision: notes.revision,
-        summary_edited: summary.as_ref().is_some_and(|x| x.edited),
-        summary: summary.map(|x| x.text),
-        has_audio: !transcript_only && v.has_audio(&m.id).unwrap_or(false),
-        is_mine,
-        recording: m.status == MeetingStatus::Recording,
-        partial: m.partial_transcript,
-        started_at: m.started_at.unwrap_or(m.created_at),
-        ended_at: m.ended_at,
-        cuts: m.division.cuts,
-        id: m.id,
-        title: m.title,
-        language: m.language,
-    })
+    let segments: Vec<Value> =
+        signed.into_iter().map(|seg| export_segment(seg, &notes, &aliases, &recorder, is_mine)).collect();
+    Ok(json!({
+        "id": m.id,
+        "title": m.title,
+        "language": m.language,
+        "startedAt": m.started_at.unwrap_or(m.created_at),
+        "endedAt": m.ended_at,
+        "recording": m.status == MeetingStatus::Recording,
+        "partial": m.partial_transcript,
+        "isMine": is_mine,
+        "hasAudio": !transcript_only && v.has_audio(&m.id).unwrap_or(false),
+        "cuts": m.division.cuts,
+        "summary": summary.as_ref().map(|x| &x.text),
+        "summaryEdited": summary.as_ref().is_some_and(|x| x.edited),
+        "speakerRevision": notes.revision,
+        "segments": segments,
+    }))
 }
 
 /// Las correcciones viajan separadas del texto firmado y de la pista de audio.
 fn export_segment(
     seg: Segment, notes: &SpeakerNotes, aliases: &BTreeMap<String, String>, recorder: &str, is_mine: bool,
-) -> LegacySegmentExport {
+) -> Value {
     let is_me = seg.speaker.as_deref()
         .is_some_and(|voice| ["me", "yo", "mic"].iter().any(|me| voice.eq_ignore_ascii_case(me)));
     let reading = notes.reading(&seg, aliases);
@@ -391,21 +301,21 @@ fn export_segment(
         })
     };
     let turns = if reading.len() > 1 {
-        reading.iter().map(|t| (t.at, t.label.to_owned())).collect()
+        reading.iter().map(|t| (t.at, t.label)).collect()
     } else {
         Vec::new()
     };
-    LegacySegmentExport {
-        corrected,
-        turns,
-        seq: seg.seq,
-        track: if is_mine && is_me { "me" } else { "them" },
-        start_ms: seg.start_ms,
-        end_ms: seg.end_ms,
-        text: seg.text,
-        speaker,
-        hidden: notes.hidden.contains(&seg.seq),
-    }
+    json!({
+        "seq": seg.seq,
+        "track": if is_mine && is_me { "me" } else { "them" },
+        "startMs": seg.start_ms,
+        "endMs": seg.end_ms,
+        "text": seg.text,
+        "speaker": speaker,
+        "corrected": corrected,
+        "turns": turns,
+        "hidden": notes.hidden.contains(&seg.seq),
+    })
 }
 
 /// Exporta el audio cifrado de una sesión legacy en `vault.db` directamente a un archivo `.wav.enc` cifrado por bloques.
@@ -419,7 +329,7 @@ pub fn export_legacy_audio_encrypted(meeting_id: &str, dest_enc_path: &Path) -> 
     let Some(wav) = wav_opt else {
         return Ok(false);
     };
-    audio_crypto::encrypt_bytes_to_file(&audio_key, &wav, "wav", dest_enc_path)?;
+    audio_crypto::encrypt(&audio_key, wav.as_slice(), wav.len() as u64, "wav", dest_enc_path)?;
     Ok(true)
 }
 

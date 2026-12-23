@@ -20,10 +20,12 @@ use std::{
 use escriba_core::crypto::{self, SecretKey};
 use zeroize::Zeroizing;
 
+use crate::keep_private;
+
 pub const MAGIC: &[u8; 8] = b"ESCAUD01";
 pub const HEADER_LEN: u64 = 48;
 pub const DEFAULT_CHUNK_SIZE: u32 = 65_536;
-const AEAD_OVERHEAD: u64 = 24 + 16; // XChaCha20 nonce (24) + Poly1305 tag (16)
+const AEAD_OVERHEAD: usize = 24 + 16; // XChaCha20 nonce (24) + Poly1305 tag (16)
 
 #[derive(Debug, Clone)]
 pub struct AudioEncHeader {
@@ -33,21 +35,40 @@ pub struct AudioEncHeader {
     pub file_salt: [u8; 16],
 }
 
-fn file_key(master_audio_key: &SecretKey, file_salt: &[u8; 16]) -> SecretKey {
-    crypto::hkdf(
-        Some(file_salt),
-        master_audio_key.expose(),
-        b"escriba/v2/audio-file",
-    )
-}
+/// Todo lo que hace falta para sellar o abrir un bloque sale de la cabecera.
+impl AudioEncHeader {
+    fn file_key(&self, master_audio_key: &SecretKey) -> SecretKey {
+        crypto::hkdf(
+            Some(&self.file_salt),
+            master_audio_key.expose(),
+            b"escriba/v2/audio-file",
+        )
+    }
 
-fn chunk_aad(file_salt: &[u8; 16], index: u64, is_last: bool) -> [u8; 23 + 16 + 8 + 1] {
-    let mut aad = [0u8; 23 + 16 + 8 + 1];
-    aad[0..23].copy_from_slice(b"escriba/v2/audio-chunk\0");
-    aad[23..39].copy_from_slice(file_salt);
-    aad[39..47].copy_from_slice(&index.to_le_bytes());
-    aad[47] = u8::from(is_last);
-    aad
+    fn total_chunks(&self) -> u64 {
+        self.plain_size.div_ceil(u64::from(self.chunk_size))
+    }
+
+    /// Bytes en claro del bloque `index`: todos están llenos, salvo el último.
+    fn chunk_len(&self, index: u64) -> usize {
+        let step = u64::from(self.chunk_size);
+        (self.plain_size - index * step).min(step) as usize
+    }
+
+    fn chunk_aad(&self, index: u64) -> [u8; 23 + 16 + 8 + 1] {
+        let is_last = index + 1 == self.total_chunks();
+        let mut aad = [0u8; 23 + 16 + 8 + 1];
+        aad[0..23].copy_from_slice(b"escriba/v2/audio-chunk\0");
+        aad[23..39].copy_from_slice(&self.file_salt);
+        aad[39..47].copy_from_slice(&index.to_le_bytes());
+        aad[47] = u8::from(is_last);
+        aad
+    }
+
+    fn open_chunk(&self, fkey: &SecretKey, index: u64, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+        crypto::open(fkey, &self.chunk_aad(index), sealed)
+            .map_err(|_| "Error autenticando bloque de audio cifrado".to_string())
+    }
 }
 
 fn encode_header(h: &AudioEncHeader) -> Result<[u8; HEADER_LEN as usize], String> {
@@ -66,6 +87,11 @@ fn encode_header(h: &AudioEncHeader) -> Result<[u8; HEADER_LEN as usize], String
 }
 
 pub fn read_header(enc_path: &Path) -> Result<AudioEncHeader, String> {
+    open_encrypted(enc_path).map(|(_, header)| header)
+}
+
+/// Abre el archivo y lee su cabecera. Lo que sigue por leer es el primer bloque.
+fn open_encrypted(enc_path: &Path) -> Result<(File, AudioEncHeader), String> {
     let mut f = File::open(enc_path).map_err(|e| format!("No se pudo abrir audio cifrado: {e}"))?;
     let mut buf = [0u8; HEADER_LEN as usize];
     f.read_exact(&mut buf)
@@ -85,134 +111,64 @@ pub fn read_header(enc_path: &Path) -> Result<AudioEncHeader, String> {
     let ext = std::str::from_utf8(&buf[24..24 + ext_len])
         .map_err(|_| "Extensión de audio corrupta".to_string())?
         .to_string();
-    let mut file_salt = [0u8; 16];
-    file_salt.copy_from_slice(&buf[32..48]);
-    Ok(AudioEncHeader {
-        chunk_size,
-        plain_size,
-        ext,
-        file_salt,
-    })
+    let file_salt = buf[32..48].try_into().unwrap();
+    Ok((f, AudioEncHeader { chunk_size, plain_size, ext, file_salt }))
 }
 
-pub fn encrypt_bytes_to_file(
+/// Cifra los `plain_size` bytes de `plain` a `enc_path` (atómico).
+pub fn encrypt(
     master_audio_key: &SecretKey,
-    plain: &[u8],
+    mut plain: impl Read,
+    plain_size: u64,
     ext: &str,
     enc_path: &Path,
-) -> Result<u64, String> {
+) -> Result<(), String> {
     if let Some(parent) = enc_path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let file_salt: [u8; 16] = crypto::random_array().map_err(|e| e.to_string())?;
-    let fkey = file_key(master_audio_key, &file_salt);
-    let plain_size = plain.len() as u64;
     let header = AudioEncHeader {
         chunk_size: DEFAULT_CHUNK_SIZE,
         plain_size,
         ext: ext.to_ascii_lowercase(),
-        file_salt,
+        file_salt: crypto::random_array()?,
     };
+    let fkey = header.file_key(master_audio_key);
     let tmp = enc_path.with_extension("enc.tmp");
-    let res = (|| -> Result<(), String> {
+    let written = (|| -> Result<(), String> {
         let mut out = File::create(&tmp).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-        }
+        keep_private(&tmp, 0o600);
         out.write_all(&encode_header(&header)?)
             .map_err(|e| e.to_string())?;
-        let step = DEFAULT_CHUNK_SIZE as usize;
-        let total_chunks = if plain.is_empty() {
-            0
-        } else {
-            plain.len().div_ceil(step)
-        };
-        for (idx, chunk) in plain.chunks(step).enumerate() {
-            let is_last = idx + 1 == total_chunks;
-            let aad = chunk_aad(&file_salt, idx as u64, is_last);
-            let sealed = crypto::seal(&fkey, &aad, chunk).map_err(|e| e.to_string())?;
+        let mut buf = Zeroizing::new(vec![0u8; DEFAULT_CHUNK_SIZE as usize]);
+        for idx in 0..header.total_chunks() {
+            let chunk = &mut buf[..header.chunk_len(idx)];
+            plain
+                .read_exact(chunk)
+                .map_err(|e| format!("Error leyendo audio plano: {e}"))?;
+            let sealed = crypto::seal(&fkey, &header.chunk_aad(idx), chunk)?;
             out.write_all(&sealed).map_err(|e| e.to_string())?;
         }
-        out.sync_all().map_err(|e| e.to_string())?;
-        Ok(())
+        out.sync_all().map_err(|e| e.to_string())
     })();
-    if let Err(e) = res {
+    let done = written.and_then(|()| fs::rename(&tmp, enc_path).map_err(|e| e.to_string()));
+    if done.is_err() {
         let _ = fs::remove_file(&tmp);
-        return Err(e);
     }
-    fs::rename(&tmp, enc_path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        e.to_string()
-    })?;
-    Ok(plain_size)
+    done
 }
 
-/// Cifra `plain_path` a `enc_path` (atómico).
+/// Cifra `plain_path` a `enc_path` y devuelve su tamaño en claro.
 pub fn encrypt_file(
     master_audio_key: &SecretKey,
     plain_path: &Path,
     enc_path: &Path,
     ext: &str,
 ) -> Result<u64, String> {
-    if let Some(parent) = enc_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let meta = fs::metadata(plain_path).map_err(|e| format!("Audio plano inexistente: {e}"))?;
-    let plain_size = meta.len();
-    let file_salt: [u8; 16] = crypto::random_array().map_err(|e| e.to_string())?;
-    let fkey = file_key(master_audio_key, &file_salt);
-    let header = AudioEncHeader {
-        chunk_size: DEFAULT_CHUNK_SIZE,
-        plain_size,
-        ext: ext.to_ascii_lowercase(),
-        file_salt,
-    };
-
-    let tmp = enc_path.with_extension("enc.tmp");
-    let res = (|| -> Result<(), String> {
-        let mut src = File::open(plain_path).map_err(|e| e.to_string())?;
-        let mut out = File::create(&tmp).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-        }
-        out.write_all(&encode_header(&header)?)
-            .map_err(|e| e.to_string())?;
-        let step = DEFAULT_CHUNK_SIZE as usize;
-        let total_chunks = if plain_size == 0 {
-            0
-        } else {
-            plain_size.div_ceil(step as u64)
-        };
-        let mut buf = Zeroizing::new(vec![0u8; step]);
-        let mut idx: u64 = 0;
-        let mut remaining = plain_size;
-        while remaining > 0 {
-            let want = (remaining as usize).min(step);
-            src.read_exact(&mut buf[..want])
-                .map_err(|e| format!("Error leyendo audio plano: {e}"))?;
-            let is_last = idx + 1 == total_chunks;
-            let aad = chunk_aad(&file_salt, idx, is_last);
-            let sealed = crypto::seal(&fkey, &aad, &buf[..want]).map_err(|e| e.to_string())?;
-            out.write_all(&sealed).map_err(|e| e.to_string())?;
-            remaining -= want as u64;
-            idx += 1;
-        }
-        out.sync_all().map_err(|e| e.to_string())?;
-        Ok(())
-    })();
-
-    if let Err(e) = res {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
-    fs::rename(&tmp, enc_path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        e.to_string()
-    })?;
+    let plain_size = fs::metadata(plain_path)
+        .map_err(|e| format!("Audio plano inexistente: {e}"))?
+        .len();
+    let plain = File::open(plain_path).map_err(|e| e.to_string())?;
+    encrypt(master_audio_key, plain, plain_size, ext, enc_path)?;
     Ok(plain_size)
 }
 
@@ -223,42 +179,26 @@ pub fn decrypt_range(
     start: u64,
     end: u64,
 ) -> Result<Vec<u8>, String> {
-    let header = read_header(enc_path)?;
-    if header.plain_size == 0 {
+    let (mut f, header) = open_encrypted(enc_path)?;
+    let stop = end.saturating_add(1).min(header.plain_size);
+    if start >= stop {
         return Ok(Vec::new());
     }
-    let clamped_end = end.min(header.plain_size - 1);
-    if start > clamped_end {
-        return Ok(Vec::new());
-    }
-    let fkey = file_key(master_audio_key, &header.file_salt);
+    let fkey = header.file_key(master_audio_key);
     let step = u64::from(header.chunk_size);
-    let total_chunks = header.plain_size.div_ceil(step);
     let first_chunk = start / step;
-    let last_chunk = clamped_end / step;
-    let enc_stride = step + AEAD_OVERHEAD;
-
-    let mut f = File::open(enc_path).map_err(|e| e.to_string())?;
-    let want_len = (clamped_end - start + 1) as usize;
-    let mut out = Vec::with_capacity(want_len);
-
-    for idx in first_chunk..=last_chunk {
-        let chunk_plain_start = idx * step;
-        let chunk_plain_len = (header.plain_size - chunk_plain_start).min(step);
-        let chunk_enc_len = (chunk_plain_len + AEAD_OVERHEAD) as usize;
-        let disk_offset = HEADER_LEN + idx * enc_stride;
-        f.seek(SeekFrom::Start(disk_offset))
-            .map_err(|e| e.to_string())?;
-        let mut sealed = vec![0u8; chunk_enc_len];
+    f.seek(SeekFrom::Start(HEADER_LEN + first_chunk * (step + AEAD_OVERHEAD as u64)))
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::with_capacity((stop - start) as usize);
+    for idx in first_chunk..stop.div_ceil(step) {
+        let mut sealed = vec![0u8; header.chunk_len(idx) + AEAD_OVERHEAD];
         f.read_exact(&mut sealed)
             .map_err(|e| format!("Bloque de audio cifrado truncado: {e}"))?;
-        let is_last = idx + 1 == total_chunks;
-        let aad = chunk_aad(&header.file_salt, idx, is_last);
-        let plain = crypto::open(&fkey, &aad, &sealed)
-            .map_err(|_| "Error autenticando bloque de audio cifrado".to_string())?;
-        let slice_start = start.saturating_sub(chunk_plain_start) as usize;
-        let slice_end = (clamped_end - chunk_plain_start + 1).min(chunk_plain_len) as usize;
-        out.extend_from_slice(&plain[slice_start..slice_end]);
+        let plain = header.open_chunk(&fkey, idx, &sealed)?;
+        let chunk_start = idx * step;
+        let from = start.saturating_sub(chunk_start) as usize;
+        let to = (stop - chunk_start).min(plain.len() as u64) as usize;
+        out.extend_from_slice(&plain[from..to]);
     }
     Ok(out)
 }
@@ -269,32 +209,14 @@ pub fn decrypt_to_file(
     enc_path: &Path,
     dest_path: &Path,
 ) -> Result<AudioEncHeader, String> {
-    let header = read_header(enc_path)?;
-    let fkey = file_key(master_audio_key, &header.file_salt);
-    let step = u64::from(header.chunk_size);
-    let total_chunks = if header.plain_size == 0 {
-        0
-    } else {
-        header.plain_size.div_ceil(step)
-    };
-    let mut src = File::open(enc_path).map_err(|e| e.to_string())?;
-    src.seek(SeekFrom::Start(HEADER_LEN))
-        .map_err(|e| e.to_string())?;
+    let (mut src, header) = open_encrypted(enc_path)?;
+    let fkey = header.file_key(master_audio_key);
     let mut out = File::create(dest_path).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(dest_path, fs::Permissions::from_mode(0o600));
-    }
-    for idx in 0..total_chunks {
-        let chunk_plain_start = idx * step;
-        let chunk_plain_len = (header.plain_size - chunk_plain_start).min(step);
-        let mut sealed = vec![0u8; (chunk_plain_len + AEAD_OVERHEAD) as usize];
+    keep_private(dest_path, 0o600);
+    for idx in 0..header.total_chunks() {
+        let mut sealed = vec![0u8; header.chunk_len(idx) + AEAD_OVERHEAD];
         src.read_exact(&mut sealed).map_err(|e| e.to_string())?;
-        let is_last = idx + 1 == total_chunks;
-        let aad = chunk_aad(&header.file_salt, idx, is_last);
-        let plain = crypto::open(&fkey, &aad, &sealed)
-            .map_err(|_| "Error autenticando bloque de audio cifrado".to_string())?;
+        let plain = header.open_chunk(&fkey, idx, &sealed)?;
         out.write_all(&plain).map_err(|e| e.to_string())?;
     }
     Ok(header)

@@ -44,44 +44,40 @@ pub fn read_frame<R: Read, T: DeserializeOwned>(r: &mut R) -> io::Result<Option<
 }
 
 /// Lleva audio y texto de pacientes: se borra de la memoria al soltarlo, en la app y en el worker.
+/// Cada pedido se contesta con un `Result`, con el texto del error si falló.
 ///
 /// La trama lleva el número de orden de cada variante: la app y el worker se compilan siempre juntos.
 #[derive(Debug, Serialize, Deserialize, ZeroizeOnDrop)]
 pub enum Request {
-    /// Carga Qwen3-ASR GGUF + mmproj en llama.cpp (Metal/Vulkan) dentro del sandbox.
+    /// Carga Qwen3-ASR GGUF + mmproj en llama.cpp (Metal/Vulkan) dentro del sandbox. Contesta `()`.
     LoadQwen3Asr {
         model_path: String,
         mmproj_path: String,
         gpu: bool,
     },
-    /// Transcribe un recorte 16 kHz mono usando Qwen3-ASR con idioma y prompt de vocabulario.
+    /// Transcribe un recorte 16 kHz mono usando Qwen3-ASR con idioma y prompt de vocabulario. Contesta `Reading`.
     /// `language` admite varios (`es,en`). Con `max_tokens` en cero solo dice qué idioma oye.
     TranscribeAudio {
-        id: u64,
         pcm: Vec<f32>,
-        language: Option<String>,
-        prompt: Option<String>,
+        language: String,
+        prompt: String,
         max_tokens: u32,
     },
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub enum Response {
-    Ready { model: String, n_ctx: u32, info: String },
-    Error { id: Option<u64>, message: String },
-    Transcript {
-        id: u64,
-        text: String,
-        elapsed_ms: u64,
-        pieces: Vec<String>,
-        logprobs: Vec<f64>,
-        /// Código del idioma en que se escribió.
-        language: String,
-        /// Idiomas oídos (`none`: sin voz) y su probabilidad, de mayor a menor.
-        heard: Vec<(String, f64)>,
-        /// Se quedó repitiendo lo mismo, o no terminó.
-        looped: bool,
-    },
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Reading {
+    pub text: String,
+    pub pieces: Vec<String>,
+    pub logprobs: Vec<f64>,
+    /// Código del idioma en que se escribió el texto.
+    pub language: String,
+    /// Lo que el modelo oye antes de escribir: el código de cada idioma y `none` (sin voz), con su
+    /// probabilidad, de mayor a menor.
+    pub heard: Vec<(String, f64)>,
+    /// El modelo se quedó repitiendo lo mismo, o no terminó. El texto llega hasta la primera repetición.
+    pub looped: bool,
+    pub elapsed_ms: u64,
 }
 
 #[cfg(test)]
@@ -100,10 +96,9 @@ mod tests {
         let mut buf = Vec::new();
         write_frame(&mut buf, &Request::LoadQwen3Asr { model_path: "m.gguf".into(), mmproj_path: "p.gguf".into(), gpu: true }).unwrap();
         write_frame(&mut buf, &Request::TranscribeAudio {
-            id: 42,
             pcm: samples.to_vec(),
-            language: Some("es,en".into()),
-            prompt: Some("Conversación".into()),
+            language: "es,en".into(),
+            prompt: "Conversación".into(),
             max_tokens: 192,
         })
         .unwrap();
@@ -113,12 +108,12 @@ mod tests {
             read_frame(&mut r).unwrap(),
             Some(Request::LoadQwen3Asr { ref model_path, ref mmproj_path, gpu: true }) if model_path == "m.gguf" && mmproj_path == "p.gguf"
         ));
-        let Some(Request::TranscribeAudio { id: 42, ref pcm, ref language, ref prompt, max_tokens: 192 }) = read_frame(&mut r).unwrap() else {
+        let Some(Request::TranscribeAudio { ref pcm, ref language, ref prompt, max_tokens: 192 }) = read_frame(&mut r).unwrap() else {
             panic!("se esperaba un pedido de transcripción");
         };
         // Bit por bit: la comparación común da por iguales a 0 y -0.
         assert_eq!(pcm.iter().map(|s| s.to_bits()).collect::<Vec<_>>(), samples.map(f32::to_bits));
-        assert_eq!((language.as_deref(), prompt.as_deref()), (Some("es,en"), Some("Conversación")));
+        assert_eq!((language.as_str(), prompt.as_str()), ("es,en", "Conversación"));
         assert!(read_frame::<_, Request>(&mut r).unwrap().is_none());
     }
 }

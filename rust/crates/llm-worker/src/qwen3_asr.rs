@@ -1,8 +1,9 @@
 //! Transcripción multimodal con Qwen3-ASR GGUF vía `llama.cpp` (`mtmd`),
 //! con aceleración GPU Metal (macOS/iOS) y Vulkan (Windows/Linux) + prompt de vocabulario.
 
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, time::Instant};
 
+use escriba_ipc::Reading;
 use llama_cpp_2::{
     context::{LlamaContext, params::LlamaContextParams},
     llama_backend::LlamaBackend,
@@ -14,19 +15,6 @@ use llama_cpp_2::{
 use zeroize::Zeroize;
 
 const N_BATCH: usize = 512;
-
-#[derive(Debug, Default)]
-pub struct Reading {
-    pub text: String,
-    pub pieces: Vec<String>,
-    pub logprobs: Vec<f64>,
-    /// Código del idioma en que se escribió el texto.
-    pub language: String,
-    /// Lo que el modelo oye antes de escribir: el código de cada idioma y `none` (sin voz), con su probabilidad.
-    pub heard: Vec<(String, f64)>,
-    /// El modelo se quedó repitiendo lo mismo, o no terminó. El texto llega hasta la primera repetición.
-    pub looped: bool,
-}
 
 // Greedy decoding chooses the largest logit. Subtract it before the
 // exponentials and read the distribution before the next decode.
@@ -134,7 +122,7 @@ impl<'a> Reader<'a> {
             .map_err(|e| format!("no se pudo crear contexto Qwen3-ASR: {e}"))
     }
 
-    /// Transcribe un recorte 16 kHz mono con prompt opcional de vocabulario/contexto.
+    /// Transcribe un recorte 16 kHz mono con prompt de vocabulario/contexto, que puede ir vacío.
     ///
     /// `language` es el idioma en que se escribe (`es`), varios posibles (`es,en`: gana el que mejor
     /// se oye) o `auto`. El modelo dice qué idioma oye antes de escribir, y eso se informa siempre.
@@ -142,10 +130,11 @@ impl<'a> Reader<'a> {
     pub fn transcribe(
         &mut self,
         pcm_16k: &[f32],
-        language: Option<&str>,
-        prompt: Option<&str>,
+        language: &str,
+        prompt: &str,
         max_tokens: u32,
     ) -> Result<Reading, String> {
+        let started = Instant::now();
         let bitmap = MtmdBitmap::from_audio_data(pcm_16k)
             .map_err(|e| format!("error al preparar audio para Qwen3-ASR: {e}"))?;
         let chunks = self
@@ -171,7 +160,7 @@ impl<'a> Reader<'a> {
             Reading { language: code.into(), heard, ..self.write(&mut ctx, pos, name, max_tokens)? }
         };
         self.ctx = Some(ctx);
-        Ok(output)
+        Ok(Reading { elapsed_ms: started.elapsed().as_millis() as u64, ..output })
     }
 
     fn write(&self, ctx: &mut LlamaContext<'_>, mut pos: i32, language_name: &str, max_tokens: u32) -> Result<Reading, String> {
@@ -250,8 +239,8 @@ fn heard_languages(logits: &[f32], token_of: impl Fn(&str) -> Option<usize>) -> 
 }
 
 /// El idioma en que se escribe: el pedido, el que mejor se oye entre varios pedidos, o el que mejor se oye de todos.
-fn chosen_language(asked: Option<&str>, heard: &[(String, f64)]) -> Language {
-    let asked: Vec<Language> = asked.unwrap_or("").split(',').filter_map(known_language).collect();
+fn chosen_language(asked: &str, heard: &[(String, f64)]) -> Language {
+    let asked: Vec<Language> = asked.split(',').filter_map(known_language).collect();
     let mut order = heard.iter().filter_map(|(code, _)| known_language(code));
     if asked.is_empty() {
         return order.next().unwrap_or(NO_SPEECH);
@@ -278,8 +267,8 @@ fn before_loop(tokens: &[i32]) -> Option<usize> {
 /// Construye el prompt oficial de Qwen3-ASR con contexto/vocabulario en `system` y el marcador
 /// `<__media__>` en `user` (envuelto automáticamente por `mtmd` con `<|audio_start|>...<|audio_end|>`).
 /// Termina justo donde el modelo nombra el idioma que oye.
-fn build_qwen3_asr_prompt(context_prompt: Option<&str>) -> String {
-    let sys = context_prompt.map(str::trim).unwrap_or("");
+fn build_qwen3_asr_prompt(context_prompt: &str) -> String {
+    let sys = context_prompt.trim();
     let marker = mtmd_default_marker();
     format!("<|im_start|>system\n{sys}<|im_end|>\n<|im_start|>user\n{marker}<|im_end|>\n<|im_start|>assistant\nlanguage")
 }
@@ -303,7 +292,7 @@ mod tests {
 
     #[test]
     fn prompt_carries_the_vocabulary_and_stops_where_the_language_goes() {
-        let p = build_qwen3_asr_prompt(Some("Clonazepam, Farid, Recoleta"));
+        let p = build_qwen3_asr_prompt("Clonazepam, Farid, Recoleta");
         assert!(p.contains("<|im_start|>system\nClonazepam, Farid, Recoleta<|im_end|>"));
         assert!(p.contains("<__media__>"));
         assert!(p.ends_with("<|im_start|>assistant\nlanguage"));
@@ -321,11 +310,11 @@ mod tests {
     #[test]
     fn writes_in_the_language_asked_or_the_best_heard_of_several() {
         let heard = [("zh".to_string(), 0.6), ("en".to_string(), 0.3), ("es".to_string(), 0.1)];
-        assert_eq!(chosen_language(Some("es"), &heard), ("es", "Spanish"));
-        assert_eq!(chosen_language(Some("es,en"), &heard), ("en", "English"));
-        assert_eq!(chosen_language(Some("pt,it"), &heard), ("pt", "Portuguese"));
-        assert_eq!(chosen_language(Some("auto"), &heard), ("zh", "Chinese"));
-        assert_eq!(chosen_language(None, &[("none".to_string(), 0.9)]), ("none", "None"));
+        assert_eq!(chosen_language("es", &heard), ("es", "Spanish"));
+        assert_eq!(chosen_language("es,en", &heard), ("en", "English"));
+        assert_eq!(chosen_language("pt,it", &heard), ("pt", "Portuguese"));
+        assert_eq!(chosen_language("auto", &heard), ("zh", "Chinese"));
+        assert_eq!(chosen_language("auto", &[("none".to_string(), 0.9)]), ("none", "None"));
     }
 
     #[test]

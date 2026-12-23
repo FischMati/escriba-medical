@@ -22,7 +22,7 @@ use rusqlite::{
 };
 use zeroize::Zeroizing;
 
-use crate::err;
+use crate::{err, keep_private};
 
 const SQLITE_PLAIN_HEADER: &[u8; 16] = b"SQLite format 3\0";
 const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
@@ -92,11 +92,7 @@ fn migrate_plaintext_to_sqlcipher(path: &Path, key_hex: &str) -> std::result::Re
             .map_err(|e| format!("Error verificando base migrada: {e}"))?;
         apply_key(&verify, key_hex)?;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
+    keep_private(&tmp, 0o600);
     let _ = fs::remove_file(format!("{}-wal", path.display()));
     let _ = fs::remove_file(format!("{}-shm", path.display()));
     fs::rename(&tmp, path).map_err(|e| format!("Error reemplazando base migrada: {e}"))?;
@@ -108,23 +104,12 @@ fn open_connection(
     key_hex: Option<&str>,
     read_only: bool,
 ) -> std::result::Result<Connection, String> {
-    if path == ":memory:" {
-        let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
-        if let Some(hex) = key_hex {
-            apply_key(&conn, hex)?;
-        }
-        return Ok(conn);
-    }
-
     let p = Path::new(path);
     if !read_only {
-        if let Some(parent) = p.parent()
-            && !parent.as_os_str().is_empty()
-        {
+        if let Some(parent) = p.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         if let Some(hex) = key_hex
-            && p.is_file()
             && is_plaintext_sqlite(p)
         {
             migrate_plaintext_to_sqlcipher(p, hex)?;
@@ -140,11 +125,7 @@ fn open_connection(
     };
     let conn = Connection::open_with_flags(p, flags).map_err(|e| e.to_string())?;
     if !read_only {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o600));
-        }
+        keep_private(p, 0o600);
     }
     if let Some(hex) = key_hex {
         apply_key(&conn, hex)?;
@@ -239,7 +220,7 @@ pub struct SqlRunResult {
 #[napi]
 pub struct SqlCipherDb {
     conn: Mutex<Option<Connection>>,
-    key_hex: Zeroizing<Option<String>>,
+    key_hex: Option<Zeroizing<String>>,
 }
 
 impl SqlCipherDb {
@@ -249,10 +230,7 @@ impl SqlCipherDb {
         read_only: bool,
     ) -> std::result::Result<Self, String> {
         let conn = open_connection(path, key_hex.as_deref().map(String::as_str), read_only)?;
-        Ok(Self {
-            conn: Mutex::new(Some(conn)),
-            key_hex: Zeroizing::new(key_hex.map(|z| z.to_string())),
-        })
+        Ok(Self { conn: Mutex::new(Some(conn)), key_hex })
     }
 
     fn with_conn<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
@@ -270,7 +248,7 @@ impl SqlCipherDb {
         let values = sqlite_values(params)?;
         self.with_conn(|conn| {
             let mut stmt = conn.prepare_cached(sql).map_err(err)?;
-            let col_names: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
+            let col_names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
             let mut rows = stmt.query(params_from_iter(values)).map_err(err)?;
             let mut out = Vec::new();
             while out.len() < limit && let Some(row) = rows.next().map_err(err)? {
@@ -333,7 +311,8 @@ impl SqlCipherDb {
     pub fn snapshot_to(&self, dest_path: String) -> Result<()> {
         self.with_conn(|src| {
             let _ = fs::remove_file(&dest_path);
-            let mut dst = open_connection(&dest_path, self.key_hex.as_deref(), false).map_err(err)?;
+            let key_hex = self.key_hex.as_deref().map(String::as_str);
+            let mut dst = open_connection(&dest_path, key_hex, false).map_err(err)?;
             let backup = Backup::new(src, &mut dst).map_err(err)?;
             backup.run_to_completion(256, Duration::from_millis(5), None).map_err(err)
         })
@@ -346,7 +325,7 @@ impl SqlCipherDb {
     pub fn open_sibling(&self, sibling_path: String, read_only: Option<bool>) -> Result<SqlCipherDb> {
         let read_only = read_only.unwrap_or(false);
         let plain_backup = read_only && is_plaintext_sqlite(Path::new(&sibling_path));
-        let key = if plain_backup { None } else { self.key_hex.as_ref().map(|k| Zeroizing::new(k.clone())) };
+        let key = if plain_backup { None } else { self.key_hex.clone() };
         SqlCipherDb::open_internal(&sibling_path, key, read_only).map_err(|e| {
             if read_only && !plain_backup {
                 err(
