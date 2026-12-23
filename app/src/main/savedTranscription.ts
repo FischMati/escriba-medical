@@ -4,6 +4,7 @@ import type { Track } from './capture'
 import type { RecordedOptions } from './asr'
 import type { TranscriptionState } from '../shared/transcription'
 import { previousSpeaker } from '../shared/transcriptReplacement'
+import { soundStart } from '../escriba/splitAudio'
 
 /** One queue for uploaded audio and saved recordings. Stopping never deletes either. */
 export function createSavedTranscriptions(d: {
@@ -45,7 +46,7 @@ export function createSavedTranscriptions(d: {
         const job={id,abort:new AbortController(),stopped:false,recognitionFailed:false};running=job;set(id,'transcribing')
         let draftFailed=false
         try {
-          const tracks=await d.tracks(id)
+          const {tracks,startMs}=soundStart(await d.tracks(id))
           if(!Object.keys(tracks).length)throw new Error('No saved audio')
           if(!meeting.transcriptionAgain)d.store.retryAsrCleanup(id)
           const segments=meeting.transcriptionAgain?d.store.transcriptionDraft(id):d.store.segments(id,{hidden:true})
@@ -74,7 +75,7 @@ export function createSavedTranscriptions(d: {
           if(job.abort.signal.aborted){if(job.stopped)stopped(id);else set(id,d.recording()?'waiting-recording':'queued');continue}
           if(!complete)throw new Error('Saved transcription incomplete')
           if(meeting.transcriptionAgain&&!d.store.transcriptionDraft(id).some(line=>!line.hidden&&line.text.trim())){d.store.cancelTranscriptionReplacement(id);d.changed(id);continue}
-          if(meeting.transcriptionAgain){d.store.commitTranscriptionDraft(id);d.store.updateMeeting(id,{language:heard})}
+          if(meeting.transcriptionAgain){d.store.commitTranscriptionDraft(id,startMs());d.store.updateMeeting(id,{language:heard})}
           else d.store.updateMeeting(id,{transcriptionPending:false,transcriptionDeferred:false,transcriptionState:'done'})
           d.store.clearRecordingSpeakers(id)
           d.changed(id,!!meeting.transcriptionAgain)

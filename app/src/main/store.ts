@@ -592,11 +592,12 @@ export class Store {
     this.db.prepare('INSERT INTO transcription_drafts (meeting_id,payload) VALUES (?,?)').run(id,JSON.stringify(segments.map(draftLine)))
   }
   clearTranscriptionDraft(id: string) { this.db.prepare('DELETE FROM transcription_drafts WHERE meeting_id = ?').run(id) }
-  commitTranscriptionDraft(id: string) {
+  /** The lines from before the recording's sound, which starts at fromMs, stay: it has nothing to replace them with. */
+  commitTranscriptionDraft(id: string, fromMs = 0) {
     const segments = this.transcriptionDraft(id)
     this.db.exec('BEGIN')
     try {
-      this.db.prepare('DELETE FROM segments WHERE meeting_id = ?').run(id)
+      this.db.prepare('DELETE FROM segments WHERE meeting_id = ? AND start_ms + end_ms >= ?').run(id, 2 * fromMs)
       const insert = this.db.prepare('INSERT INTO segments (meeting_id,track,start_ms,end_ms,text,speaker,hidden,echo_confident) VALUES (?,?,?,?,?,?,?,?)')
       for (const s of segments) {
         const result=insert.run(id,s.track,s.startMs,s.endMs,s.text,s.speaker,s.hidden?1:0,s.echoConfident?1:0)

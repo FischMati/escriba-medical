@@ -21,11 +21,12 @@ afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 
 /** An invented recording: how loud each stretch is says whose it is. */
 const VOICES = ['', 'Primer paciente', 'Segundo paciente', 'Tercer paciente', 'Vuelve el primero', 'Se despide el primero', 'Saluda el segundo']
-const STRETCHES: Array<[voice: number, seconds: number]> = [
+type Stretches = Array<[voice: number, seconds: number]>
+const STRETCHES: Stretches = [
   [0, 1], [1, 4], [0, 4], [5, 2], [0, 48], [6, 2], [0, 4], [2, 4], [0, 60], [3, 4], [0, 60], [4, 4], [0, 1],
 ]
-async function* recording() {
-  const all = Float32Array.from(STRETCHES.flatMap(([voice, seconds]) => Array<number>(seconds * 16_000).fill(voice / 10)))
+async function* recording(stretches = STRETCHES) {
+  const all = Float32Array.from(stretches.flatMap(([voice, seconds]) => Array<number>(seconds * 16_000).fill(voice / 10)))
   for (let i = 0; i < all.length; i += 11_111) yield all.slice(i, i + 11_111)
 }
 /** Stands in for the recognizer: a line for each stretch it hears. */
@@ -48,33 +49,37 @@ async function session() {
   await bridge.vaultCreate(dir, 'Prueba', 'clave-de-prueba-2026')
   bridge.syncSaveSettings(false, 'https://relay.invalid')
   const store = openStore(':memory:')
+  const files = new Map<string, Partial<Record<'me' | 'them', Stretches>>>()
   const ipc = registerEscribaIpc({
     store, userDataDir: () => dir, meetingsDir: () => join(dir, 'meetings'), isVaultActive: () => true, onMeetingsChanged() {}, broadcast() {},
   })
   const saved = createSavedTranscriptions({
     store, ready: () => true, recording: () => false, changed() {}, summarize() {},
-    tracks: async id => ownAudio(id, store, { me: recording() }),
+    tracks: async id => ownAudio(id, store, Object.fromEntries(
+      Object.entries(files.get(id) ?? { me: STRETCHES }).map(([track, stretches]) => [track, recording(stretches)]))),
     transcribe: async (id, tracks, { save }) => {
-      save!((await hear(tracks.me!)).map(line => ({ ...line, meetingId: id, track: 'me', speaker: 'me' })))
+      for (const track of ['me', 'them'] as const) {
+        if (tracks[track]) save!((await hear(tracks[track])).map(line => ({ ...line, meetingId: id, track, speaker: track })))
+      }
       return true
     },
   })
   cleanups.push(() => { ipc.stop(); saved.shutdown(); store.close(); bridge.vaultLock(); rmSync(dir, { recursive: true, force: true }) })
   const { id } = store.createMeeting({ title: 'Consulta', startedAt: 1, endedAt: 134_000, eventId: null, app: null, attendees: [], state: 'done', transcriptionState: 'done' })
-  const add = (startMs: number, text: string) => store.addSegments([{ meetingId: id, track: 'me', startMs, endMs: startMs + 4000, text, speaker: 'me' }])
+  const add = (startMs: number, text: string, meetingId = id) => store.addSegments([{ meetingId, track: 'me', startMs, endMs: startMs + 4000, text, speaker: 'me' }])
   const texts = (key: string) => store.segments(key).map(s => s.text)
   const split = async (key: string) => {
     const info = await handlers.get('escriba:division:info')!({}, { meetingId: key })
     return await handlers.get('escriba:division:split')!({}, { meetingId: key, seq: info.segments[1].boundary }) as string
   }
-  const readAgain = async () => {
-    await saved.start(id, true)
-    await vi.waitFor(() => expect(store.meeting(id)?.transcriptionState).toMatch(/done|error/))
-    return store.meeting(id)?.transcriptionState
+  const readAgain = async (key = id) => {
+    await saved.start(key, true)
+    await vi.waitFor(() => expect(store.meeting(key)?.transcriptionState).toMatch(/done|error/))
+    return store.meeting(key)?.transcriptionState
   }
   add(1000, 'Lo del primero')
   add(65_000, 'Lo del segundo')
-  return { id, store, bridge, add, texts, split, readAgain }
+  return { id, store, bridge, files, add, texts, split, readAgain }
 }
 
 it('volver a transcribir la primera sesión no trae nada de la que se separó', async () => {
@@ -109,6 +114,16 @@ it('si la sesión separada se borró, sigue desde lo que la primera ya tenía de
   s.add(193_000, 'Lo que siguió')
   expect(await s.readAgain()).toBe('done')
   expect(s.texts(s.id)).toEqual(['Primer paciente', 'Se despide el primero', 'Vuelve el primero'])
+})
+
+it('la separada no tiene audio: si se siguió grabando y se la vuelve a transcribir, conserva lo que ya decía', async () => {
+  const s = await session()
+  const second = await s.split(s.id)
+  // silent up to where it went on
+  s.files.set(second, { me: [[0, 5], [2, 4], [0, 10]], them: [[0, 12], [3, 4], [0, 3]] })
+  s.add(5000, 'Lo que siguió', second)
+  expect(await s.readAgain(second)).toBe('done')
+  expect(s.texts(second)).toEqual(['Lo del segundo', 'Segundo paciente', 'Tercer paciente'])
 })
 
 it('la app lee así todas las grabaciones guardadas', () => {

@@ -49,3 +49,28 @@ export function ownAudio(
   }
   return Object.fromEntries(Object.entries(tracks).map(([track, audio]) => [track, silenced(audio)]))
 }
+
+/**
+ * The second of a split has no audio, and if it goes on recording its file is silent up to there. Same for a session
+ * whose recording was deleted. startMs says, once the tracks were read, where they start to sound: nothing can read the
+ * lines from before again.
+ */
+export function soundStart(tracks: Tracks): { tracks: Tracks; startMs: () => number } {
+  const quiet = new Map(Object.keys(tracks).map(track => [track, 0]))
+  async function* listen(track: string, audio: AsyncIterable<Float32Array>) {
+    let sounds = false
+    for await (const samples of audio) {
+      if (!sounds) {
+        // the silence the recorder writes comes back from the encoder with a faint trace, quieter than any microphone
+        const first = samples.findIndex(sample => Math.abs(sample) > 1e-4)
+        sounds = first >= 0
+        quiet.set(track, quiet.get(track)! + (sounds ? first : samples.length) / 16)
+      }
+      yield samples
+    }
+  }
+  return {
+    tracks: Object.fromEntries(Object.entries(tracks).map(([track, audio]) => [track, listen(track, audio)])),
+    startMs: () => Math.min(...quiet.values()),
+  }
+}
