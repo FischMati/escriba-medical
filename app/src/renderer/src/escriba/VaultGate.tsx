@@ -126,7 +126,6 @@ export function VaultGate({
 
   function handleCreate(e: React.FormEvent) {
     e.preventDefault()
-    if (!canCreate) return
     void run(async () => {
       const res = await window.escriba.vault.create(name.trim(), pass, remember)
       setPass('')
@@ -152,7 +151,6 @@ export function VaultGate({
 
   function handleRecover(e: React.FormEvent) {
     e.preventDefault()
-    if (!canRecover) return
     void run(async () => {
       await window.escriba.vault.recover(code.trim(), pass)
       setCode('')
