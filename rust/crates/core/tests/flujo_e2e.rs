@@ -446,8 +446,7 @@ fn nombres_y_turnos_se_reabren_sin_cambiar_los_segmentos_firmados() {
     let notes = v.speaker_notes(&id).unwrap();
     let aliases = Default::default();
     let turns = notes.reading(&original[0], &aliases);
-    assert_eq!(turns.iter().map(|t| t.text).collect::<String>(), original[0].text);
-    assert_eq!(turns.iter().map(|t| (t.label, t.text)).collect::<Vec<_>>(), [("Nombre sintético", "Sí 🌱. "), ("Voz 2", "¿Y vos?")]);
+    assert_eq!(turns.iter().map(|t| (t.label, t.at)).collect::<Vec<_>>(), [("Nombre sintético", 0), ("Voz 2", 6)]);
     assert_eq!(notes.reading(&original[1], &aliases)[0].label, "Nombre sintético");
     assert_eq!(v.verify_transcript(&id).unwrap(),2);
     assert_eq!(v.segments(&id).unwrap(),original);

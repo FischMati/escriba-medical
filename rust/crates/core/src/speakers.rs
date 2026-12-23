@@ -76,7 +76,6 @@ pub struct ReadingTurn<'a> {
     pub at: usize,
     pub voice: Option<&'a str>,
     pub label: &'a str,
-    pub text: &'a str,
 }
 
 impl SpeakerNotes {
@@ -85,12 +84,11 @@ impl SpeakerNotes {
         s: &'a Segment,
         aliases: &'a BTreeMap<String, String>,
     ) -> Vec<ReadingTurn<'a>> {
-        let part = |at, voice: Option<&'a str>, text| {
+        let part = |at, voice: Option<&'a str>| {
             let voice = voice.map(|v| aliases.get(v).map_or(v, String::as_str));
             ReadingTurn {
                 at,
                 voice,
-                text,
                 label: voice
                     .filter(|&v| v != REVIEW)
                     .map(|v| self.names.get(v).map_or(v, String::as_str))
@@ -98,33 +96,14 @@ impl SpeakerNotes {
             }
         };
         let Some(turns) = self.turns.get(&s.seq) else {
-            let mut turn = part(0, s.speaker.as_deref(), &s.text);
+            let mut turn = part(0, s.speaker.as_deref());
             if let Some(name) = self.call_names.get(&s.seq)
                 && !turn.voice.is_some_and(|v| self.names.contains_key(v)) {
                 turn.label = name;
             }
             return vec![turn];
         };
-        let mut chars = s.text.char_indices();
-        let mut byte = 0;
-        turns
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                let end = match turns.get(i + 1) {
-                    Some(next) => {
-                        for _ in t.at..next.at {
-                            chars.next();
-                        }
-                        chars.clone().next().map_or(s.text.len(), |(b, _)| b)
-                    }
-                    None => s.text.len(),
-                };
-                let text = &s.text[byte..end];
-                byte = end;
-                part(t.at, t.voice.as_deref(), text)
-            })
-            .collect()
+        turns.iter().map(|t| part(t.at, t.voice.as_deref())).collect()
     }
 
     pub(crate) fn assign(&mut self, s: &Segment, turns: Vec<Turn>) -> Result<()> {
