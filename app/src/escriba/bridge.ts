@@ -9,14 +9,14 @@ export type BridgeInfo = {
 }
 
 export type Qwen3LoadOpts = {
-  workerPath?: string
+  workerPath: string
   modelPath: string
   mmprojPath: string
-  gpu?: boolean
+  gpu: boolean
 }
 
 export type Qwen3ReadyInfo = {
-  gpu?: boolean
+  gpu: boolean
   model: string
   nCtx: number
   info: string

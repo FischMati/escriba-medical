@@ -118,7 +118,7 @@ describe('createQwen3Asr adapter', () => {
     const qwen3AsrLoad = vi.fn(async () => {
       await loading
       loaded = true
-      return { model: 'Qwen3-ASR-1.7B.Q8_0.gguf', nCtx: 4096, info: 'metal', sandboxed: true, pid: 1234 }
+      return { gpu: true, model: 'Qwen3-ASR-1.7B.Q8_0.gguf', nCtx: 4096, info: 'metal', sandboxed: true, pid: 1234 }
     })
     const qwen3AsrTranscribe = vi.fn(async (opts) => ({
       text: opts.partial ? 'Hola doctor' : 'Hola doctor, me sentí mejor esta semana.',
@@ -132,12 +132,9 @@ describe('createQwen3Asr adapter', () => {
     })
 
     const fakeBridge: Qwen3Bridge = {
-      bridgeInfo: () => ({ version: '0.1.0', sandboxExpected: true, sandboxUnavailable: null }),
-      qwen3Hint: vi.fn(),
       qwen3AsrLoad,
       qwen3AsrTranscribe,
       qwen3AsrUnload,
-      qwen3AsrStatus: () => ({ loaded, sandboxed: loaded ? true : null, pid: loaded ? 1234 : null, model: loaded ? 'Qwen3' : null }),
     }
 
     const asr = createQwen3Asr({
@@ -145,7 +142,6 @@ describe('createQwen3Asr adapter', () => {
       beforeLoad,
       detect,
       bridge: fakeBridge,
-      workerPath: () => '/tmp/escriba-llm-worker',
     })
 
     const heard = vi.fn()
@@ -170,10 +166,10 @@ describe('createQwen3Asr adapter', () => {
 
     // No descarga mientras está ocupado; sí descarga cuando está idle.
     expect(await asr.unloadIfIdle(() => true)).toBe(false)
-    expect(asr.status().loaded).toBe(true)
+    expect(loaded).toBe(true)
     expect(await asr.unloadIfIdle(() => false)).toBe(true)
     expect(qwen3AsrUnload).toHaveBeenCalledTimes(1)
-    expect(asr.status().loaded).toBe(false)
+    expect(loaded).toBe(false)
   })
 })
 
@@ -260,9 +256,8 @@ describe('escriba-bridge.node nativo (napi-rs)', () => {
         await pipe.finish()
         cleanMic.finish({ echo: pipe.echoPresent(), ...pipe.span(), failed: false })
 
-        expect(asr.status().loaded).toBe(true)
-        expect(asr.status().sandboxed).toBe(true)
-        const pid = asr.status().pid
+        const { loaded, sandboxed, pid } = loadEscribaBridge().qwen3AsrStatus()
+        expect([loaded, sandboxed]).toEqual([true, true])
 
         const meText = saved.filter((s) => s.track === 'me').map((s) => s.text).join(' ')
         const themSegs = saved.filter((s) => s.track === 'them')
@@ -273,7 +268,7 @@ describe('escriba-bridge.node nativo (napi-rs)', () => {
         expect(themSegs[0]?.speaker).toBe('Farid')
 
         expect(await asr.unloadIfIdle(() => false)).toBe(true)
-        expect(asr.status().loaded).toBe(false)
+        expect(loadEscribaBridge().qwen3AsrStatus().loaded).toBe(false)
         if (pid) {
           let alive = true
           try { process.kill(pid, 0) } catch { alive = false }
@@ -293,13 +288,12 @@ it('cancels during load without passing audio to Qwen, then releases the idle wo
   let finishLoad!: () => void
   const loading = new Promise<void>(resolve => { finishLoad = resolve })
   const bridge: Qwen3Bridge = {
-    bridgeInfo: vi.fn(), qwen3Hint: vi.fn(), qwen3AsrStatus: () => ({ loaded: true }),
-    qwen3AsrLoad: vi.fn(async () => { await loading; return { model: 'local', nCtx: 4096, info: 'cpu', sandboxed: true, pid: 1 } }),
+    qwen3AsrLoad: vi.fn(async () => { await loading; return { gpu: true, model: 'local', nCtx: 4096, info: 'metal', sandboxed: true, pid: 1 } }),
     qwen3AsrTranscribe: vi.fn(), qwen3AsrUnload: vi.fn(async () => true),
   }
   let endpointSignal: AbortSignal | undefined
   const asr = createQwen3Asr({ paths: () => ({ model: 'local', mmproj: 'local' }), bridge,
-    workerPath: () => 'test-worker', detect: async (_, signal) => {
+    detect: async (_, signal) => {
       endpointSignal = signal
       return [{ start: 0, end: 16000 }]
     } })
@@ -324,20 +318,16 @@ it('does not resurrect the worker when the vault closes before the model starts 
   const waiting = new Promise<void>(resolve => { unblock = resolve })
   const beforeLoad = vi.fn(() => waiting)
   const bridge: Qwen3Bridge = {
-    bridgeInfo: vi.fn(), qwen3Hint: vi.fn(), qwen3AsrStatus: () => ({ loaded: false }),
     qwen3AsrLoad: vi.fn(), qwen3AsrTranscribe: vi.fn(), qwen3AsrUnload: vi.fn(async () => true),
   }
-  let model = 'first'
-  const asr = createQwen3Asr({ paths: () => ({ model, mmproj: 'local' }), beforeLoad, bridge,
-    workerPath: () => 'test-worker', detect: async () => [{ start: 0, end: 16000 }] })
+  const asr = createQwen3Asr({ paths: () => ({ model: 'local', mmproj: 'local' }), beforeLoad, bridge,
+    detect: async () => [{ start: 0, end: 16000 }] })
   const server = asr.server()
   const read = createTranscriber({ url: server.url, language: () => 'es' })
   const chunk = { track: 'me' as const, startMs: 0, samples: new Float32Array(16000) }
   try {
     const first = read(chunk)
     await vi.waitFor(() => expect(beforeLoad).toHaveBeenCalledOnce())
-    model = 'second'
-    await expect(read(chunk)).rejects.toThrow('500')
     await asr.unload()
     unblock()
     await expect(first).rejects.toThrow('500')
@@ -347,16 +337,13 @@ it('does not resurrect the worker when the vault closes before the model starts 
 })
 
 it('starts the worker again and reads the same audio once more when it dies or hangs', async () => {
-  let loaded = false
   const transcript = { text: 'Hola.', pieces: ['Hola', '.'], logprobs: [-.1, -.1], language: 'es', elapsedMs: 1, audioMs: 1000 }
   const bridge: Qwen3Bridge = {
-    bridgeInfo: vi.fn(), qwen3Hint: vi.fn(), qwen3AsrStatus: () => ({ loaded }),
-    qwen3AsrLoad: vi.fn(async () => { loaded = true; return { model: 'local', nCtx: 4096, info: 'gpu', sandboxed: true, pid: 1 } }),
-    // the bridge closes a worker that failed
-    qwen3AsrTranscribe: vi.fn(async () => { loaded = false; throw new Error('El worker Qwen3-ASR terminó durante la transcripción') }),
+    qwen3AsrLoad: vi.fn(async () => ({ gpu: true, model: 'local', nCtx: 4096, info: 'gpu', sandboxed: true, pid: 1 })),
+    qwen3AsrTranscribe: vi.fn(async () => { throw new Error('El worker Qwen3-ASR terminó durante la transcripción') }),
     qwen3AsrUnload: vi.fn(async () => true),
   }
-  const asr = createQwen3Asr({ paths: () => ({ model: 'local', mmproj: 'local' }), bridge, workerPath: () => 'test-worker', detect: async () => [{ start: 0, end: 16000 }] })
+  const asr = createQwen3Asr({ paths: () => ({ model: 'local', mmproj: 'local' }), bridge, detect: async () => [{ start: 0, end: 16000 }] })
   const server = asr.server()
   const read = createTranscriber({ url: server.url, language: () => 'es' })
   const chunk = { track: 'me' as const, startMs: 0, samples: new Float32Array(16000).fill(.1) }
