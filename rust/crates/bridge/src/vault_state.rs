@@ -50,7 +50,7 @@ pub fn rename_profile(expected: &str, name: &str) -> Result<String, String> {
     if session.vault.profile().display_name != expected {
         return Err("El nombre cambió. Volvé a abrir Cuenta.".into());
     }
-    session.vault.update_profile_name(name).map_err(|e| e.to_string())?;
+    session.vault.update_profile_name(name)?;
     Ok(session.vault.profile().display_name.clone())
 }
 
@@ -164,7 +164,7 @@ pub fn create(
     passphrase: String,
 ) -> Result<(String, Profile), String> {
     let target = vault_file(data_dir);
-    Vault::check_passphrase(&passphrase).map_err(|e| e.to_string())?;
+    Vault::check_passphrase(&passphrase)?;
     if target.exists() {
         return Err("Ya existe una bóveda en este equipo".into());
     }
@@ -174,8 +174,7 @@ pub fn create(
         display_name: display_name.trim().to_string(),
         created_at: now_ms(),
     };
-    let (vault, recovery) = Vault::create(&target, &passphrase, &secret, profile.clone(), kdf_params())
-        .map_err(|e| e.to_string())?;
+    let (vault, recovery) = Vault::create(&target, &passphrase, &secret, profile.clone(), kdf_params())?;
     let mut guard = slot().lock().map_err(|_| "Estado de bóveda corrupto".to_string())?;
     *guard = Some(VaultSession {
         vault,
@@ -202,7 +201,7 @@ pub fn unlock(
         Ok(secret) => match Vault::unlock(&target, &passphrase, &secret) {
             Ok(v) => Some(v),
             Err(e) => {
-                last_err = Some(e.to_string());
+                last_err = Some(e.into());
                 None
             }
         },
@@ -219,8 +218,7 @@ pub fn unlock(
     } else if let Some(ref legacy_path) = legacy_vault {
         match keystore::get(legacy_path) {
             Ok(legacy_secret) => {
-                let v = Vault::unlock(&target, &passphrase, &legacy_secret)
-                    .map_err(|e| e.to_string())?;
+                let v = Vault::unlock(&target, &passphrase, &legacy_secret)?;
                 // Espejar secreto al nuevo path para que próximos desbloqueos sean directos.
                 let _ = keystore::set(&target, &legacy_secret);
                 v
@@ -251,11 +249,10 @@ pub fn recover(
 ) -> Result<Profile, String> {
     let (_, legacy_vault) = adopt_legacy_vault_if_needed(data_dir, legacy_dir)?;
     let target = vault_file(data_dir);
-    Vault::check_passphrase(&new_passphrase).map_err(|e| e.to_string())?;
-    Vault::check_recovery(&target, &recovery_code).map_err(|e| e.to_string())?;
+    Vault::check_passphrase(&new_passphrase)?;
+    Vault::check_recovery(&target, &recovery_code)?;
     let secret = keystore::create(&target)?;
-    let vault = Vault::recover(&target, &recovery_code, &new_passphrase, &secret)
-        .map_err(|e| e.to_string())?;
+    let vault = Vault::recover(&target, &recovery_code, &new_passphrase, &secret)?;
     let profile = vault.profile().clone();
     let mut guard = slot().lock().map_err(|_| "Estado de bóveda corrupto".to_string())?;
     *guard = Some(VaultSession {
@@ -277,10 +274,8 @@ pub fn change_passphrase(current_passphrase: String, new_passphrase: String) -> 
                     .and_then(keystore::get)
             })?;
         // Verificar contraseña actual antes de cambiarla.
-        let _ = Vault::unlock(&target, &current_passphrase, &secret).map_err(|e| e.to_string())?;
-        s.vault
-            .change_passphrase(&new_passphrase, &secret)
-            .map_err(|e| e.to_string())?;
+        let _ = Vault::unlock(&target, &current_passphrase, &secret)?;
+        s.vault.change_passphrase(&new_passphrase, &secret)?;
         let _ = keystore::set(&target, &secret);
         Ok(())
     })
@@ -356,12 +351,12 @@ pub fn export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: bool) -
                 match v.meeting(&id) {
                     Ok(m) => selected.push(m),
                     Err(escriba_core::Error::NotFound(_)) => continue,
-                    Err(e) => return Err(e.to_string()),
+                    Err(e) => return Err(e.into()),
                 }
             }
             selected
         } else {
-            v.meetings().map_err(|e| e.to_string())?
+            v.meetings()?
         };
         let mut out = Vec::with_capacity(meetings.len());
         for m in meetings {
@@ -375,7 +370,7 @@ pub fn export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: bool) -
                     .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("me"))
                     .unwrap_or_else(|| "Quien grabó".into())
             };
-            let raw_segs = v.segments(&m.id).map_err(|e| e.to_string())?;
+            let raw_segs = v.segments(&m.id)?;
             let notes = v.speaker_notes(&m.id).unwrap_or_default();
             let aliases = escriba_core::speakers::voice_aliases(
                 raw_segs.iter().filter_map(|seg| seg.speaker.as_deref()),
@@ -461,10 +456,7 @@ pub fn export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: bool) -
 pub fn export_legacy_audio_encrypted(meeting_id: &str, dest_enc_path: &Path) -> Result<bool, String> {
     let id = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido".to_string())?;
     let (wav_opt, audio_key) = with_vault(|s| {
-        let wav = s
-            .vault
-            .export_meeting_audio_wav(&id)
-            .map_err(|e| e.to_string())?;
+        let wav = s.vault.export_meeting_audio_wav(&id)?;
         let key = s.vault.derive_subkey(AUDIO_CHUNKS_INFO);
         Ok((wav, key))
     })?;

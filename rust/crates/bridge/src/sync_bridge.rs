@@ -10,7 +10,7 @@ use std::{
 };
 
 use escriba_core::{
-    division::LONG_PAUSE_MS,
+    division::{LONG_PAUSE_MS, RequestStatus},
     identity::Identity,
     invite::InviteSecrets,
     model::{Contact, ContactStatus, MeetingStatus, RawSegment},
@@ -166,7 +166,7 @@ pub struct ParticipantDto {
 #[serde(rename_all = "camelCase")]
 pub struct PendingSplitDto {
     pub seq: u32,
-    pub status: String,
+    pub status: RequestStatus,
     pub author: Option<String>,
 }
 
@@ -192,7 +192,7 @@ pub struct SplitResultDto {
 
 pub fn get_settings() -> Result<SyncSettings, String> {
     with_vault(|s| {
-        let mut st: SyncSettings = s.vault.settings().map_err(|e| e.to_string())?;
+        let mut st: SyncSettings = s.vault.settings()?;
         if st.relay_url.trim().is_empty() {
             st.relay_url = default_relay_url();
         }
@@ -202,7 +202,7 @@ pub fn get_settings() -> Result<SyncSettings, String> {
 
 pub fn save_settings(sync_enabled: Option<bool>, relay_url: Option<String>) -> Result<SyncSettings, String> {
     with_vault(|s| {
-        let mut st: SyncSettings = s.vault.settings().map_err(|e| e.to_string())?;
+        let mut st: SyncSettings = s.vault.settings()?;
         if let Some(en) = sync_enabled {
             st.sync_enabled = en;
         }
@@ -215,21 +215,21 @@ pub fn save_settings(sync_enabled: Option<bool>, relay_url: Option<String>) -> R
         } else if st.relay_url.trim().is_empty() {
             st.relay_url = default_relay_url();
         }
-        s.vault.save_settings(&st).map_err(|e| e.to_string())?;
+        s.vault.save_settings(&st)?;
         Ok(st)
     })
 }
 
 pub fn contacts_list() -> Result<Vec<ContactDto>, String> {
     with_vault(|s| {
-        let list = s.vault.contacts().map_err(|e| e.to_string())?;
+        let list = s.vault.contacts()?;
         Ok(list.iter().map(|c| to_contact_dto(&s.vault, c)).collect())
     })
 }
 
 pub fn invites_list() -> Result<Vec<InviteDto>, String> {
     with_vault(|s| {
-        let list = s.vault.invites().map_err(|e| e.to_string())?;
+        let list = s.vault.invites()?;
         Ok(list
             .into_iter()
             .map(|i| InviteDto {
@@ -244,11 +244,7 @@ pub fn invites_list() -> Result<Vec<InviteDto>, String> {
 
 pub async fn invite_create(label: Option<String>) -> Result<(String, String), String> {
     let settings = get_settings()?;
-    let created = with_vault(|s| {
-        s.vault
-            .create_invite(&settings.relay_url, label)
-            .map_err(|e| e.to_string())
-    })?;
+    let created = with_vault(|s| Ok(s.vault.create_invite(&settings.relay_url, label)?))?;
     let published = relay_client()
         .put_slot(
             &settings.relay_url,
@@ -269,16 +265,13 @@ pub async fn invite_create(label: Option<String>) -> Result<(String, String), St
 
 pub fn invite_code(invite_id: &str) -> Result<String, String> {
     with_vault(|s| {
-        s.vault
-            .invite_code(invite_id)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "La invitación ya no está disponible".to_string())
+        s.vault.invite_code(invite_id)?.ok_or_else(|| "La invitación ya no está disponible".to_string())
     })
 }
 
 pub async fn invite_cancel(invite_id: String) -> Result<bool, String> {
     let settings = get_settings()?;
-    let token = with_vault(|s| s.vault.cancel_invite(&invite_id).map_err(|e| e.to_string()))?;
+    let token = with_vault(|s| Ok(s.vault.cancel_invite(&invite_id)?))?;
     if let Some(delete_token) = token {
         let _ = relay_client()
             .delete_slot(&settings.relay_url, &invite_id, &delete_token)
@@ -290,30 +283,23 @@ pub async fn invite_cancel(invite_id: String) -> Result<bool, String> {
 
 pub async fn invite_join(code: String) -> Result<ContactDto, String> {
     let settings = get_settings()?;
-    let secrets = InviteSecrets::from_code(&code).map_err(|e| e.to_string())?;
+    let secrets = InviteSecrets::from_code(&code)?;
     let sealed = relay_client()
         .get_slot(&settings.relay_url, &secrets.invite_id)
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Ese código no existe, ya fue usado o venció".to_string())?;
-    let offer = secrets.open_offer(&sealed).map_err(|e| e.to_string())?;
-    let dto = with_vault(|s| {
-        let c = s
-            .vault
-            .accept_offer(&secrets, &offer, &settings.relay_url)
-            .map_err(|e| e.to_string())?;
+    let offer = secrets.open_offer(&sealed)?;
+    with_vault(|s| {
+        let c = s.vault.accept_offer(&secrets, &offer, &settings.relay_url)?;
         Ok(to_contact_dto(&s.vault, &c))
-    })?;
-    Ok(dto)
+    })
 }
 
 pub fn contact_verify(id: &str, verified: bool) -> Result<ContactDto, String> {
     let uid = Uuid::parse_str(id).map_err(|_| "ID de contacto inválido".to_string())?;
     with_vault(|s| {
-        let c = s
-            .vault
-            .set_contact_verified(&uid, verified)
-            .map_err(|e| e.to_string())?;
+        let c = s.vault.set_contact_verified(&uid, verified)?;
         Ok(to_contact_dto(&s.vault, &c))
     })
 }
@@ -321,7 +307,7 @@ pub fn contact_verify(id: &str, verified: bool) -> Result<ContactDto, String> {
 pub fn contact_delete(id: &str) -> Result<bool, String> {
     let uid = Uuid::parse_str(id).map_err(|_| "ID de contacto inválido".to_string())?;
     with_vault(|s| {
-        s.vault.delete_contact(&uid).map_err(|e| e.to_string())?;
+        s.vault.delete_contact(&uid)?;
         Ok(true)
     })
 }
@@ -340,8 +326,8 @@ fn sync_summary_into_vault(
     if text.is_empty() {
         return Ok(false);
     }
-    let summaries = vault.summaries(uid).map_err(|e| e.to_string())?;
-    let selected_id = vault.selected_summary(uid).map_err(|e| e.to_string())?;
+    let summaries = vault.summaries(uid)?;
+    let selected_id = vault.selected_summary(uid)?;
     let current = selected_id
         .and_then(|sid| summaries.iter().find(|sum| sum.id == sid))
         .or_else(|| summaries.iter().max_by_key(|sum| sum.created_at));
@@ -358,17 +344,15 @@ fn sync_summary_into_vault(
         && let Some(cur) = current
         && cur.author == vault.identity().public().sign_pk
     {
-        vault.edit_summary(&cur.id, text).map_err(|e| e.to_string())?
+        vault.edit_summary(&cur.id, text)?
     } else {
-        vault
-            .save_summary(uid, "escriba", text, "local")
-            .map_err(|e| e.to_string())?
+        vault.save_summary(uid, "escriba", text, "local")?
     };
 
     if share_to_participants {
-        let m = vault.meeting(uid).map_err(|e| e.to_string())?;
+        let m = vault.meeting(uid)?;
         if !m.shared_with.is_empty() {
-            vault.share_summary(&saved.id).map_err(|e| e.to_string())?;
+            vault.share_summary(&saved.id)?;
         }
     }
     Ok(true)
@@ -399,8 +383,8 @@ pub(crate) type EchoTag = (u64, u64, [u8; 32]);
 fn reconcile_snapshot(
     v: &UnlockedVault, id: &Uuid, segments: &[MirrorSegmentInput], echoes: &[EchoTag], complete: bool,
 ) -> Result<bool, String> {
-    let signed = v.segments(id).map_err(|e| e.to_string())?;
-    let previous = v.hidden_echoes(id).map_err(|e| e.to_string())?;
+    let signed = v.segments(id)?;
+    let previous = v.hidden_echoes(id)?;
     let mut hidden = previous.clone();
     let mut candidates = HashMap::new();
     for tag in echoes {
@@ -443,10 +427,10 @@ fn reconcile_snapshot(
         hidden.extend(seen.into_values().flatten());
     }
     if !missing.is_empty() {
-        v.append_transcript(id, &missing).map_err(|e| e.to_string())?;
+        v.append_transcript(id, &missing)?;
     }
-    let visibility_changed = hidden != previous && v.set_echo_visibility(id, hidden).map_err(|e| e.to_string())?;
-    let arranged = v.arrange(id).map_err(|e| e.to_string())?;
+    let visibility_changed = hidden != previous && v.set_echo_visibility(id, hidden)?;
+    let arranged = v.arrange(id)?;
     Ok(visibility_changed || arranged || !missing.is_empty())
 }
 
@@ -456,11 +440,11 @@ pub fn begin_live(id: &str, title: &str, language: &str, started_at: i64, recipi
         .collect::<Result<_, _>>().map_err(|_| "Contacto inválido".to_string())?;
     with_vault(|s| {
         let v = &s.vault;
-        if !v.settings::<SyncSettings>().map_err(|e| e.to_string())?.sync_enabled {
+        if !v.settings::<SyncSettings>()?.sync_enabled {
             return Err("Activá la sincronización antes de compartir en vivo.".into());
         }
-        v.ensure_local_meeting_with_id(id, title, language, started_at, None).map_err(|e| e.to_string())?;
-        v.start_live_share(&id, &contacts).map_err(|e| e.to_string())?;
+        v.ensure_local_meeting_with_id(id, title, language, started_at, None)?;
+        v.start_live_share(&id, &contacts)?;
         Ok(())
     })
 }
@@ -471,7 +455,7 @@ pub fn live_transcript(
     let id = Uuid::parse_str(id).map_err(|_| "Sesión inválida".to_string())?;
     with_vault(|s| {
         let v = &s.vault;
-        let m = v.meeting(&id).map_err(|e| e.to_string())?;
+        let m = v.meeting(&id)?;
         if v.is_mine(&m) && m.status == MeetingStatus::Ended && ended_at.is_some() && m.ended_at == ended_at {
             // The close transaction may have succeeded even if its caller lost the response.
             return Ok(());
@@ -484,11 +468,11 @@ pub fn live_transcript(
                 reconcile_snapshot(v, &id, segments, echoes, ended_at.is_some() && !partial)?;
             } else if !segments.is_empty() {
                 let raw: Vec<_> = segments.iter().map(RawSegment::from).collect();
-                v.append_transcript(&id, &raw).map_err(|e| e.to_string())?;
+                v.append_transcript(&id, &raw)?;
             }
         }
         if let Some(stopped_at) = ended_at {
-            v.finish_recording_at(&id, partial, stopped_at).map_err(|e| e.to_string())?;
+            v.finish_recording_at(&id, partial, stopped_at)?;
         }
         Ok(())
     })
@@ -496,7 +480,7 @@ pub fn live_transcript(
 
 pub fn open_live_ids() -> Result<Vec<String>, String> {
     with_vault(|s| {
-        Ok(s.vault.meetings().map_err(|e| e.to_string())?.into_iter()
+        Ok(s.vault.meetings()?.into_iter()
             .filter(|m| s.vault.is_mine(m) && m.status == MeetingStatus::Recording)
             .map(|m| m.id.to_string()).collect())
     })
@@ -522,22 +506,17 @@ pub fn mirror_and_share_meeting(
         .collect::<Result<_, _>>()?;
 
     with_vault(|s| {
-        let m = s
-            .vault
-            .ensure_local_meeting_with_id(uid, title, language, started_at, ended_at)
-            .map_err(|e| e.to_string())?;
+        let m = s.vault.ensure_local_meeting_with_id(uid, title, language, started_at, ended_at)?;
         if s.vault.is_mine(&m) {
             if !title.trim().is_empty() && m.title != title.trim() {
-                s.vault.rename_meeting(&uid, title).map_err(|e| e.to_string())?;
+                s.vault.rename_meeting(&uid, title)?;
             }
             // Its callers wait for a finished transcript: what it no longer has was replaced.
             reconcile_snapshot(&s.vault, &uid, segments, &[], true)?;
             if !contact_uuids.is_empty() {
-                s.vault
-                    .share_existing_meeting(&uid, &contact_uuids)
-                    .map_err(|e| e.to_string())?;
+                s.vault.share_existing_meeting(&uid, &contact_uuids)?;
             }
-            let updated_m = s.vault.meeting(&uid).map_err(|e| e.to_string())?;
+            let updated_m = s.vault.meeting(&uid)?;
             sync_summary_into_vault(
                 &s.vault,
                 &uid,
@@ -546,7 +525,7 @@ pub fn mirror_and_share_meeting(
                 !updated_m.shared_with.is_empty(),
             )?;
         }
-        let verified_count = s.vault.verify_transcript(&uid).map_err(|e| e.to_string())?;
+        let verified_count = s.vault.verify_transcript(&uid)?;
         Ok(verified_count)
     })
 }
@@ -575,14 +554,14 @@ pub fn sync_update_shared_meeting(
         }
         let mut changed = false;
         if !title.trim().is_empty() && m.title != title.trim() {
-            s.vault.rename_meeting(&uid, title).map_err(|e| e.to_string())?;
+            s.vault.rename_meeting(&uid, title)?;
             changed = true;
         }
         changed |= reconcile_snapshot(&s.vault, &uid, segments, &[], complete_transcript)?;
         // A delayed resume never announces Recording. It still needs the new
         // end time, including a stop for which no more words were recognized.
         if let Some(at) = ended_at.filter(|at| m.ended_at.is_none_or(|old| *at > old)) {
-            s.vault.finish_recording_at(&uid, false, at).map_err(|e| e.to_string())?;
+            s.vault.finish_recording_at(&uid, false, at)?;
             changed = true;
         }
         if !m.shared_with.is_empty() && sync_summary_into_vault(&s.vault, &uid, summary, summary_edited, true)? {
@@ -595,7 +574,7 @@ pub fn sync_update_shared_meeting(
 pub fn request_title(id: &str, contact: &str, previous: &str, title: &str) -> Result<(), String> {
     let id = Uuid::parse_str(id).map_err(|_| "Sesión inválida".to_string())?;
     let contact = Uuid::parse_str(contact).map_err(|_| "Contacto inválido".to_string())?;
-    with_vault(|s| s.vault.request_meeting_title(&id, contact, previous, title).map_err(|e| e.to_string()))
+    with_vault(|s| Ok(s.vault.request_meeting_title(&id, contact, previous, title)?))
 }
 
 /// Corrige turnos sin tocar el texto firmado, las voces no seleccionadas ni el audio.
@@ -608,7 +587,7 @@ pub fn edit_speakers(
     let uid = Uuid::parse_str(meeting_id).map_err(|_| "Sesión inválida".to_owned())?;
     with_vault(|s| {
         let v = &s.vault;
-        let notes = v.speaker_notes(&uid).map_err(|e| e.to_string())?;
+        let notes = v.speaker_notes(&uid)?;
         let mut names = notes.names;
         let mut assignments = Vec::new();
         let mut next = 1u32;
@@ -635,8 +614,7 @@ pub fn edit_speakers(
             }
             assignments.push(SegmentAssignment { seq, turns });
         }
-        v.edit_speakers(&uid, u64::from(revision), SpeakerEdit::Names { names, assignments })
-            .map_err(|e| e.to_string())?;
+        v.edit_speakers(&uid, u64::from(revision), SpeakerEdit::Names { names, assignments })?;
         Ok(())
     })
 }
@@ -651,7 +629,7 @@ pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<Div
         let segs = if metadata_only {
             Vec::new()
         } else {
-            s.vault.segments(&uid).map_err(|e| e.to_string())?
+            s.vault.segments(&uid)?
         };
         let participants: Vec<ParticipantDto> = m
             .shared_with
@@ -668,18 +646,11 @@ pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<Div
         } else {
             participants.first().map(|p| p.name.clone())
         };
-        let pending_split_request = s
-            .vault
-            .split_request_view(&uid)
-            .map_err(|e| e.to_string())?
-            .map(|req| PendingSplitDto {
-                seq: req.first,
-                status: serde_json::to_value(req.status)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .unwrap_or_else(|| "queued".into()),
-                author: author_name.clone(),
-            });
+        let pending_split_request = s.vault.split_request_view(&uid)?.map(|req| PendingSplitDto {
+            seq: req.first,
+            status: req.status,
+            author: author_name,
+        });
         let resumes = m
             .division
             .resumes
@@ -694,7 +665,7 @@ pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<Div
             threshold_ms: LONG_PAUSE_MS,
             dismissed: m.division.dismissed.iter().copied().collect(),
             hidden_echoes: if metadata_only { Vec::new() } else {
-                s.vault.hidden_echoes(&uid).map_err(|e| e.to_string())?.into_iter().collect()
+                s.vault.hidden_echoes(&uid)?.into_iter().collect()
             },
             resumes,
             pending_split_request,
@@ -715,10 +686,10 @@ pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<Div
 pub fn division_split(meeting_id: &str, seq: u32) -> Result<SplitResultDto, String> {
     let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido".to_string())?;
     with_vault(|s| {
-        let child_id = s.vault.split_meeting(&uid, seq).map_err(|e| e.to_string())?;
-        let child = s.vault.meeting(&child_id).map_err(|e| e.to_string())?;
-        let parent_segs = s.vault.segments(&uid).map_err(|e| e.to_string())?;
-        let child_segs = s.vault.segments(&child_id).map_err(|e| e.to_string())?;
+        let child_id = s.vault.split_meeting(&uid, seq)?;
+        let child = s.vault.meeting(&child_id)?;
+        let parent_segs = s.vault.segments(&uid)?;
+        let child_segs = s.vault.segments(&child_id)?;
         Ok(SplitResultDto {
             child_id: child_id.to_string(),
             child_title: child.title,
@@ -750,9 +721,7 @@ pub fn division_split(meeting_id: &str, seq: u32) -> Result<SplitResultDto, Stri
 pub fn division_request_split(meeting_id: &str, seq: u32) -> Result<bool, String> {
     let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido".to_string())?;
     with_vault(|s| {
-        s.vault
-            .request_meeting_split(&uid, seq)
-            .map_err(|e| e.to_string())?;
+        s.vault.request_meeting_split(&uid, seq)?;
         Ok(true)
     })
 }
@@ -760,7 +729,7 @@ pub fn division_request_split(meeting_id: &str, seq: u32) -> Result<bool, String
 pub fn division_dismiss_split(meeting_id: &str, seq: u32) -> Result<bool, String> {
     let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido".to_string())?;
     with_vault(|s| {
-        s.vault.dismiss_split(&uid, seq).map_err(|e| e.to_string())?;
+        s.vault.dismiss_split(&uid, seq)?;
         Ok(true)
     })
 }
@@ -771,7 +740,7 @@ fn still_enabled(v: &UnlockedVault, identity: &Identity) -> Result<bool, String>
     if v.identity().public() != identity.public() {
         return Err("Cambió la bóveda".into());
     }
-    Ok(v.settings::<SyncSettings>().map_err(|e| e.to_string())?.sync_enabled)
+    Ok(v.settings::<SyncSettings>()?.sync_enabled)
 }
 
 fn paused_sync(events: Vec<SyncEventDto>, pending: usize) -> SyncTickResult {
@@ -796,26 +765,22 @@ fn inactive_ids(contacts: &[Contact], failed: &HashSet<(String, String)>) -> Vec
 /// 3) Descarga, verifica firmas Ed25519, descifra HPKE y aplica sobres entrantes + ACK.
 pub async fn sync_tick() -> Result<SyncTickResult, String> {
     let (outbox, identity, settings, split_events) = with_vault(|s| {
-        let mut st: SyncSettings = s.vault.settings().map_err(|e| e.to_string())?;
+        let mut st: SyncSettings = s.vault.settings()?;
         if st.relay_url.trim().is_empty() {
             st.relay_url = default_relay_url();
         }
         if !st.sync_enabled {
             return Ok((Vec::new(), None, st, Vec::new()));
         }
-        let changed = s
-            .vault
-            .apply_waiting_split_requests()
-            .map_err(|e| e.to_string())?;
+        let changed = s.vault.apply_waiting_split_requests()?;
         let split_evs: Vec<SyncEventDto> = changed
             .into_iter()
             .map(|id| SyncEventDto::MeetingUpdated {
                 meeting_id: id.to_string(),
             })
             .collect();
-        let id = Identity::from_secret_bytes(&s.vault.identity().to_secret_bytes())
-            .map_err(|e| e.to_string())?;
-        let ob = s.vault.sync_outbox().map_err(|e| e.to_string())?;
+        let id = Identity::from_secret_bytes(&s.vault.identity().to_secret_bytes())?;
+        let ob = s.vault.sync_outbox()?;
         Ok((ob, Some(id), st, split_evs))
     })?;
 
@@ -841,7 +806,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
             if !still_enabled(&s.vault, &identity)? {
                 return Ok(None);
             }
-            s.vault.outbox_pending(&item.id).map(Some).map_err(|e| e.to_string())
+            Ok(Some(s.vault.outbox_pending(&item.id)?))
         })? else {
             return Ok(paused_sync(split_events, pending));
         };
@@ -859,7 +824,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
                     if s.vault.identity().public() != identity.public() {
                         return Err("Cambió la bóveda".into());
                     }
-                    s.vault.outbox_done(&item.id).map_err(|e| e.to_string())
+                    Ok(s.vault.outbox_done(&item.id)?)
                 })?;
             }
             Err(e) => {
@@ -880,7 +845,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
         Vec::new()
     } else {
         with_vault(|s| {
-            let contacts = s.vault.contacts().map_err(|e| e.to_string())?;
+            let contacts = s.vault.contacts()?;
             Ok(inactive_ids(&contacts, &inactive))
         })?
     };

@@ -482,12 +482,11 @@ pub fn vault_delete_local_data(meeting_id: String, audio_only: bool) -> Result<(
     let id = uuid::Uuid::parse_str(&meeting_id).map_err(err)?;
     vault_state::with_vault(|s| {
         if audio_only {
-            return s.vault.delete_meeting_audio(&id).map_err(|e| e.to_string());
+            return Ok(s.vault.delete_meeting_audio(&id)?);
         }
-        match s.vault.meeting(&id) {
+        match s.vault.delete_meeting(&id) {
             Err(escriba_core::Error::NotFound(_)) => Ok(()),
-            Err(e) => Err(e.to_string()),
-            Ok(_) => s.vault.delete_meeting(&id).map_err(|e| e.to_string()),
+            result => Ok(result?),
         }
     }).map_err(err)
 }
@@ -516,14 +515,13 @@ pub fn sync_remember_pause(
     let rows = serde_json::from_str::<Vec<sync_bridge::MirrorSegmentInput>>(&segments_json).map_err(err)?;
     vault_state::with_vault(|s| {
         let v = &s.vault;
-        let m = v.ensure_local_meeting_with_id(id, &title, &language, started_at as i64, Some(closed as i64))
-            .map_err(|e| e.to_string())?;
+        let m = v.ensure_local_meeting_with_id(id, &title, &language, started_at as i64, Some(closed as i64))?;
         // Sign previous private rows solely for the local boundary. Never
         // transmit anything as a side effect of resuming a delayed session.
         if v.is_mine(&m) && m.shared_with.is_empty() {
             sync_bridge::append_missing(v, &id, &rows)?;
         }
-        v.remember_pause(&id, closed as i64, resumed as i64, start_ms as u64).map_err(|e| e.to_string())
+        Ok(v.remember_pause(&id, closed as i64, resumed as i64, start_ms as u64)?)
     }).map_err(err)
 }
 
@@ -581,7 +579,7 @@ pub fn sync_correct_transcript(meeting_id: String, revision: u32, seq: u32, befo
     let id = uuid::Uuid::parse_str(&meeting_id).map_err(err)?;
     let offsets: Vec<usize> = offsets.into_iter().map(|v| v as usize).collect();
     vault_state::with_vault(|s| {
-        s.vault.correct_transcript(&id, u64::from(revision), seq, &before, &text, &offsets).map_err(|e| e.to_string())
+        Ok(s.vault.correct_transcript(&id, u64::from(revision), seq, &before, &text, &offsets)?)
     }).map_err(err)
 }
 
@@ -608,7 +606,7 @@ pub fn division_split(meeting_id: String, seq: u32) -> Result<serde_json::Value>
 pub fn division_resumed(id: String, closed: Option<f64>, start_ms: f64) -> Result<()> {
     let id = uuid::Uuid::parse_str(&id).map_err(err)?;
     vault_state::with_vault(|s| {
-        s.vault.end_cuts(&id, closed.map(|end| end as i64), start_ms as u64).map_err(|e| e.to_string())
+        Ok(s.vault.end_cuts(&id, closed.map(|end| end as i64), start_ms as u64)?)
     }).map_err(err)
 }
 

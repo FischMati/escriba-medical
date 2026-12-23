@@ -40,6 +40,13 @@ impl Error {
     }
 }
 
+/// El puente con la app devuelve el texto tal cual.
+impl From<Error> for String {
+    fn from(e: Error) -> Self {
+        e.to_string()
+    }
+}
+
 impl From<serde_json::Error> for Error {
     fn from(e: serde_json::Error) -> Self {
         Error::Format(e.to_string())
