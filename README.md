@@ -4,7 +4,7 @@ Transcripción privada de conversaciones 1:1 con IA local (**Qwen3-ASR 1.7B** + 
 
 Basado en un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT), aislando el código propio de Escriba en `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
 
-> **Estado (`v0.2.13`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
+> **Estado (`v0.2.16`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
 
 ## Recordar el acceso
 
@@ -61,7 +61,7 @@ Si no hay envíos pendientes, el servidor recibió los cambios. Al abrir la bóv
 
 ## Qué incluye Escriba `v0.2.x`
 
-- **Transcripción local sin red:** `Qwen3-ASR 1.7B Q8_0` corriendo en el sidecar aislado `escriba-llm-worker` (Metal en macOS, Vulkan en Windows) con liberación de memoria al terminar la grabación.
+- **Transcripción local sin red:** `Qwen3-ASR 1.7B Q8_0` corriendo en el sidecar aislado `escriba-llm-worker` (Metal en macOS, Vulkan en Windows) con liberación de memoria al terminar la grabación. `Whisper Turbo` vuelve a escuchar los trozos dudosos. En **Automático**, cada parte de la conversación se escribe en el idioma en que se habló.
 - **Resúmenes y Preguntar locales:** `Gemma 4 E4B` vía `node-llama-cpp` usando el prompt verbatim de Yogurt (sin selector de plantillas).
 - **Audio dual-track en videollamadas:** captura separada de micrófono (`me`) y llamada (`them`) con cancelación de eco AEC3, detección automática de llamadas y lectura de nombres (Zoom, Meet, Teams).
 - **Bóveda cifrada en reposo:** compuerta `VaultGate` al arrancar (`Argon2id` 256 MiB + secreto en llavero del SO + código de recuperación de 150 bits), base `yogurt.db` cifrada con **SQLCipher 4** (clave derivada en Rust que nunca cruza a JS) y audio cifrado por bloques `XChaCha20-Poly1305` (`64 KiB`).
