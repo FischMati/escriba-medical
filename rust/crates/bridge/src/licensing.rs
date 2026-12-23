@@ -14,8 +14,8 @@ use escriba_core::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const TRIAL_DAYS: i64 = 30;
 const DAY_MS: i64 = 86_400_000;
+const TRIAL_MS: i64 = 30 * DAY_MS;
 const SAVE_STEP_MS: i64 = 60_000;
 const UNSAVED_MAX_MS: i64 = DAY_MS;
 
@@ -28,7 +28,7 @@ const ISSUER_PUBKEY_HEX: &str = match option_env!("ESCRIBA_LICENSE_PUBKEY") {
 #[serde(rename_all = "camelCase")]
 pub struct LicenseStatus {
     /// "trial" | "valid" | "expired" | "trial_expired"
-    pub state: String,
+    pub state: &'static str,
     pub days_left: Option<i64>,
     pub name: Option<String>,
     pub plan: Option<String>,
@@ -106,25 +106,22 @@ fn trial_used_ms(data_dir: &Path, now: i64) -> Option<i64> {
     seen.used_ms()
 }
 
-fn issuer_key(override_pubkey_hex: Option<&str>) -> Result<ed25519_dalek::VerifyingKey, String> {
-    let hex = override_pubkey_hex.unwrap_or(ISSUER_PUBKEY_HEX);
-    license::issuer_pubkey(hex).map_err(|e| e.to_string())
+fn issuer_key(override_pubkey_hex: Option<&str>) -> escriba_core::Result<ed25519_dalek::VerifyingKey> {
+    license::issuer_pubkey(override_pubkey_hex.unwrap_or(ISSUER_PUBKEY_HEX))
 }
 
-fn status_from_license(lic: &License, now: i64) -> LicenseStatus {
+/// El día empezado cuenta entero.
+fn days(left_ms: i64) -> i64 {
+    (left_ms.max(0) + DAY_MS - 1) / DAY_MS
+}
+
+fn status_from_license(lic: License, now: i64) -> LicenseStatus {
     let expired = lic.is_expired(now);
-    let days_left = lic.expires_at.map(|exp| {
-        if exp <= now {
-            0
-        } else {
-            (exp - now + DAY_MS - 1) / DAY_MS
-        }
-    });
     LicenseStatus {
-        state: if expired { "expired" } else { "valid" }.into(),
-        days_left,
-        name: Some(lic.name.clone()),
-        plan: Some(lic.plan.clone()),
+        state: if expired { "expired" } else { "valid" },
+        days_left: lic.expires_at.map(|exp| days(exp.saturating_sub(now))),
+        name: Some(lic.name),
+        plan: Some(lic.plan),
         expires_at: lic.expires_at,
         notice: None,
         allows_use: !expired,
@@ -133,43 +130,23 @@ fn status_from_license(lic: &License, now: i64) -> LicenseStatus {
 
 pub fn status(data_dir: &Path, override_pubkey_hex: Option<&str>) -> LicenseStatus {
     let now = now_ms();
-    let mut notice: Option<String> = None;
-    if let Ok(raw) = fs::read_to_string(license_file(data_dir)) {
-        let key_str = raw.trim();
-        if !key_str.is_empty() {
-            match issuer_key(override_pubkey_hex).and_then(|pk| license::verify(key_str, &pk).map_err(|e| e.to_string())) {
-                Ok(lic) => return status_from_license(&lic, now),
-                Err(_) => {
-                    notice = Some("La licencia guardada no corresponde a esta versión de Escriba.".into());
-                }
-            }
+    let mut notice = None;
+    let saved = fs::read_to_string(license_file(data_dir)).unwrap_or_default();
+    if !saved.trim().is_empty() {
+        match issuer_key(override_pubkey_hex).and_then(|issuer| license::verify(&saved, &issuer)) {
+            Ok(lic) => return status_from_license(lic, now),
+            Err(_) => notice = Some("La licencia guardada no corresponde a esta versión de Escriba.".into()),
         }
     }
-    let used = trial_used_ms(data_dir, now);
-    let total_ms = TRIAL_DAYS * DAY_MS;
-    match used {
-        Some(ms) if ms < total_ms => {
-            let rem = total_ms - ms;
-            let days = (rem + DAY_MS - 1) / DAY_MS;
-            LicenseStatus {
-                state: "trial".into(),
-                days_left: Some(days.clamp(1, TRIAL_DAYS)),
-                name: None,
-                plan: None,
-                expires_at: None,
-                notice,
-                allows_use: true,
-            }
-        }
-        _ => LicenseStatus {
-            state: "trial_expired".into(),
-            days_left: Some(0),
-            name: None,
-            plan: None,
-            expires_at: None,
-            notice,
-            allows_use: false,
-        },
+    let left = trial_used_ms(data_dir, now).map_or(0, |used| (TRIAL_MS - used).max(0));
+    LicenseStatus {
+        state: if left > 0 { "trial" } else { "trial_expired" },
+        days_left: Some(days(left)),
+        name: None,
+        plan: None,
+        expires_at: None,
+        notice,
+        allows_use: left > 0,
     }
 }
 
@@ -178,11 +155,11 @@ pub fn activate(
     key_text: &str,
     override_pubkey_hex: Option<&str>,
 ) -> Result<LicenseStatus, String> {
-    let pk = issuer_key(override_pubkey_hex)?;
-    let lic = license::verify(key_text, &pk).map_err(|e| format!("Licencia inválida: {e}"))?;
+    let issuer = issuer_key(override_pubkey_hex)?;
+    let lic = license::verify(key_text, &issuer).map_err(|e| format!("Licencia inválida: {e}"))?;
     fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
     write_atomic(&license_file(data_dir), key_text.trim().as_bytes()).map_err(|e| e.to_string())?;
-    Ok(status_from_license(&lic, now_ms()))
+    Ok(status_from_license(lic, now_ms()))
 }
 
 pub fn remove(data_dir: &Path, override_pubkey_hex: Option<&str>) -> LicenseStatus {
