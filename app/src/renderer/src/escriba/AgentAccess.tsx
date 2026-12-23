@@ -3,6 +3,7 @@ import type { McpAction, McpProposal, McpReview, McpStatus, EscribaApi } from '.
 import { needsVoiceName } from '../../../escriba/voiceLabels'
 import { VoiceFields } from './SessionDialog'
 import { MedicalDialog } from './MedicalDialog'
+import { sessionChanged } from './MedicalTools'
 
 function useAccess(id?: string) {
   const [status, setStatus] = useState<McpStatus>()
@@ -86,7 +87,7 @@ function ConfirmVoices({ id, suggestions, preview, otherNames, setOtherNames }: 
     setError('')
     try {
       const revision = changed ? await window.escriba.session.voices(id, review.revision, changes) : review.revision
-      if (changed) window.dispatchEvent(new Event('medical:session'))
+      if (changed) sessionChanged()
       const result = await preview(revision)
       if (!result?.text) setError('No se pudo verificar la transcripción. Volvé a abrir la sesión para revisar los nombres.')
     } catch {
@@ -173,7 +174,7 @@ export function ProposalDialog() {
       if (ok || !accept) setValue(null)
       else setFailed(true)
       window.dispatchEvent(new Event('medical:proposal-decided'))
-      if (ok && accept) window.dispatchEvent(new Event('medical:session'))
+      if (ok && accept) sessionChanged()
     } catch { setFailed(true) }
     finally { setBusy(false) }
   }

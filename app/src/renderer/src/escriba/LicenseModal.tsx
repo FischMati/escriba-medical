@@ -1,18 +1,12 @@
 import { MedicalDialog } from './MedicalDialog'
+import { Messages, useAction } from './MedicalTools'
 import { useEffect, useState } from 'react'
 import type { EscribaLicenseStatus } from '../../../escriba/preload'
-
-function cleanError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err)
-  return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
-}
 
 function ProfileName() {
   const [saved, setSaved] = useState<string>()
   const [name, setName] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const { busy, error, setError, notice, setNotice, run } = useAction()
   useEffect(() => {
     let active = true
     void window.escriba.vault.status().then(status => {
@@ -24,22 +18,15 @@ function ProfileName() {
     return () => { active = false }
   }, [])
   const next = name.trim()
-  const disabled = busy || saved === undefined || !next || next === saved
-  async function save(event: React.FormEvent) {
+  function save(event: React.FormEvent) {
     event.preventDefault()
-    if (disabled || saved === undefined) return
-    setBusy(true)
-    setError('')
-    try {
+    if (saved === undefined) return
+    void run(async () => {
       const result = await window.escriba.vault.renameProfile(saved, next)
       setName(result)
       setSaved(result)
       setNotice('Nombre guardado. Tus contactos verán el cambio cuando sincronicen con la versión 0.2.6 o posterior.')
-    } catch (err) {
-      setError(cleanError(err))
-    } finally {
-      setBusy(false)
-    }
+    })
   }
   return (
     <form className="medical-section escriba-stack" onSubmit={save}>
@@ -48,106 +35,75 @@ function ProfileName() {
         <input id="medical-profile-name" data-testid="medical-profile-name" value={name} maxLength={80}
           disabled={saved === undefined || busy} autoComplete="off" aria-describedby="medical-profile-hint" required
           onChange={event => { setName(event.target.value); setNotice(''); setError('') }} />
-        <button type="submit" className="escriba-btn escriba-btn-primary escriba-btn-sm" disabled={disabled}>
+        <button type="submit" className="escriba-btn escriba-btn-primary escriba-btn-sm"
+          disabled={busy || saved === undefined || !next || next === saved}>
           {busy ? 'Guardando…' : 'Guardar nombre'}
         </button>
       </div>
       <p className="escriba-muted" id="medical-profile-hint">
         Se actualiza en Contactos. Las sesiones y los nombres de las voces quedan como están.
       </p>
-      {notice && <p role="status" className="escriba-notice">{notice}</p>}
-      {error && <p role="alert" className="escriba-alert">{error}</p>}
+      <Messages error={error} notice={notice} />
     </form>
   )
 }
 
+function LicenseChip({ license }: { license: EscribaLicenseStatus }) {
+  if (license.state === 'valid') {
+    return <span className="escriba-chip ok">{`Activa (${license.name ?? license.plan ?? 'Escriba Medical'})`}</span>
+  }
+  if (license.state === 'trial') return <span className="escriba-chip warn">{`Prueba gratuita · ${license.daysLeft ?? 0} días`}</span>
+  return <span className="escriba-chip err">Acceso de solo lectura</span>
+}
+
 export function LicenseAndVaultModal({
+  license,
   onClose,
   onLicenseChange,
 }: {
+  license: EscribaLicenseStatus | null
   onClose: () => void
   onLicenseChange: (st: EscribaLicenseStatus) => void
 }) {
-  const [license, setLicense] = useState<EscribaLicenseStatus | null>(null)
   const [keyInput, setKeyInput] = useState('')
   const [savedAccess, setSavedAccess] = useState(false)
   const [curPass, setCurPass] = useState('')
   const [newPass, setNewPass] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const { busy, error, setError, notice, setNotice, run } = useAction()
 
   useEffect(() => {
-    void window.escriba.license.status().then(setLicense)
+    void window.escriba.license.status().then(onLicenseChange)
     void window.escriba.vault.access().then(x => setSavedAccess(x.saved)).catch(() => {})
-  }, [])
+  }, [onLicenseChange])
 
-  async function activateLicense(e: React.FormEvent) {
+  function activateLicense(e: React.FormEvent) {
     e.preventDefault()
-    if (!keyInput.trim() || busy) return
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      const st = await window.escriba.license.activate(keyInput.trim())
-      setLicense(st)
-      onLicenseChange(st)
+    void run(async () => {
+      onLicenseChange(await window.escriba.license.activate(keyInput.trim()))
       setKeyInput('')
       setNotice('Licencia activada y verificada.')
-    } catch (err) {
-      setError(cleanError(err))
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
-  async function changePass(e: React.FormEvent) {
+  function changePass(e: React.FormEvent) {
     e.preventDefault()
-    if (!curPass || newPass.length < 10 || busy) return
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
+    void run(async () => {
       await window.escriba.vault.changePassphrase(curPass, newPass)
       setSavedAccess(false)
       setCurPass('')
       setNewPass('')
       setNotice('Cambiaste la contraseña de tu bóveda.')
-    } catch (err) {
-      setError(cleanError(err))
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   return (
     <MedicalDialog title="Cuenta y bóveda" testId="escriba-settings-modal" onClose={onClose}>
-      {error && (
-        <div className="escriba-alert" role="alert">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="escriba-notice" role="status">
-          {notice}
-        </div>
-      )}
-
+      <Messages error={error} notice={notice} />
       <ProfileName />
       <div className="medical-section escriba-stack">
         <div className="escriba-row between">
           <h3>Licencia</h3>
-          {license && (
-            <span
-              className={`escriba-chip ${license.state === 'valid' ? 'ok' : license.state === 'trial' ? 'warn' : 'err'}`}
-            >
-              {license.state === 'valid'
-                ? `Activa (${license.name ?? license.plan ?? 'Escriba Medical'})`
-                : license.state === 'trial'
-                  ? `Prueba gratuita · ${license.daysLeft ?? 0} días`
-                  : 'Acceso de solo lectura'}
-            </span>
-          )}
+          {license && <LicenseChip license={license} />}
         </div>
         {license?.notice && <p className="escriba-error-inline">{license.notice}</p>}
         <form onSubmit={activateLicense} className="escriba-row medical-inputs">
@@ -169,21 +125,7 @@ export function LicenseAndVaultModal({
             <button
               type="button"
               className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-              onClick={async () => {
-                if (busy) return
-                setBusy(true)
-                setError('')
-                setNotice('')
-                try {
-                  const st = await window.escriba.license.remove()
-                  setLicense(st)
-                  onLicenseChange(st)
-                } catch (err) {
-                  setError(cleanError(err))
-                } finally {
-                  setBusy(false)
-                }
-              }}
+              onClick={() => void run(async () => onLicenseChange(await window.escriba.license.remove()))}
             >
               Quitar
             </button>

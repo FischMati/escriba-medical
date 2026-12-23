@@ -5,11 +5,15 @@ import { t } from '../../../shared/i18n'
 import { Check, Lock, Mic, Plus } from '../components/Icons'
 import { toasts } from '../components/TrashToast'
 import { MedicalDialog } from './MedicalDialog'
-import { MedicalContext, type ShareChoice } from './MedicalTools'
+import { MedicalContext, sessionChanged, syncOff, type ShareChoice } from './MedicalTools'
 
-export function contactDetail(c: EscribaContact) {
+export function ContactSummary({ contact: c }: { contact: EscribaContact }) {
   const status = c.status === 'pending' ? 'Pendiente' : c.verified ? 'Verificado' : 'Sin verificar'
-  return status + ' · Seguridad ' + c.safetyNumber.split(' ').slice(0, 2).join(' ')
+  const detail = status + ' · Seguridad ' + c.safetyNumber.split(' ').slice(0, 2).join(' ')
+  return <>
+    <span className="directory-initial">{c.displayName.slice(0, 1).toUpperCase()}</span>
+    <span><strong>{c.displayName}</strong><small>{detail}</small></span>
+  </>
 }
 
 function useStartWithPrivacy() {
@@ -27,7 +31,7 @@ function useStartWithPrivacy() {
         try {
           if (choice.when === 'live') await window.escriba.session.live(result.id, choice.recipients)
           else await window.escriba.session.plan(result.id, choice.recipients[0])
-          window.dispatchEvent(new Event('medical:session'))
+          sessionChanged()
         } catch {
           toasts.add({ title: 'No se pudo confirmar el envío. Revisá con quién compartís la grabación.' })
         }
@@ -91,8 +95,7 @@ export function Recipients({ contacts, selected, select, allowPrivate = true }: 
     </label>}
     {contacts.map(c => <label key={c.id}>
       <input type="radio" name="recipient" checked={selected === c.id} onChange={() => select(c.id)} />
-      <span className="directory-initial">{c.displayName.slice(0,1).toUpperCase()}</span>
-      <span><strong>{c.displayName}</strong><small>{contactDetail(c)}</small></span>
+      <ContactSummary contact={c} />
       <Check size={16} />
     </label>)}
   </fieldset>
@@ -145,7 +148,7 @@ export function StartDialog({ choice, finish }: { choice: Choice; finish: Choice
   const recipients = choice.resume ?? (selected ? [selected] : [])
   const people = contacts?.filter(c => recipients.includes(c.id)) ?? []
   const name = people.map(c => c.displayName).join(', ')
-  const disabled = !!sync?.disabled && !!sync.at
+  const disabled = syncOff(sync)
   const live = wantsLive && !deferred && !disabled
   const action = choice.resume ? 'Reanudar' : 'Grabar'
   return <MedicalDialog title={choice.resume ? 'Reanudar sesión compartida' : 'Nueva grabación'} testId="medical-start" onClose={() => finish(undefined)}>

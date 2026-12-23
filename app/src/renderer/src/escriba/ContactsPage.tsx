@@ -1,19 +1,14 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
 import { ChevronRight, Mic, Plus, Users } from '../components/Icons'
-import { MedicalContext } from './MedicalTools'
-import { contactDetail, useSessionStart } from './SessionStart'
+import { cleanError, MedicalContext, Messages, useAction } from './MedicalTools'
+import { ContactSummary, useSessionStart } from './SessionStart'
 import type { EscribaContact, EscribaInvite } from '../../../escriba/preload'
 
 type Flow =
   | { step: 'choice' }
   | { step: 'join' }
-  | { step: 'code'; inviteId: string; code: string }
+  | { step: 'code'; code: string }
   | { step: 'requested'; contact: EscribaContact }
-
-function cleanError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err)
-  return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
-}
 
 export function ContactsPage() {
   const syncStatus = useContext(MedicalContext)?.sync
@@ -29,9 +24,7 @@ export function ContactsPage() {
   const [editedUrl, setEditedUrl] = useState<string | null>(null)
   const [relayUrl, setRelayUrl] = useState('')
   const [syncEnabled, setSyncEnabled] = useState(true)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const { busy, error, setError, notice, setNotice, run: act } = useAction()
   const [copied, setCopied] = useState(false)
 
   const load = useCallback(async () => {
@@ -53,24 +46,15 @@ export function ContactsPage() {
 
   useEffect(() => {
     void load()
-    const off = window.escriba.sync.onChanged(() => void load())
-    return () => off()
+    return window.escriba.sync.onChanged(() => void load())
   }, [load])
 
-  async function run(action: () => Promise<void>) {
-    if (busy) return
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      await action()
-      await load()
-    } catch (err) {
-      setError(cleanError(err))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const run = (action: () => Promise<unknown>) => act(async () => {
+    await action()
+    await load()
+  })
+  const searchable = contacts.length > 5
+  const shown = searchable ? contacts.filter(c => c.displayName.toLowerCase().includes(query.toLowerCase())) : contacts
 
   return (
     <div className="native-home no-agenda"><div className="native-library medical-directory" data-testid="escriba-contacts-page">
@@ -83,7 +67,7 @@ export function ContactsPage() {
         }}><Plus size={15} />Agregar contacto</button>}
       </div>
       {!flow && <p className="directory-intro">Al grabar, elegí si querés compartir la transcripción en vivo o al terminar. Vincular un contacto deja tus otras sesiones privadas.</p>}
-      {contacts.length > 5 && !flow && <input className="directory-search" type="search" aria-label="Buscar contacto" placeholder="Buscar contacto" value={query} onChange={e => setQuery(e.target.value)} />}
+      {searchable && !flow && <input className="directory-search" type="search" aria-label="Buscar contacto" placeholder="Buscar contacto" value={query} onChange={e => setQuery(e.target.value)} />}
       {flow && (
         <div className="escriba-list-item escriba-stack">
           {flow.step === 'choice' && (
@@ -123,7 +107,7 @@ export function ContactsPage() {
                       void run(async () => {
                         const res = await window.escriba.contacts.inviteCreate(label.trim() || null)
                         setCopied(false)
-                        setFlow({ step: 'code', inviteId: res.inviteId, code: res.code })
+                        setFlow({ step: 'code', code: res.code })
                       })
                     }
                   >
@@ -221,16 +205,7 @@ export function ContactsPage() {
         </div>
       )}
 
-      {error && (
-        <div className="escriba-alert" role="alert">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="escriba-notice" role="status">
-          {notice}
-        </div>
-      )}
+      <Messages error={error} notice={notice} />
 
       {!flow && (
         <>
@@ -249,7 +224,7 @@ export function ContactsPage() {
                         void run(async () => {
                           const code = await window.escriba.contacts.inviteCode(inv.inviteId)
                           setCopied(false)
-                          setFlow({ step: 'code', inviteId: inv.inviteId, code })
+                          setFlow({ step: 'code', code })
                         })
                       }
                     >
@@ -259,11 +234,7 @@ export function ContactsPage() {
                       type="button"
                       className="escriba-btn escriba-btn-danger escriba-btn-sm"
                       disabled={busy}
-                      onClick={() =>
-                        void run(async () => {
-                          await window.escriba.contacts.inviteCancel(inv.inviteId)
-                        })
-                      }
+                      onClick={() => void run(() => window.escriba.contacts.inviteCancel(inv.inviteId))}
                     >
                       Anular
                     </button>
@@ -279,13 +250,12 @@ export function ContactsPage() {
               <Users size={27} /><h3>Todavía no vinculaste contactos</h3>
               <p>En Agregar contacto podés crear una invitación o ingresar el código que recibiste.</p>
             </div>}
-            {query && contacts.length > 5 && !contacts.some(c => c.displayName.toLowerCase().includes(query.toLowerCase())) && <p role="status">No hay coincidencias.</p>}
-            {contacts.filter(c => contacts.length <= 5 || c.displayName.toLowerCase().includes(query.toLowerCase())).map((c) => (
+            {searchable && !shown.length && <p role="status">No hay coincidencias.</p>}
+            {shown.map((c) => (
               <div key={c.id} className="directory-person">
                 <div className="directory-line">
                   <button className="directory-name" aria-expanded={openId === c.id} onClick={() => setOpenId(openId === c.id ? null : c.id)}>
-                    <span className="directory-initial">{c.displayName.slice(0,1).toUpperCase()}</span>
-                    <span><strong>{c.displayName}</strong><small>{contactDetail(c)}</small></span>
+                    <ContactSummary contact={c} />
                     <ChevronRight size={15} />
                   </button>
                   {c.status === 'active' && <button className="workspace-button" disabled={busy} onClick={() => void run(async () => {
@@ -304,41 +274,19 @@ export function ContactsPage() {
                       ))}
                     </div>
                     <div className="escriba-row between">
-                      {c.verified ? (
-                        <button
-                          type="button"
-                          className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                          onClick={() =>
-                            void run(async () => {
-                              await window.escriba.contacts.verify(c.id, false)
-                            })
-                          }
-                        >
-                          Quitar verificación
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="escriba-btn escriba-btn-primary escriba-btn-sm"
-                          disabled={c.status !== 'active'}
-                          onClick={() =>
-                            void run(async () => {
-                              await window.escriba.contacts.verify(c.id, true)
-                            })
-                          }
-                        >
-                          Los números coinciden
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className={`escriba-btn ${c.verified ? 'escriba-btn-ghost' : 'escriba-btn-primary'} escriba-btn-sm`}
+                        disabled={!c.verified && c.status !== 'active'}
+                        onClick={() => void run(() => window.escriba.contacts.verify(c.id, !c.verified))}
+                      >
+                        {c.verified ? 'Quitar verificación' : 'Los números coinciden'}
+                      </button>
                       <button
                         type="button"
                         className="escriba-btn escriba-btn-danger escriba-btn-sm"
                         onClick={() => {
-                          if (window.confirm(`¿Desvincular a ${c.displayName}?`)) {
-                            void run(async () => {
-                              await window.escriba.contacts.delete(c.id)
-                            })
-                          }
+                          if (window.confirm(`¿Desvincular a ${c.displayName}?`)) void run(() => window.escriba.contacts.delete(c.id))
                         }}
                       >
                         Desvincular
@@ -349,74 +297,69 @@ export function ContactsPage() {
               </div>
             ))}
           </div>
-        </>
-      )}
-      {!flow && (
-        <details className="medical-section">
-          <summary>
-            Sincronización cifrada
-            <span>
-              {syncStatus?.disabled
-                ? 'Desactivada'
-                : syncStatus?.error
-                  ? 'Revisar sincronización'
-                  : syncStatus?.online
-                    ? 'Conectada'
-                    : 'En espera'}
-              {syncStatus?.pending ? ` · ${syncStatus.pending} pendientes` : ''}
-            </span>
-          </summary>
-          {syncStatus?.error && <p className="escriba-error-inline">{syncStatus.error}</p>}
-          <div className="escriba-stack medical-sync">
-            <div className="escriba-row between">
-              <label className="escriba-check">
+          <details className="medical-section">
+            <summary>
+              Sincronización cifrada
+              <span>
+                {syncStatus?.disabled
+                  ? 'Desactivada'
+                  : syncStatus?.error
+                    ? 'Revisar sincronización'
+                    : syncStatus?.online
+                      ? 'Conectada'
+                      : 'En espera'}
+                {syncStatus?.pending ? ` · ${syncStatus.pending} pendientes` : ''}
+              </span>
+            </summary>
+            {syncStatus?.error && <p className="escriba-error-inline">{syncStatus.error}</p>}
+            <div className="escriba-stack medical-sync">
+              <div className="escriba-row between">
+                <label className="escriba-check">
+                  <input
+                    type="checkbox"
+                    disabled={busy}
+                    checked={syncEnabled}
+                    onChange={(e) => {
+                      const next = e.target.checked
+                      void run(() => window.escriba.sync.setSettings({ syncEnabled: next }))
+                    }}
+                  />
+                  <span>Sincronización de extremo a extremo</span>
+                </label>
+                <button
+                  type="button"
+                  className="escriba-btn escriba-btn-ghost escriba-btn-sm"
+                  disabled={busy || !syncEnabled}
+                  onClick={() => void run(() => window.escriba.sync.now())}
+                >
+                  Sincronizar ahora
+                </button>
+              </div>
+              <div className="escriba-row medical-inputs">
                 <input
-                  type="checkbox"
-                  disabled={busy}
-                  checked={syncEnabled}
-                  onChange={(e) => {
-                    const next = e.target.checked
-                    void run(async () => {
-                      await window.escriba.sync.setSettings({ syncEnabled: next })
-                      setSyncEnabled(next)
-                    })
-                  }}
+                  aria-label="Dirección del servidor"
+                  value={editedUrl ?? relayUrl}
+                  onChange={(e) => setEditedUrl(e.target.value)}
+                  placeholder="Dirección del servidor"
                 />
-                <span>Sincronización de extremo a extremo</span>
-              </label>
-              <button
-                type="button"
-                className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                disabled={busy || !syncEnabled}
-                onClick={() => void run(async () => { await window.escriba.sync.now() })}
-              >
-                Sincronizar ahora
-              </button>
+                <button
+                  type="button"
+                  className="escriba-btn escriba-btn-ghost escriba-btn-sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      await window.escriba.sync.setSettings({ relayUrl: editedUrl ?? relayUrl })
+                      setEditedUrl(null)
+                      setNotice('Servidor actualizado.')
+                    })
+                  }
+                >
+                  Guardar servidor
+                </button>
+              </div>
             </div>
-            <div className="escriba-row medical-inputs">
-              <input
-                aria-label="Dirección del servidor"
-                value={editedUrl ?? relayUrl}
-                onChange={(e) => setEditedUrl(e.target.value)}
-                placeholder="Dirección del servidor"
-              />
-              <button
-                type="button"
-                className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    await window.escriba.sync.setSettings({ relayUrl: editedUrl ?? relayUrl })
-                    setEditedUrl(null)
-                    setNotice('Servidor actualizado.')
-                  })
-                }
-              >
-                Guardar servidor
-              </button>
-            </div>
-          </div>
-        </details>
+          </details>
+        </>
       )}
     </div></div>
   )

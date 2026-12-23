@@ -1,15 +1,12 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
 import { needsVoiceName } from '../../../escriba/voiceLabels'
 import type { Meeting } from '../../../shared/types'
-import type { EscribaContact, ReviewTurn, SharedSession } from '../../../escriba/preload'
+import type { EscribaContact, EscribaSyncStatus, ReviewTurn, SharedSession } from '../../../escriba/preload'
 import { AudioLines, ChevronRight, Circle, Lock, Users } from '../components/Icons'
 import { People } from '../components/People'
-import { MedicalContext } from './MedicalTools'
+import { cleanError, MedicalContext, Messages, sessionChanged, syncOff, useAction } from './MedicalTools'
 import { MedicalDialog } from './MedicalDialog'
-import { contactDetail, Recipients, scope, ShareTiming } from './SessionStart'
-
-const uncertain = needsVoiceName
-const cleanError = (err: unknown) => String(err).replace(/^Error: (?:Error invoking remote method '[^']+': (?:Error: )?)?/, '')
+import { ContactSummary, Recipients, scope, ShareTiming } from './SessionStart'
 
 function useSession(id: string, state?: string) {
   const [session, setSession] = useState<SharedSession | null>(null)
@@ -93,32 +90,46 @@ export function IncomingLive({ id, shortcut }: { id: string; shortcut?: boolean 
   const { session, contacts } = useSession(id, 'receiving')
   const sync = useContext(MedicalContext)?.sync
   const name = contacts.find(c => session?.contacts.includes(c.id))?.displayName
-  const label = sync?.disabled && sync.at ? 'Sincronización desactivada' : sync?.error ? 'Sin conexión' : 'En vivo'
+  const label = syncOff(sync) ? 'Sincronización desactivada' : sync?.error ? 'Sin conexión' : 'En vivo'
   return <span className="medical-live-label" data-testid={shortcut ? undefined : 'incoming-live'}>
     {!shortcut && <Circle size={6} fill="currentColor" />}{label}{name ? ' · ' + name : ''}
   </span>
 }
 
+type Sync = EscribaSyncStatus | null | undefined
+
+/** El servidor no acepta el envío hasta que la otra persona abra Escriba. */
+const waitsForContact = (session: SharedSession | null, sync: Sync) =>
+  !!session?.mine && !sync?.error && session.contacts.some(id => sync?.inactiveContacts?.includes(id))
+
+function linkLabel(session: SharedSession | null, names: string, recording: boolean, sync: Sync) {
+  if (!session) return 'Compartir'
+  if (session.inactive) return 'Sin actividad · ' + names
+  if (session.partial && !recording) return 'Transcripción parcial'
+  if (session.live) {
+    if (syncOff(sync)) return 'En pausa · ' + names
+    if (waitsForContact(session, sync)) return 'Envío pendiente · ' + names
+    if (sync?.error) return 'Sin conexión · ' + names
+    return (session.mine ? 'En vivo con ' : 'Recibiendo de ') + names
+  }
+  if (names && recording) return 'Al terminar · ' + names
+  if (session.planned) return 'Pendiente · ' + names
+  if (names) return 'Con ' + names
+  return recording && !session.deferred ? 'Compartir en vivo' : 'Solo para mí'
+}
+
 export function SessionLink({ id, state }: { id: string; state: string }) {
   const medical = useContext(MedicalContext)
+  const sync = medical?.sync
   const { session, contacts, error } = useSession(id, state)
-  const linked = session?.contacts ?? []
-  const ids = session?.planned ? [session.planned] : linked
+  const ids = session?.planned ? [session.planned] : session?.contacts ?? []
   const names = ids.map(cid => contacts.find(c => c.id === cid)?.displayName || 'Contacto no disponible').join(', ')
-  const disabled = !!medical?.sync?.disabled && !!medical.sync.at
-  const waiting = session?.mine && !medical?.sync?.error && linked.some(id => medical?.sync?.inactiveContacts?.includes(id))
-  const offline = !!medical?.sync?.error || disabled || waiting
-  const label = error ? 'Revisar conexión' : !session ? 'Compartir'
-    : session.inactive ? 'Sin actividad · ' + names
-    : session.partial && state !== 'recording' ? 'Transcripción parcial' : session.live
-    ? disabled ? 'En pausa · ' + names : waiting ? 'Envío pendiente · ' + names : offline ? 'Sin conexión · ' + names : (session.mine ? 'En vivo con ' : 'Recibiendo de ') + names
-    : session.planned || (state === 'recording' && linked.length)
-      ? (state === 'recording' ? 'Al terminar · ' : 'Pendiente · ') + names
-      : linked.length ? 'Con ' + names : state === 'recording' && !session.deferred ? 'Compartir en vivo' : 'Solo para mí'
-  const pending = session?.titlePending || medical?.sync?.disabled || medical?.sync?.error || medical?.sync?.pending
-  return <><button className="note-chip medical-session-link" data-testid="session-sync" data-live={!!session?.live && !offline} title={label} aria-haspopup="dialog"
+  const live = !!session?.live && !sync?.error && !syncOff(sync) && !waitsForContact(session, sync)
+  const label = error ? 'Revisar conexión' : linkLabel(session, names, state === 'recording', sync)
+  const pending = session?.titlePending || sync?.disabled || sync?.error || sync?.pending
+  return <><button className="note-chip medical-session-link" data-testid="session-sync" data-live={live} title={label} aria-haspopup="dialog"
     onClick={() => medical?.open({ kind: 'session', id })}>
-    {session?.live && !offline ? <AudioLines size={14} /> : ids.length ? <Users size={14} /> : <Lock size={14} />}
+    {live ? <AudioLines size={14} /> : ids.length ? <Users size={14} /> : <Lock size={14} />}
     <span>{label}</span>
     {ids.length > 0 && !!pending && <span className="medical-status" aria-label="Revisar sincronización" />}
   </button>
@@ -129,15 +140,11 @@ export function SessionLink({ id, state }: { id: string; state: string }) {
   </>
 }
 
-const changed = () => window.dispatchEvent(new Event('medical:session'))
-
 export function SessionDialog({ id, voices, close }: { id: string; voices?: boolean; close: () => void }) {
   const { session, contacts, error } = useSession(id)
   const [meeting, setMeeting] = useState<Meeting>()
   const [selected, select] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState('')
-  const [failure, setFailure] = useState('')
+  const { busy, error: failure, setError: setFailure, notice, setNotice, run: act } = useAction()
   const [review, setReview] = useState(!!voices)
   const [wantsLive, setLive] = useState(true)
   const sync = useContext(MedicalContext)?.sync
@@ -147,30 +154,22 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
     return window.yogurt.meetings.onChange(load)
   }, [id])
   const recording = meeting?.state === 'recording'
-  const disabled = !!sync?.disabled && !!sync.at
-  const waiting = session?.mine && !sync?.error && session.contacts.some(cid => sync?.inactiveContacts?.includes(cid))
+  const disabled = syncOff(sync)
+  const waiting = waitsForContact(session, sync)
   const live = recording && wantsLive && !disabled && !session?.deferred
   const linked = session?.contacts ?? []
   const current = contacts.filter(c => linked.includes(c.id) || session?.planned === c.id)
   const candidates = contacts.filter(c => !linked.includes(c.id))
   const target = candidates.find(c => c.id === selected)
-  async function run(action: () => Promise<unknown>, message: string) {
-    if (busy) return
-    setFailure('')
-    setNotice('')
-    setBusy(true)
-    try {
-      await action()
-      setNotice(message)
-      select(null)
-      changed()
-    } catch (e) { setFailure(cleanError(e)) }
-    finally { setBusy(false) }
-  }
+  const run = (action: () => Promise<unknown>, message: string) => act(async () => {
+    await action()
+    setNotice(message)
+    select(null)
+    sessionChanged()
+  })
   if (review && session) return <VoiceReview id={id} session={session} close={close} back={() => setReview(false)} />
   return <MedicalDialog title="Sincronización de la sesión" testId="medical-session" onClose={close}>
-    {(failure || error) && <p className="escriba-alert" role="alert">{failure || error}</p>}
-    {notice && <p className="escriba-notice" role="status">{notice}</p>}
+    <Messages error={failure || error} notice={notice} />
     {!session && !error && <p role="status">Cargando sesión…</p>}
     {session && meeting && <>
       {session.inactive && <p role="status">Hace al menos cinco minutos que no llega texto. Si la otra persona sigue grabando, las frases nuevas aparecerán acá.</p>}
@@ -178,8 +177,7 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
       {!!(linked.length || session.planned) && <div className="medical-choice">
         <h3>{session.live ? 'Transcripción en vivo' : session.planned || recording ? 'Envío al terminar la transcripción' : 'Contactos de esta sesión'}</h3>
         {current.map(c => <div key={c.id} className="directory-line">
-          <span className="directory-initial">{c.displayName.slice(0, 1).toUpperCase()}</span>
-          <span><strong>{c.displayName}</strong><small>{contactDetail(c)}</small></span>
+          <ContactSummary contact={c} />
         </div>)}
         {current.length < (session.planned ? 1 : linked.length) && <p>Hay un contacto que ya no está disponible.</p>}
         {session.live && !waiting && <div className="medical-scope">
@@ -262,7 +260,7 @@ export function VoiceFields({ voices, rows, draft, update, suggestions, disabled
         {example && <span className="escriba-muted medical-voice-example">{example}</span>}
         <input aria-label={label} maxLength={60} autoComplete="off" spellCheck={false} disabled={disabled}
           list={suggestions ? 'medical-voice-suggestions' : undefined}
-          placeholder={uncertain(label) ? 'Nombre' : label}
+          placeholder={needsVoiceName(label) ? 'Nombre' : label}
           value={Object.hasOwn(draft, label) ? draft[label] : ''}
           onChange={e => update({ ...draft, [label]: e.target.value })} />
       </label>
@@ -281,42 +279,36 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
   const [edits, setEdits] = useState<Record<number, string>>({})
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [page, setPage] = useState(0)
-  const [failure, setFailure] = useState('')
-  const [busy, setBusy] = useState(false)
+  const { busy, error, setError, run } = useAction()
   const [saved, setSaved] = useState(false)
   const [reload, setReload] = useState(0)
   useEffect(() => {
     let active = true
     void window.escriba.session.review(id).then(result => {
       if (!active) return
-      if (!result) { setFailure('Esta sesión ya no está disponible.'); return }
+      if (!result) { setError('Esta sesión ya no está disponible.'); return }
       setRows(result.rows)
       setVoiceList(result.voices)
       setLoaded(result.revision)
       if (!reload && result.voices.every(v => !groupable(v.label))) setMode('pending')
-    }).catch(e => { if (active) setFailure(cleanError(e)) })
+    }).catch(e => { if (active) setError(cleanError(e)) })
     return () => { active = false }
   }, [id, reload])
-  const pending = rows.filter(r => uncertain(r.label))
+  const pending = rows.filter(r => needsVoiceName(r.label))
   const estimated = rows.filter(r => r.estimated)
-  const names = voiceList.filter(v => !uncertain(v.label)).map(v => v.label)
+  const names = voiceList.filter(v => !needsVoiceName(v.label)).map(v => v.label)
   const turns = mode === 'pending' ? pending : mode === 'estimated' ? estimated : rows
   const changedNames = Object.fromEntries(Object.entries(draft).filter(([k,v]) => v.trim() && v.trim() !== k))
   const different = Object.fromEntries(Object.entries(edits).filter(([,v]) => v.trim()))
   const count = Object.keys(mode === 'groups' ? changedNames : different).length
   const stale = loaded !== undefined && loaded !== session.revision
-  const save = async () => {
-    if (busy || stale || !count || loaded === undefined) return
-    setBusy(true)
-    setFailure('')
-    try {
-      if (mode === 'groups') await window.escriba.session.voices(id, loaded, changedNames)
-      else await window.escriba.session.turns(id, loaded, different)
-      setDraft({}); setEdits({}); setPage(0); setSaved(true); setLoaded(undefined); setReload(v => v + 1)
-      changed()
-    } catch (e) { setFailure(cleanError(e)) }
-    finally { setBusy(false) }
-  }
+  const save = () => run(async () => {
+    if (loaded === undefined) return
+    if (mode === 'groups') await window.escriba.session.voices(id, loaded, changedNames)
+    else await window.escriba.session.turns(id, loaded, different)
+    setDraft({}); setEdits({}); setPage(0); setSaved(true); setLoaded(undefined); setReload(v => v + 1)
+    sessionChanged()
+  })
   return <MedicalDialog title="Corregir voces" testId="medical-voices" onClose={close}>
     <div className="escriba-row between">
       <button className="medical-link" onClick={back}>Volver a la sesión</button>
@@ -329,7 +321,7 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
         <option value="groups">Nombres de voces</option>
       </select>
     </div>
-    {failure && <p role="alert" className="escriba-alert">{failure}</p>}
+    <Messages error={error} />
     {stale && <p role="alert">Las voces cambiaron en otro equipo. Volvé a abrir la sesión para revisar los cambios.</p>}
     {saved && <p role="status">{session.contacts.length ? 'Voces guardadas. Revisá la sincronización.' : 'Voces guardadas.'}</p>}
     {mode === 'estimated' && <p className="escriba-muted">Estas voces se estimaron a partir de los grupos de voz y el diálogo. Elegí el nombre para confirmarlo o corregirlo.</p>}

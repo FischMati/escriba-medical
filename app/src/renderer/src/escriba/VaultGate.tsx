@@ -1,15 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { EscribaApi, EscribaVaultStatus } from '../../../escriba/preload'
+import { Messages, useAction } from './MedicalTools'
 
-function passphraseStrength(value: string): number {
-  if (value.length < 10) return 0
+function hardToGuess(value: string): boolean {
   const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9]/].filter((re) => re.test(value)).length
-  return value.length >= 16 || (value.length >= 12 && classes >= 3) ? 2 : 1
-}
-
-function errorMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err)
-  return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
+  return value.length >= 16 || (value.length >= 12 && classes >= 3)
 }
 
 function LogoMark() {
@@ -34,74 +29,65 @@ export function VaultGate({
   status: EscribaVaultStatus
   onUnlocked: () => void
 }) {
-  const [mode, setMode] = useState<'create' | 'unlock' | 'recover'>(status.exists ? 'unlock' : 'create')
+  const [recovering, setRecovering] = useState(false)
   const [name, setName] = useState('')
   const [pass, setPass] = useState('')
   const [pass2, setPass2] = useState('')
   const [code, setCode] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const { busy, error, setError, run } = useAction()
   const [recovery, setRecovery] = useState<string | null>(null)
   const [savedCode, setSavedCode] = useState(false)
   const [copied, setCopied] = useState(false)
   const passRef = useRef<HTMLInputElement>(null)
   const reqsId = useId()
-  const [access, setAccess] = useState<Awaited<ReturnType<EscribaApi['vault']['access']>>>()
+  // undefined: todavía se está consultando. null: no se pudo consultar.
+  const [access, setAccess] = useState<Awaited<ReturnType<EscribaApi['vault']['access']>> | null>()
   const [remember, setRemember] = useState(false)
   const [usePassword, setUsePassword] = useState(false)
-  const [checkingAccess, setCheckingAccess] = useState(true)
   useEffect(() => {
     let active = true
-    setCheckingAccess(true)
+    setAccess(undefined)
     void window.escriba.vault.access().then(result => {
-      if (active) {
-        const saved = status.exists && result.saved
-        setAccess({ ...result, saved })
-        setRemember(saved)
-      }
-    }).catch(() => { if (active) setError('No se pudo consultar el acceso guardado.') })
-      .finally(() => { if (active) setCheckingAccess(false) })
+      if (!active) return
+      const saved = status.exists && result.saved
+      setAccess({ ...result, saved })
+      setRemember(saved)
+    }).catch(() => {
+      if (!active) return
+      setAccess(null)
+      setError('No se pudo consultar el acceso guardado.')
+    })
     return () => { active = false }
-  }, [status.exists])
-  async function toggleRemember(checked: boolean) {
-    if (busy || !access) return
-    if (checked || !access.saved) { setRemember(checked); return }
-    setBusy(true)
-    setRemember(false)
-    setError('')
-    try {
-      await window.escriba.vault.forget()
-      setAccess({ ...access, saved: false, automatic: false })
+  }, [status.exists, setError])
+  function toggleRemember(checked: boolean) {
+    setRemember(checked)
+    if (checked || !access?.saved) return
+    void run(async () => {
+      try {
+        await window.escriba.vault.forget()
+      } catch {
+        setRemember(true)
+        throw new Error('No se pudo quitar el acceso guardado.')
+      }
+      setAccess({ ...access, saved: false })
       setUsePassword(false)
-    } catch { setRemember(true); setError('No se pudo quitar el acceso guardado.') }
-    finally { setBusy(false) }
+    })
   }
   const needsConsent = !!access?.saved && !access.followsDevice
   const option = access && (access.supported || access.saved) && <div>
     <label className="escriba-check">
       <input type="checkbox" data-testid="remember-access" checked={remember} disabled={busy}
-        onChange={event => void toggleRemember(event.target.checked)} />
+        onChange={event => toggleRemember(event.target.checked)} />
       <span>Recordar contraseña</span>
     </label>
     {remember && (!access.saved || usePassword || !access.available) && <small>
       La bóveda quedará abierta mientras el equipo esté desbloqueado. Quien lo use podrá entrar.
     </small>}
   </div>
-  async function useDevice(migrate: boolean) {
-    if (busy) return
-    setError('')
-    setBusy(true)
-    try {
-      await window.escriba.vault.unlockSaved(migrate)
-      setPass('')
-      onUnlocked()
-    } catch (err) { setError(errorMessage(err)) }
-    finally { setBusy(false) }
-  }
-
-  useEffect(() => {
-    setMode(status.exists ? 'unlock' : 'create')
-  }, [status.exists])
+  const useDevice = (migrate: boolean) => run(async () => {
+    await window.escriba.vault.unlockSaved(migrate)
+    onUnlocked()
+  })
 
   useEffect(() => {
     if (!recovery) return
@@ -111,56 +97,45 @@ export function VaultGate({
     return () => window.clearInterval(timer)
   }, [recovery])
 
-  async function handleCreate(e: React.FormEvent) {
+  const longEnough = pass.length >= 10
+  const canCreate = !!name.trim() && longEnough && pass === pass2
+  const canRecover = !!code.trim() && longEnough
+
+  function handleCreate(e: React.FormEvent) {
     e.preventDefault()
-    if (!name.trim() || passphraseStrength(pass) < 1 || pass !== pass2 || busy) return
-    setBusy(true)
-    setError('')
-    try {
+    if (!canCreate) return
+    void run(async () => {
       const res = await window.escriba.vault.create(name.trim(), pass, remember)
       setPass('')
       setPass2('')
       setRecovery(res.recoveryCode)
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
-  async function handleUnlock(e: React.FormEvent) {
+  function handleUnlock(e: React.FormEvent) {
     e.preventDefault()
-    if (!pass || busy) return
-    setBusy(true)
-    setError('')
-    try {
-      await window.escriba.vault.unlock(pass, remember)
-      setPass('')
+    void run(async () => {
+      try {
+        await window.escriba.vault.unlock(pass, remember)
+      } catch (err) {
+        passRef.current?.focus()
+        throw err
+      } finally {
+        setPass('')
+      }
       onUnlocked()
-    } catch (err) {
-      setError(errorMessage(err))
-      setPass('')
-      passRef.current?.focus()
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
-  async function handleRecover(e: React.FormEvent) {
+  function handleRecover(e: React.FormEvent) {
     e.preventDefault()
-    if (!code.trim() || passphraseStrength(pass) < 1 || busy) return
-    setBusy(true)
-    setError('')
-    try {
+    if (!canRecover) return
+    void run(async () => {
       await window.escriba.vault.recover(code.trim(), pass)
       setCode('')
       setPass('')
       onUnlocked()
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   return (
@@ -202,7 +177,7 @@ export function VaultGate({
               Empezar
             </button>
           </div>
-        ) : mode === 'create' ? (
+        ) : !status.exists ? (
           <form onSubmit={handleCreate} className="escriba-stack">
             <h1>Creá tu bóveda</h1>
             <p className="escriba-muted">
@@ -230,8 +205,8 @@ export function VaultGate({
                 data-testid="escriba-create-pass"
               />
               <ul className="escriba-reqs" id={reqsId}>
-                <li className={pass.length >= 10 ? 'met' : ''}>Al menos 10 caracteres</li>
-                <li className={passphraseStrength(pass) >= 2 ? 'met' : ''}>Usá una frase difícil de adivinar</li>
+                <li className={longEnough ? 'met' : ''}>Al menos 10 caracteres</li>
+                <li className={hardToGuess(pass) ? 'met' : ''}>Usá una frase difícil de adivinar</li>
               </ul>
             </label>
             <label className="escriba-field">
@@ -246,81 +221,17 @@ export function VaultGate({
               {pass2 && pass2 !== pass && <small className="escriba-error-inline">Las contraseñas no coinciden</small>}
             </label>
             {option}
-            {error && <div className="escriba-alert" role="alert">{error}</div>}
+            <Messages error={error} />
             <button
               type="submit"
               className="escriba-btn escriba-btn-primary"
-              disabled={!name.trim() || passphraseStrength(pass) < 1 || pass !== pass2 || busy}
+              disabled={!canCreate || busy}
               data-testid="escriba-create-submit"
             >
               {busy ? 'Protegiendo la bóveda…' : 'Crear bóveda'}
             </button>
           </form>
-        ) : mode === 'unlock' && checkingAccess ? (
-          <p className="escriba-muted" role="status">Comprobando el acceso…</p>
-        ) : mode === 'unlock' && access?.saved && access.available && !usePassword ? (
-          <div className="escriba-stack">
-            <h1>{needsConsent ? 'Abrir bóveda' : 'Bóveda bloqueada'}</h1>
-            <p className="escriba-muted">
-              {needsConsent
-                ? `Confirmá con ${access.label}. La bóveda quedará abierta mientras el equipo esté desbloqueado y cualquiera que lo use podrá entrar.`
-                : `Confirmá con ${access.label} para volver a entrar.`}
-            </p>
-            {option}
-            {error && <div className="escriba-alert" role="alert">{error}</div>}
-            <button type="button" className="escriba-btn escriba-btn-primary" disabled={busy}
-              data-testid="device-unlock" onClick={() => useDevice(needsConsent)}>
-              {busy ? 'Verificando…' : needsConsent ? 'Abrir y recordar en este equipo' : 'Desbloquear'}
-            </button>
-            {needsConsent && <button type="button" className="escriba-link" disabled={busy}
-              onClick={() => useDevice(false)}>Abrir solo esta vez</button>}
-            <button type="button" className="escriba-link" disabled={busy}
-              onClick={() => { setError(''); setUsePassword(true) }}>Usar contraseña de Escriba</button>
-          </div>
-        ) : mode === 'unlock' ? (
-          <form onSubmit={handleUnlock} className="escriba-stack">
-            <h1>Desbloquear bóveda</h1>
-            {access?.saved && !access.available &&
-              <p className="escriba-muted">El equipo no pudo verificar tu identidad. Podés entrar con la contraseña de Escriba.</p>}
-            {status.hasLegacy && (
-              <div className="escriba-notice" role="status">
-                Ingresá tu contraseña de Escriba para abrir tu bóveda anterior.
-              </div>
-            )}
-            <label className="escriba-field">
-              <span>Contraseña de Escriba</span>
-              <input
-                ref={passRef}
-                type="password"
-                autoFocus
-                value={pass}
-                onChange={(e) => { setPass(e.target.value); setError('') }}
-                autoComplete="current-password"
-                data-testid="escriba-unlock-pass"
-              />
-            </label>
-            {option}
-            {error && <div className="escriba-alert" role="alert">{error}</div>}
-            <button
-              type="submit"
-              className="escriba-btn escriba-btn-primary"
-              disabled={!pass || busy}
-              data-testid="escriba-unlock-submit"
-            >
-              {busy ? 'Verificando…' : 'Desbloquear'}
-            </button>
-            {access?.saved && access.available && <button type="button" className="escriba-link" disabled={busy}
-              onClick={() => { setError(''); setPass(''); setUsePassword(false) }}>Volver al acceso guardado</button>}
-            <button
-              type="button"
-              className="escriba-link"
-              disabled={busy}
-              onClick={() => { setMode('recover'); setError(''); setPass('') }}
-            >
-              Usar el código de recuperación
-            </button>
-          </form>
-        ) : (
+        ) : recovering ? (
           <form onSubmit={handleRecover} className="escriba-stack">
             <h1>Recuperar acceso</h1>
             <label className="escriba-field">
@@ -345,23 +256,87 @@ export function VaultGate({
                 autoComplete="new-password"
               />
               <ul className="escriba-reqs" id={reqsId}>
-                <li className={pass.length >= 10 ? 'met' : ''}>Al menos 10 caracteres</li>
+                <li className={longEnough ? 'met' : ''}>Al menos 10 caracteres</li>
               </ul>
             </label>
-            {error && <div className="escriba-alert" role="alert">{error}</div>}
+            <Messages error={error} />
             <button
               type="submit"
               className="escriba-btn escriba-btn-primary"
-              disabled={!code.trim() || passphraseStrength(pass) < 1 || busy}
+              disabled={!canRecover || busy}
             >
               {busy ? 'Recuperando…' : 'Recuperar'}
             </button>
             <button
               type="button"
               className="escriba-link"
-              onClick={() => { setMode('unlock'); setError(''); setPass('') }}
+              onClick={() => { setRecovering(false); setError(''); setPass('') }}
             >
               Volver
+            </button>
+          </form>
+        ) : access === undefined ? (
+          <p className="escriba-muted" role="status">Comprobando el acceso…</p>
+        ) : access?.saved && access.available && !usePassword ? (
+          <div className="escriba-stack">
+            <h1>{needsConsent ? 'Abrir bóveda' : 'Bóveda bloqueada'}</h1>
+            <p className="escriba-muted">
+              {needsConsent
+                ? `Confirmá con ${access.label}. La bóveda quedará abierta mientras el equipo esté desbloqueado y cualquiera que lo use podrá entrar.`
+                : `Confirmá con ${access.label} para volver a entrar.`}
+            </p>
+            {option}
+            <Messages error={error} />
+            <button type="button" className="escriba-btn escriba-btn-primary" disabled={busy}
+              data-testid="device-unlock" onClick={() => useDevice(needsConsent)}>
+              {busy ? 'Verificando…' : needsConsent ? 'Abrir y recordar en este equipo' : 'Desbloquear'}
+            </button>
+            {needsConsent && <button type="button" className="escriba-link" disabled={busy}
+              onClick={() => useDevice(false)}>Abrir solo esta vez</button>}
+            <button type="button" className="escriba-link" disabled={busy}
+              onClick={() => { setError(''); setUsePassword(true) }}>Usar contraseña de Escriba</button>
+          </div>
+        ) : (
+          <form onSubmit={handleUnlock} className="escriba-stack">
+            <h1>Desbloquear bóveda</h1>
+            {access?.saved && !access.available &&
+              <p className="escriba-muted">El equipo no pudo verificar tu identidad. Podés entrar con la contraseña de Escriba.</p>}
+            {status.hasLegacy && (
+              <div className="escriba-notice" role="status">
+                Ingresá tu contraseña de Escriba para abrir tu bóveda anterior.
+              </div>
+            )}
+            <label className="escriba-field">
+              <span>Contraseña de Escriba</span>
+              <input
+                ref={passRef}
+                type="password"
+                autoFocus
+                value={pass}
+                onChange={(e) => { setPass(e.target.value); setError('') }}
+                autoComplete="current-password"
+                data-testid="escriba-unlock-pass"
+              />
+            </label>
+            {option}
+            <Messages error={error} />
+            <button
+              type="submit"
+              className="escriba-btn escriba-btn-primary"
+              disabled={!pass || busy}
+              data-testid="escriba-unlock-submit"
+            >
+              {busy ? 'Verificando…' : 'Desbloquear'}
+            </button>
+            {access?.saved && access.available && <button type="button" className="escriba-link" disabled={busy}
+              onClick={() => { setError(''); setPass(''); setUsePassword(false) }}>Volver al acceso guardado</button>}
+            <button
+              type="button"
+              className="escriba-link"
+              disabled={busy}
+              onClick={() => { setRecovering(true); setError(''); setPass('') }}
+            >
+              Usar el código de recuperación
             </button>
           </form>
         )}

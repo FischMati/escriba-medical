@@ -171,7 +171,7 @@ export function EscribaShell({ children }: { children: ReactNode }) {
           }}
         />
       )}
-      {panel?.kind === 'license' && <LicenseAndVaultModal onClose={close} onLicenseChange={setLicense} />}
+      {panel?.kind === 'license' && <LicenseAndVaultModal license={license} onClose={close} onLicenseChange={setLicense} />}
     </MedicalContext.Provider>
   )
 }
