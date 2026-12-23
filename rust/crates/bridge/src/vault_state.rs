@@ -79,23 +79,18 @@ fn kdf_params() -> KdfParams {
 fn adopt_legacy_vault_if_needed(data_dir: &Path, legacy_dir: Option<&Path>) -> Result<Option<PathBuf>, String> {
     let target = vault_file(data_dir);
     let origin_marker = data_dir.join("legacy-vault-origin.txt");
+    let legacy = legacy_dir.map(vault_file).filter(|p| p.is_file());
 
     if target.exists() {
         let recorded = fs::read_to_string(&origin_marker)
             .ok()
             .map(|s| PathBuf::from(s.trim()))
             .filter(|p| !p.as_os_str().is_empty());
-        let fallback = legacy_dir.map(|d| d.join("vault.db")).filter(|p| p.exists());
-        return Ok(recorded.or(fallback));
+        return Ok(recorded.or(legacy));
     }
-
-    let Some(ldir) = legacy_dir else {
+    let Some(legacy_vault) = legacy else {
         return Ok(None);
     };
-    let legacy_vault = ldir.join("vault.db");
-    if !legacy_vault.is_file() {
-        return Ok(None);
-    }
 
     fs::create_dir_all(data_dir).map_err(|e| format!("No se pudo crear carpeta de Escriba: {e}"))?;
     #[cfg(unix)]
@@ -119,7 +114,7 @@ fn adopt_legacy_vault_if_needed(data_dir: &Path, legacy_dir: Option<&Path>) -> R
 
     // Preservar también licencia y registro de prueba si existen en la carpeta anterior.
     for extra in ["prueba.json", "licencia.txt"] {
-        let src = ldir.join(extra);
+        let src = legacy_vault.with_file_name(extra);
         let dst = data_dir.join(extra);
         if src.is_file() && !dst.exists() {
             let _ = fs::copy(&src, &dst);
@@ -181,42 +176,17 @@ pub fn unlock(data_dir: &Path, passphrase: String, legacy_dir: Option<&Path>) ->
         return Err("No se encontró ninguna bóveda".into());
     }
 
-    // 1) Intentar con el secreto del llavero de la ruta actual.
-    let mut last_err: Option<String> = None;
-    let unlocked = match keystore::get(&target) {
-        Ok(secret) => match Vault::unlock(&target, &passphrase, &secret) {
-            Ok(v) => Some(v),
-            Err(e) => {
-                last_err = Some(e.into());
-                None
-            }
-        },
-        Err(e) => {
-            last_err = Some(e);
-            None
-        }
-    };
-
-    // 2) Fallback retrocompatible: si la bóveda vino de `com.fischmati.escriba/vault.db`,
-    //    leer el secreto del llavero bajo la ruta original y espejarlo en la ruta nueva.
-    let vault = if let Some(v) = unlocked {
-        v
-    } else if let Some(ref legacy_path) = legacy_vault {
-        match keystore::get(legacy_path) {
-            Ok(legacy_secret) => {
-                let v = Vault::unlock(&target, &passphrase, &legacy_secret)?;
-                // Espejar secreto al nuevo path para que próximos desbloqueos sean directos.
-                let _ = keystore::set(&target, &legacy_secret);
-                v
-            }
-            Err(_) => {
-                return Err(last_err.unwrap_or_else(|| "Contraseña incorrecta".into()));
-            }
-        }
-    } else {
-        return Err(last_err.unwrap_or_else(|| "Contraseña incorrecta".into()));
-    };
-
+    let opened = keystore::get(&target).and_then(|secret| Ok(Vault::unlock(&target, &passphrase, &secret)?));
+    let vault = opened.or_else(|e| {
+        // Si la bóveda vino de `com.fischmati.escriba/vault.db`, su secreto puede estar en el llavero con esa ruta.
+        let Some(secret) = legacy_vault.as_deref().and_then(|origin| keystore::get(origin).ok()) else {
+            return Err(e);
+        };
+        let vault = Vault::unlock(&target, &passphrase, &secret)?;
+        // Espejar secreto al nuevo path para que próximos desbloqueos sean directos.
+        let _ = keystore::set(&target, &secret);
+        Ok(vault)
+    })?;
     keep_open(vault, data_dir, legacy_vault)
 }
 
@@ -238,13 +208,9 @@ pub fn recover(
 pub fn change_passphrase(current_passphrase: String, new_passphrase: String) -> Result<(), String> {
     with_vault(|s| {
         let target = vault_file(&s.data_dir);
-        let secret = keystore::get(&target)
-            .or_else(|_| {
-                s.legacy_vault_path
-                    .as_deref()
-                    .ok_or_else(|| "Falta secreto del dispositivo".to_string())
-                    .and_then(keystore::get)
-            })?;
+        let secret = keystore::get(&target).or_else(|_| {
+            keystore::get(s.legacy_vault_path.as_deref().ok_or("Falta secreto del dispositivo")?)
+        })?;
         // Verificar contraseña actual antes de cambiarla.
         let _ = Vault::unlock(&target, &current_passphrase, &secret)?;
         s.vault.change_passphrase(&new_passphrase, &secret)?;
@@ -255,17 +221,7 @@ pub fn change_passphrase(current_passphrase: String, new_passphrase: String) -> 
 
 /// Bloquea la bóveda y libera `UnlockedVault`, disparando `SecretKey::Drop` (`zeroize` + `munlock`).
 pub fn lock() -> bool {
-    let Ok(mut guard) = session() else {
-        return false;
-    };
-    guard.take().is_some()
-}
-
-fn sqlcipher_key_hex() -> Result<Zeroizing<String>, String> {
-    with_vault(|s| {
-        let sub = s.vault.derive_subkey(SQLCIPHER_INFO);
-        Ok(Zeroizing::new(data_encoding::HEXLOWER.encode(sub.expose())))
-    })
+    session().is_ok_and(|mut open| open.take().is_some())
 }
 
 pub fn audio_master_key() -> Result<SecretKey, String> {
@@ -273,7 +229,11 @@ pub fn audio_master_key() -> Result<SecretKey, String> {
 }
 
 pub fn open_vault_store_db(db_path: &str) -> Result<SqlCipherDb, String> {
-    SqlCipherDb::open_internal(db_path, Some(sqlcipher_key_hex()?), false)
+    let key_hex = with_vault(|s| {
+        let key = s.vault.derive_subkey(SQLCIPHER_INFO);
+        Ok(Zeroizing::new(data_encoding::HEXLOWER.encode(key.expose())))
+    })?;
+    SqlCipherDb::open_internal(db_path, Some(key_hex), false)
 }
 
 /// Representación plana (en memoria durante la migración) de una sesión guardada en `vault.db`
