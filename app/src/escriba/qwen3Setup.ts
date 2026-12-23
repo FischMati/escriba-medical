@@ -99,7 +99,6 @@ export function createEscribaSetup({ backup, ...deps }: EscribaSetupDeps): Escri
   let own: SetupState | undefined
   /** La parte de la barra que ya llenó el mmproj: nada si estaba descargado. */
   let share = 0
-  let busy = false
   const downloads = new Map<string, number>()
   const listeners = new Set<(s: SetupState) => void>()
 
@@ -142,8 +141,6 @@ export function createEscribaSetup({ backup, ...deps }: EscribaSetupDeps): Escri
   }
 
   async function start(): Promise<void> {
-    if (busy) return
-    busy = true
     try {
       show({ phase: 'checking', fraction: 0 })
       if (!deps.sha256Override) reuseLegacyQwen3Models(dir)
@@ -153,8 +150,6 @@ export function createEscribaSetup({ backup, ...deps }: EscribaSetupDeps): Escri
     } catch (err) {
       console.error('escriba setup (mmproj) failed', err)
       show({ phase: 'error', fraction: 0, message: friendly(err) })
-    } finally {
-      busy = false
     }
   }
 
@@ -178,7 +173,10 @@ export function createEscribaSetup({ backup, ...deps }: EscribaSetupDeps): Escri
     },
     modelActivity() {
       const yogurt = inner.modelActivity()
-      return { downloads: new Map([...yogurt.downloads, ...downloads, ...(backup?.downloads ?? [])]), busy: yogurt.busy || busy }
+      return {
+        downloads: new Map([...yogurt.downloads, ...downloads, ...(backup?.downloads ?? [])]),
+        busy: yogurt.busy || (!!own && own.phase !== 'error'),
+      }
     },
     notesPath: () => inner.notesPath(),
     notesModelLoaded: path => inner.notesModelLoaded(path),
