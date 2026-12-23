@@ -17,7 +17,7 @@ vi.mock('electron', () => ({
   Notification: class {
     static isSupported() { return true }
     close = vi.fn(); show = vi.fn(); listeners = new Map<string, () => void>()
-    constructor() { state.notices.push(this) }
+    constructor(public options: { title: string; body?: string }) { state.notices.push(this) }
     on(event: string, fn: () => void) { this.listeners.set(event, fn) }
   },
   nativeTheme: {
@@ -191,6 +191,26 @@ it('preserves the informational call-ended notice after closing the obsolete sto
     prompts.clickNotice()
     expect(r.open).toHaveBeenCalledWith(r.m.id)
     expect(r.stop).not.toHaveBeenCalled()
+  } finally { r.store.close() }
+})
+
+it('a recording cut by the computer going to sleep says so even with the window open, without its title, and opens its note', async () => {
+  const r = await recording()
+  try {
+    const { createPrompts } = await import('../src/main/prompts')
+    prompts.hide(); state.notices.length = 0
+    prompts = createPrompts({ windowVisible: () => true, takeNotes: vi.fn(), stop: r.stop, dismissed: vi.fn(), keepGoing: vi.fn(), dismissStop: vi.fn(), open: r.open })
+    r.stopMeeting(r.m.id)
+    prompts.stopped(r.m, true)
+    expect(state.notices).toHaveLength(1)
+    expect(state.notices[0].show).toHaveBeenCalledOnce()
+    expect(state.notices[0].options.title).toBe('La grabación se detuvo porque la computadora entró en reposo.')
+    expect(JSON.stringify(state.notices[0].options)).not.toContain(r.m.title)
+    state.notices[0].listeners.get('click')!()
+    expect(r.open).toHaveBeenCalledExactlyOnceWith(r.m.id)
+    // the end of a call is seen on the open window
+    prompts.stopped(r.m)
+    expect(state.notices).toHaveLength(1)
   } finally { r.store.close() }
 })
 

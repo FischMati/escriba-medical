@@ -2,7 +2,7 @@ import { CaptureActivity } from '../escriba-work/audioScribe/captureActivity'
 import { onCaptureStart, onRecordingEvent } from './capture'
 import { createKeepAwake } from './keepAwake'
 import { activeMeeting, onMeetingStart, onMeetingStop, resumeMeeting, stopMeeting } from './meeting'
-import type { Segment, Store } from './store'
+import type { Meeting, Segment, Store } from './store'
 
 /** Record into a stopped meeting again. Its saved recording is read on from its last line, so live lines after a stretch
  * that still has none would skip it for good: then the new part is read together with that stretch once this ends. */
@@ -46,12 +46,13 @@ export function hookRecordingContinuity(blocker: Parameters<typeof createKeepAwa
     transcript(line: Pick<Segment, 'meetingId' | 'text' | 'hidden' | 'echoConfident'>) {
       if (current?.id === line.meetingId && !line.hidden && !line.echoConfident && line.text.trim()) current.activity.transcript(now())
     },
-    suspend(callEnded: (id: string) => void) {
+    suspend(callEnded: (id: string) => void, say: (m: Meeting) => void) {
       const m = activeMeeting()
       if (!m) return
       console.info(`CALL suspend-stop meeting=${m.id} app=${m.app ?? 'none'}`)
       try { callEnded(m.id) } catch { console.warn('CALL suspend-stop could not notify the recording widget') }
       stopMeeting(m.id, 'recorder')
+      say(m)
     },
     dispose() {
       offStart(); offStop(); offCapture(); offEvent()

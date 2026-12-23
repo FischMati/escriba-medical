@@ -558,7 +558,7 @@ function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeo
   powerMonitor.on('suspend', () => {
     suspended = true
     try { preCall.cancel() } catch { console.warn('CALL suspend-stop could not cancel a reminder') }
-    continuity.suspend(widget.callEnded)
+    continuity.suspend(widget.callEnded, m => prompts.stopped(m, true))
   })
   powerMonitor.on('lock-screen', () => { locked = true; preCall.cancel() })
   powerMonitor.on('resume', () => { suspended = false; signals.invalidateCalendar() })
