@@ -48,7 +48,6 @@ pub fn read_frame<R: Read, T: DeserializeOwned>(r: &mut R) -> io::Result<Option<
 /// La trama lleva el número de orden de cada variante: la app y el worker se compilan siempre juntos.
 #[derive(Debug, Serialize, Deserialize, ZeroizeOnDrop)]
 pub enum Request {
-    Shutdown,
     /// Carga Qwen3-ASR GGUF + mmproj en llama.cpp (Metal/Vulkan) dentro del sandbox.
     LoadQwen3Asr {
         model_path: String,
