@@ -33,8 +33,7 @@ vi.mock('react', async original => {
 vi.mock('react-dom', async original => ({ ...await original<typeof import('react-dom')>(), createPortal: (node: unknown) => node }))
 vi.mock('../../src/renderer/src/motion', async original => ({ ...await original<typeof import('../../src/renderer/src/motion')>(), useReducedMotion: () => true }))
 let meeting: MeetingView, notes: NoteView, medical: { choose: ReturnType<typeof vi.fn> }
-const session = { view: null as WidgetView | null, recording: false, stopped: undefined as { id: string; pointer: boolean } | undefined,
-  stop: (id: string, pointer: boolean) => { window.yogurt.meetings.stop(id); session.stopped = { id, pointer }; session.recording = false; return true } }
+const session = { view: null as WidgetView | null, recording: false }
 const listeners = new Set<() => void>(), meetingChanged = () => listeners.forEach(changed => changed())
 const resume = vi.fn(), run = vi.fn(), details = vi.fn(), live = vi.fn()
 let fixtureNumber = 0
@@ -42,10 +41,10 @@ let tree: ReactNode
 const unmount = () => { hooks.effects.forEach(effect => effect.cleanup?.()); hooks.values = []; hooks.refs = []; hooks.memos = []; hooks.effects = [] }
 async function render() {
   hooks.state = 0; hooks.ref = 0; hooks.memo = 0; hooks.effect = 0
-  session.recording = meeting.state === 'recording' && session.stopped?.id !== meeting.id
+  session.recording = meeting.state === 'recording'
   session.view = meeting.state === 'recording' ? { kind: 'recording', meetingId: meeting.id, paused: meeting.paused, at: Date.now(), elapsedMs: 10_000 } as WidgetView : null
   tree = Note({ id: meeting.id, onTitleChange: vi.fn(), onSource: vi.fn() })
-  if (session.view && session.recording) tree = [tree, RecordingReturn({ view: session.view, here: true, go: vi.fn(), stop: session.stop })]
+  if (session.view) tree = [tree, RecordingReturn({ view: session.view, here: true, go: vi.fn(), stop: vi.fn() })]
   for (const effect of hooks.effects) if (effect.pending) {
     effect.cleanup?.()
     effect.cleanup = effect.run() || undefined
@@ -56,14 +55,14 @@ async function render() {
 function find(node: ReactNode, id: string | typeof NoteMenu): ReactElement<Record<string, unknown>> | undefined {
   if (Array.isArray(node)) return node.map(child => find(child, id)).find(Boolean)
   if (!isValidElement<Record<string, unknown>>(node)) return
-  return node.type === id || node.props.className === id || node.props.id === id || node.props['data-testid'] === id || node.props.testId === id ? node : find(node.props.children as ReactNode, id)
+  return node.type === id || node.props['data-testid'] === id || node.props.testId === id ? node : find(node.props.children as ReactNode, id)
 }
 const menu = () => find(tree, NoteMenu)!.props as { onResume?: () => void; transcription: { run: () => void } }
 const draw = async () => { for (let i = 0; i < 4; i++) await render() }
 const tab = () => ['notes', 'transcript'].find(id => find(tree, id === 'notes' ? 'note-notes-tab' : 'note-transcript-toggle')?.props['aria-selected'])
 beforeEach(() => {
   vi.clearAllMocks(); listeners.clear()
-  session.stopped = undefined; medical = { choose: vi.fn() }
+  medical = { choose: vi.fn() }
   meeting = { id: `session-${++fixtureNumber}`, title: 'Control anual', startedAt: Date.now() - 60 * 60_000, endedAt: Date.now() - 30 * 60_000, eventId: null, app: null, attendees: [], state: 'stopped', language: null, titleSource: 'user' }
   notes = { meetingId: meeting.id, mine: '', enhanced: null, edited: false, status: 'done', draft: '', peopleChanged: false }
   details.mockResolvedValue({ mine: true, contacts: [] })
@@ -77,7 +76,7 @@ beforeEach(() => {
     escriba: { session: { open: async () => notes, details, live }, features: {} },
     yogurt: {
       pageUndo: { setActive: vi.fn(), onCommand: off, native: vi.fn() },
-      meetings: { get: async () => meeting, onChange: (changed: () => void) => { listeners.add(changed); return () => listeners.delete(changed) }, resume, stop: vi.fn() },
+      meetings: { get: async () => meeting, onChange: (changed: () => void) => { listeners.add(changed); return () => listeners.delete(changed) }, resume },
       notes: { setMine: async (_id: string, _text: string, revision: number) => ({ revision, status: 'saved' }), onChange: off },
       transcript: { get: async () => [], onSegment: off, onSpeakers: off, run },
       setup: { state: async () => ({ phase: 'ready', fraction: 1 }), onState: off },
@@ -86,7 +85,7 @@ beforeEach(() => {
       preCall: { state: async () => null, onChange: off, cancel: vi.fn() },
     } })
 })
-afterEach(() => { unmount(); vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { unmount(); vi.unstubAllGlobals() })
 
 it('keeps the note wave and elapsed time in the toolbar while pausing and resuming', async () => {
   meeting.state = 'recording'

@@ -17,7 +17,14 @@ export function MedicalDialog({
   useLayoutEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
-    return () => dialog.close()
+    // Los globos de la nota están siempre montados y le sacarían el Escape al diálogo nativo.
+    const page = document.documentElement
+    const keepEscape = (e: KeyboardEvent) => { if (e.key === 'Escape') e.stopPropagation() }
+    page.addEventListener('keydown', keepEscape)
+    return () => {
+      page.removeEventListener('keydown', keepEscape)
+      dialog.close()
+    }
   }, [])
   return (
     <dialog

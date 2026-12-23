@@ -1,8 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { Meeting } from '../../src/escriba/medicalStore'
 
-type Listener = (meeting: Partial<Meeting>) => void
+type Listener = (meeting: unknown) => void
 const seen = vi.hoisted(() => ({ start: (_: unknown) => {}, change: (_: unknown) => {}, stop: (_: unknown) => {}, notices: [] as unknown[] }))
 vi.mock('electron', () => ({
   BrowserWindow: class {
@@ -27,8 +26,8 @@ vi.mock('electron', () => ({
 vi.mock('../../src/main/paths', () => ({ isFake: () => false }))
 vi.mock('../../src/main/capture', () => ({ onRecordingEvent() {}, recordingFinished: async () => {} }))
 vi.mock('../../src/main/meeting', () => ({
-  onMeetingStart: (fn: Listener) => { seen.start = fn as never }, onMeetingChange: (fn: Listener) => { seen.change = fn as never },
-  onMeetingStop: (fn: Listener) => { seen.stop = fn as never }, stopSavePending: () => false,
+  onMeetingStart: (fn: Listener) => { seen.start = fn }, onMeetingChange: (fn: Listener) => { seen.change = fn },
+  onMeetingStop: (fn: Listener) => { seen.stop = fn }, stopSavePending: () => false,
 }))
 afterEach(() => { seen.notices.length = 0; vi.unstubAllEnvs() })
 

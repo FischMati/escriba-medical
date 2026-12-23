@@ -9,7 +9,7 @@ import type { hookSharing as yogurtSharing } from '../main/sharingIpc'
  * servidor. Se llaman igual que en Yogurt, así `main/index.ts` solo cambia de dónde las importa. La ventana todavía
  * puede consultarlas y un canal sin respuesta da error.
  */
-const answer = (channels: string[], value?: unknown) => { for (const channel of channels) ipcMain.handle(channel, () => value) }
+const answer = (channels: string[], value: unknown) => { for (const channel of channels) ipcMain.handle(channel, () => value) }
 
 export const hookDictation: typeof yogurtDictation = () => {
   const settings: DictationSettings = { on: false, playSounds: false, pasteAutomatically: false, restoreClipboard: false, muteOthers: false,
@@ -24,8 +24,8 @@ export const readDictation = async (_samples: Float32Array, _o: { signal?: Abort
 export const warmDictation = () => undefined
 
 export const hookSharing: typeof yogurtSharing = () => {
-  const none = (meetingId: string): ShareView => ({ meetingId, title: '', startedAt: 0, summary: '', available: false, problem: 'unavailable' })
-  for (const action of ['get', 'create', 'update', 'stop', 'copy', 'retry']) ipcMain.handle(`sharing:${action}`, (_e, id: string) => none(id))
+  const none = (_e: unknown, meetingId: string): ShareView => ({ meetingId, title: '', startedAt: 0, summary: '', available: false, problem: 'unavailable' })
+  for (const action of ['get', 'create', 'update', 'stop', 'copy', 'retry']) ipcMain.handle(`sharing:${action}`, none)
   answer(['sharing:list'], [])
   return { stop() {}, live: () => false, end: async () => {}, settled: async () => {} }
 }

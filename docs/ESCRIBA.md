@@ -2,7 +2,7 @@
 
 **Escriba Medical** es la aplicación de escritorio activa de **Escriba**: transcripción privada de conversaciones 1:1 con IA local (**Qwen3-ASR 1.7B** + **Gemma 4**), bóveda cifrada **SQLCipher 4**, audio cifrado por bloques y sincronización **E2EE poscuántica (HPKE + X-Wing)** a través de un relay ciego.
 
-Esta base es un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT, base `40361166`) diseñado para absorber actualizaciones upstream con mínimos conflictos aislando la lógica propia bajo `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
+Esta base es un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT, base `661a11f2` del 11/12/2026, la misma que usa Escriba Work) diseñado para absorber actualizaciones upstream con mínimos conflictos aislando la lógica propia bajo `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
 
 > **Advertencia de seguridad:** aunque Escriba implementa criptografía moderna en reposo y tránsito, **todavía no debe usarse con datos clínicos o sensibles reales** hasta completar los hallazgos internos de seguridad (`MAT-30`, `MAT-34`–`MAT-37`), firma/notarización de binarios (`MAT-38`) y una auditoría criptográfica externa.
 
@@ -22,7 +22,7 @@ Esta base es un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) 
   - **Transcripción:** `Qwen3-ASR-1.7B.Q8_0.gguf` (`2,17 GB`) + `mmproj` (`0,36 GB`) en `escriba-llm-worker` sin red (con reutilización automática de archivos descargados en `v0.1.x` y descarga explícita `unload()` al terminar la grabación).
   - **Resúmenes y Preguntar:** catálogo local de Yogurt vía `node-llama-cpp` (`gemma-4-e4b` Q4_0 `5,15 GB` o `compact` `3,86 GB`) con el **prompt verbatim de Yogurt** (sin selector de plantillas propias).
   - **Hablantes en llamadas:** captura dual-track (`me`/`them`) + cancelación de eco AEC3 + lectores de nombres (Zoom, Meet, Teams). Whisper, Parakeet, `sherpa-onnx` y diarización presencial fueron retirados.
-- **Superficies upstream desactivadas por defecto:** Calendario, Granola, MCP general de Yogurt, Auto-Export en texto plano y Companion LAN (`app/src/escriba/disabledSurfaces.ts` y `app/src/shared/platform.ts`).
+- **Superficies upstream desactivadas por defecto:** Calendario, Granola, MCP general de Yogurt, Auto-Export en texto plano y Companion LAN (`capabilities.ts`, `disabledSurfaces.ts`, `offSurfaces.ts` y `sections.ts` en `app/src/escriba/`).
 
 ---
 
@@ -82,6 +82,27 @@ pnpm --filter @yogurt/app exec vitest run -c test/escriba/vitest.sqlcipher.confi
 cargo test --manifest-path rust/Cargo.toml -p escriba-bridge --lib
 cargo test --manifest-path rust/Cargo.toml -p escriba-core -p escriba-ipc -p escriba-relay
 ```
+
+### Traer una versión nueva de Yogurt
+
+Los archivos de Yogurt quedan como vienen. Lo que Medical hace distinto vive en `app/src/escriba/` y `app/src/renderer/src/escriba/`, y el archivo de Yogurt solo cambia las líneas que lo llaman.
+
+| Adaptador | Qué agrega sobre Yogurt |
+| --- | --- |
+| `medicalStore.ts` | Correcciones a mano, renglones por limpiar y escrituras anidadas de la base cifrada |
+| `transcription.ts`, `medicalAsr.ts` | El lector con Qwen de `escriba-core` en lugar del de `app/src/main/asr/`, que queda sin uso |
+| `i18n.ts`, `locales/es.json`, `brand.ts` | Los textos y el nombre de Medical, sin tocar los idiomas de Yogurt |
+| `capabilities.ts`, `offSurfaces.ts`, `disabledSurfaces.ts`, `sections.ts` | Lo que Medical apaga: agenda, dictado, enlaces públicos, Granola, exportación automática y MCP general |
+| `MedicalNote.tsx`, `MedicalShareItems.tsx`, `useRecordingNotice.ts` | Con quién se comparte la sesión, el título y los avisos de la grabación |
+| `sessionFile.ts` | «Guardar como archivo» lleva solo las notas que están en pantalla, porque «Mis notas» son privadas |
+| `nextSteps.ts` | «Próximos pasos» en el idioma del resumen: el modelo suele copiar en inglés el título que pide Yogurt |
+
+1. `git merge --no-commit <commit de Yogurt>` en una rama aparte.
+2. En cada choque, tomá el archivo de Yogurt y volvé a poner solo las líneas que llaman a un adaptador.
+3. `node scripts/recording-core.mjs` falla si Yogurt agregó un archivo que ya entrega `escriba-core`: sacalo del repositorio.
+4. Contá cuántos archivos de Yogurt quedaron distintos. En esta base son 47: `git diff --name-status --no-renames --diff-filter=M <commit de Yogurt> -- app/src`.
+
+Las pruebas de Yogurt corren sin los adaptadores de Medical (`app/test/escriba/setup.ts`), así muestran si algo de Yogurt se rompió. Las pocas que comprueban algo que Medical hace a su manera figuran en `app/test/escriba/replaced.ts`, con el archivo que las reemplaza. Lo propio se prueba en `app/test/escriba/`.
 
 ---
 

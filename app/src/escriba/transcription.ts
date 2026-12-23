@@ -54,7 +54,6 @@ export function hookTranscription({ store, send, warn, ...options }: LocalOption
       if (open.get(id)) store.deferAsrCleanup?.(ids)
       // Core already tried to show the late ones: the screens read them from the store
       if (late.length) options.refresh?.(id)
-      return ids.slice(late.length)
     },
   }
   // Yogurt loads its echo canceller in there.

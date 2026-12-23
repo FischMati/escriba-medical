@@ -150,6 +150,8 @@ test('Vault Gate bloquea arranque antes de abrir SQLCipher, cifra yogurt.db y pe
     await page.getByTestId('note-stop').click()
     await expect(page.getByTestId('note-resume')).toHaveAccessibleName('Reanudar grabación')
     await page.getByTestId('note-notes-tab').click()
+    // Yogurt ignora 300 ms el botón que reemplaza a Detener, para que un doble clic no vuelva a grabar.
+    await page.waitForTimeout(300)
     await page.getByTestId('note-resume').click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
     await expect(page.getByTestId('note-notes-tab')).toHaveAttribute('aria-selected', 'true')

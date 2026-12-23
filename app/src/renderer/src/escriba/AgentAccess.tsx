@@ -34,7 +34,7 @@ function useAccess(id?: string) {
 export function AgentSetting() {
   const { status, error, busy, run } = useAccess()
   return (
-    <div className="settings-group">
+    <>
       <div className="settings-row">
         <div className="settings-row-copy">
           <p className="settings-label">Antigravity · Acceso por sesión</p>
@@ -54,7 +54,7 @@ export function AgentSetting() {
         <p className="settings-description">Una sesión está disponible hasta que bloquees la bóveda.</p>
         <button disabled={busy} className="ghost-btn settings-action" onClick={() => void run('revoke')}>Quitar acceso</button>
       </div>}
-    </div>
+    </>
   )
 }
 

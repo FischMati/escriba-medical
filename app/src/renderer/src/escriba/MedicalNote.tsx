@@ -38,7 +38,7 @@ export function useMedicalNote(id: string, m: MeetingView | undefined) {
       if (!medical) return true
       const info = await window.escriba.session.details(id)
       if (!info?.mine || info.live) throw new Error('La sesión no se puede volver a grabar')
-      choice.current = info.contacts.length ? await medical.choose(undefined, info.contacts) : null
+      if (info.contacts.length) choice.current = await medical.choose(undefined, info.contacts)
       return choice.current !== undefined
     },
     async resume() {
@@ -77,5 +77,5 @@ export function TitleAction({ meeting: m, notes, ready, busy }: { meeting: Meeti
 /** Medical muestra quién tiene acceso a la sesión donde Yogurt muestra los participantes. */
 export function SessionAccess({ meeting: m }: { meeting: MeetingView }) {
   if (m.trashedAt != null) return null
-  return <div><dt>Acceso</dt><dd><SessionLink id={m.id} state={m.source === 'escriba-live' ? 'receiving' : m.state} /></dd></div>
+  return <div><dt>Acceso</dt><dd className="medical-session-access"><SessionLink id={m.id} state={m.source === 'escriba-live' ? 'receiving' : m.state} /></dd></div>
 }

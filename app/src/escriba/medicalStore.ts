@@ -8,12 +8,8 @@ export * from '../main/store'
 export type DbFactory = (file: string) => DatabaseSync
 
 declare module '../main/store' {
-  /** What Medical's store adds, known wherever Yogurt's is named: the one that runs is always Medical's. */
+  /** What Yogurt's own files ask of Medical's store: the one that runs is always Medical's. */
   interface Store {
-    readonly correctionsUnmarked: boolean
-    atomically<T>(write: () => T): T
-    hasCorrections(id: string): boolean
-    deferAsrCleanup(ids: number[]): void
     retryAsrCleanup(meetingId: string): void
     commitTranscriptionDraft(id: string, fromMs: number): void
   }

@@ -1,0 +1,6 @@
+/**
+ * Yogurt guarda «Mis notas» junto al resumen, aunque no se vean. En Medical son privadas: el archivo lleva solo las
+ * notas que están en pantalla.
+ */
+export const notesForFile = <T extends { mine: string; enhanced: string | null }>(notes: T, side: unknown): T =>
+  side === 'enhanced' && notes.enhanced != null ? { ...notes, mine: '' } : { ...notes, enhanced: null }

@@ -7,7 +7,7 @@ import { toClipboard, toMarkdownFile } from '../../src/shared/exportNotes'
 import { setLanguage } from '../../src/shared/i18n'
 import type { Meeting } from '../../src/shared/types'
 
-afterEach(() => { setLanguage('en'); vi.unstubAllGlobals(); vi.resetModules() })
+afterEach(() => { setLanguage('en'); vi.unstubAllGlobals() })
 
 it.each([false, true])('the recorder carries the Medical mark next to its meter and timer (expanded %s)', expanded => {
   const pill = renderToStaticMarkup(createElement(RecordingPill, { time: '1:02:03', expanded, muted: true }, createElement('p', { role: 'status' }, 'Sin micrófono')))

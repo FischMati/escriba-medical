@@ -6,13 +6,12 @@ import { replaced } from './replaced'
 // behave as Yogurt's under the few lines Medical adds. What Medical adds is checked in test/escriba, which this leaves alone.
 const file = expect.getState().testPath ?? ''
 if (!/[\\/]test[\\/]escriba[\\/]/.test(file)) {
-  const { cases, by } = replaced[basename(file)] ?? { cases: [] }
-  // «(expanded %s)» stands for each value it is run with
-  const same = cases.map(name => new RegExp('^' + name.split('%s').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$'))
-  beforeEach(({ task, skip }) => { if (same.some(name => name.test(task.name))) skip('Medical: test/escriba/' + by) })
+  const own = replaced[basename(file)]
+  beforeEach(({ task, skip }) => { if (own?.cases.includes(task.name)) skip('Medical: test/escriba/' + own.by) })
   const nothing = () => null
   vi.doMock('../../src/shared/project', () => ({ projectWebsite: 'https://yogurt.so', projectRepository: 'https://github.com/FrigadeHQ/yogurt' }))
   vi.doMock('../../src/escriba/i18n', () => ({ medicalText: (...text: unknown[]) => text }))
+  vi.doMock('../../src/escriba/sessionFile', () => ({ notesForFile: (notes: unknown) => notes }))
   vi.doMock('../../src/renderer/src/escriba/MedicalTools', () => ({ useMedical: nothing, ContactsLink: nothing, VaultTools: nothing }))
   vi.doMock('../../src/renderer/src/escriba/SessionStart', () => ({
     useRecordingFromMenu: nothing,

@@ -7,6 +7,7 @@ import { isFake } from './paths'
 import { t } from '../shared/i18n'
 import { projectWebsite } from '../shared/project'
 import { readClean } from '../shared/cleanRead'
+import { notesForFile } from '../escriba/sessionFile'
 
 /** the notes on the side shown, falling back to the person's own when the enhanced ones are not there */
 function notesOf(store: Pick<Store, 'notes'>, id: string, side: unknown) {
@@ -49,7 +50,7 @@ export function hookShare(d: { store: Pick<Store, 'meeting' | 'notes' | 'segment
       return 'failed'
     }
   })
-  ipcMain.handle('share:save', async (_e, id: unknown, _side: unknown): Promise<'saved' | 'cancelled' | 'failed'> => {
+  ipcMain.handle('share:save', async (_e, id: unknown, side: unknown): Promise<'saved' | 'cancelled' | 'failed'> => {
     const m = typeof id === 'string' ? d.store.meeting(id) : undefined
     if (!m) return 'failed'
     // tests name the file themselves; people get the Mac's save panel
@@ -66,7 +67,7 @@ export function hookShare(d: { store: Pick<Store, 'meeting' | 'notes' | 'segment
       // Stage on the destination's filesystem: a failed write must not truncate an earlier export.
       staging = await mkdtemp(join(dirname(path), '.yogurt-export-'))
       const file = join(staging, 'notes.md')
-      const notes = d.store.notes(m.id)
+      const notes = notesForFile(d.store.notes(m.id), side)
       await writeFile(file, toMarkdownFile(m, notes.enhanced ?? notes.mine, transcript(m.id), d.includeRecordingCredit(), notes.enhanced != null ? notes.mine : ''), 'utf8')
       await rename(file, path)
       return 'saved'
