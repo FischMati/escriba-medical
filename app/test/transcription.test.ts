@@ -216,10 +216,10 @@ describe('live transcription of a meeting', () => {
     expect(store.meeting(m.id)?.transcriptionPending).toBe(true)
   })
   it('a resumed recording spells new words from the current invite without rewriting retained transcript', async () => {
-    const r = rig('transcription-first', { transcriber: (c) => [{ track: c.track, startMs: c.startMs, endMs: c.startMs + 1000, text: 'Zentric ships Tuesday.' }] })
+    const r = rig('transcription-first', { transcriber: (c) => [{ track: c.track, startMs: c.startMs, endMs: c.startMs + 1000, text: 'Gonzales ships Tuesday.' }] })
     const m = meeting()
-    store.updateMeeting(m.id, { attendees: [{ name: 'Ann Lee', email: 'ann@zentrik.example' }] })
-    store.addSegments([{ meetingId: m.id, track: 'them', startMs: 0, endMs: 1000, text: 'Earlier Zentric discussion.', speaker: null }])
+    store.updateMeeting(m.id, { attendees: [{ name: 'Ana González', email: 'ana@example.com' }] })
+    store.addSegments([{ meetingId: m.id, track: 'them', startMs: 0, endMs: 1000, text: 'Earlier Gonzales discussion.', speaker: null }])
     const prior = store.segments(m.id)
     r.begin(m)
     r.procs[0].say('them', 5000)
@@ -227,8 +227,8 @@ describe('live transcription of a meeting', () => {
     await r.stop(m)
     const all = store.segments(m.id)
     expect(all.slice(0, prior.length)).toEqual(prior)
-    expect(all.at(-1)?.text).toBe('Zentrik ships Tuesday.')
-    expect(r.sent).toEqual(['them:Zentrik ships Tuesday.'])
+    expect(all.at(-1)?.text).toBe('González ships Tuesday.')
+    expect(r.sent).toEqual(['them:González ships Tuesday.'])
   })
 
   // index.ts hooks transcription before capture: its "meeting stopped" runs first, before the recorder is told to stop
