@@ -42,5 +42,6 @@ export function escribaOverride(lang: string, key: string): string | undefined {
 }
 
 export function brandText(text: string): string {
-  return text.replace(/\bYogurt\b/g, 'Escriba Medical')
+  // some languages add an ending to the name: Finnish «Yogurtin», Hungarian «Yogurtot»
+  return text.replace(/\bYogurt/g, 'Escriba Medical')
 }

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { brandText } from '../../src/escriba/brand'
@@ -14,6 +14,16 @@ describe('Fase 4: Rebranding Escriba, español por defecto, limpieza y empaqueta
     expect(t('Ask Yogurt')).toBe('Preguntar')
     expect(t('In Microphone, find Yogurt and turn it on.')).toContain('Escriba')
     expect(t('In Microphone, find Yogurt and turn it on.')).not.toContain('Yogurt')
+  })
+
+  it('reemplaza el nombre en todos los idiomas, también donde lleva una terminación', () => {
+    const locales = join(__dirname, '../../src/shared/locales')
+    for (const file of readdirSync(locales)) {
+      const lines = brandText(readFileSync(join(locales, file), 'utf8')).split('\n')
+      expect(lines.filter(line => line.includes('Yogurt')), file).toEqual([])
+    }
+    setLanguage('fi')
+    expect(t('Connect Granola to bring your meetings into Yogurt.')).toBe('Yhdistä Granola ja tuo kokouksesi Escriba Medicaliin.')
   })
 
   it('mantiene atribución MIT de FrigadeHQ/yogurt en LICENSE y Credits.html', () => {
