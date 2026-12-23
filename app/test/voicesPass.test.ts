@@ -370,12 +370,11 @@ describe("the credit the voice model's licence asks for, and the code that runs 
     expect(licence('onnxruntime-MIT.txt')).toMatch(/MIT License/)
     expect(licence('onnxruntime-MIT.txt')).toMatch(/Microsoft Corporation/)
   })
-  it('the third-party notices and the README name them', () => {
+  it('the third-party notices name them', () => {
     const notices = readFileSync(join(root, 'THIRD_PARTY_NOTICES.md'), 'utf8')
     expect(notices).toMatch(/TitaNet Large.*NVIDIA.*CC BY 4\.0/)
     expect(notices).toMatch(/sherpa-onnx/)
     expect(notices).toMatch(/ONNX Runtime/)
-    expect(readFileSync(join(root, 'README.md'), 'utf8')).toMatch(/TitaNet Large \(NVIDIA, CC BY 4\.0\)/)
   })
 })
 

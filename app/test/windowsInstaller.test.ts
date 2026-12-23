@@ -20,13 +20,13 @@ describe('Windows installer', () => {
   it('asks where the models go after the install folder, never on an update or when models already exist, and saves it where the app reads it', () => {
     expect(nsh).toContain('!macro customPageAfterChangeDir')
     expect(nsh).toContain('${If} ${Silent}')
-    expect(nsh).toContain('$APPDATA\\Yogurt\\models\\*.*')
-    expect(nsh).toContain('$APPDATA\\Yogurt\\models-dir.txt')
+    expect(nsh).toContain('$APPDATA\\Escriba\\models\\*.*')
+    expect(nsh).toContain('$APPDATA\\Escriba\\models-dir.txt')
     expect(nsh).toContain('FileWriteUTF16LE')
   })
   it('the models page has its own heading, not the install folder page\'s', () => {
     const create = nsh.match(/Function modelsPageCreate([\s\S]*?)FunctionEnd/)?.[1] ?? ''
-    expect(create).toMatch(/GetDlgItem \$\d \$HWNDPARENT 1037[\s\S]*WM_SETTEXT[\s\S]*AI models/)
+    expect(create).toMatch(/GetDlgItem \$\d \$HWNDPARENT 1037[\s\S]*WM_SETTEXT[\s\S]*modelos locales/)
     expect(create).toMatch(/GetDlgItem \$\d \$HWNDPARENT 1038[\s\S]*WM_SETTEXT/)
   })
 })
