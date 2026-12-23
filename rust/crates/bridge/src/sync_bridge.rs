@@ -445,11 +445,9 @@ fn reconcile_snapshot(
     if !missing.is_empty() {
         v.append_transcript(id, &missing).map_err(|e| e.to_string())?;
     }
-    if complete && v.forget_replaced(id, &hidden).map_err(|e| e.to_string())? {
-        return Ok(true);
-    }
     let visibility_changed = hidden != previous && v.set_echo_visibility(id, hidden).map_err(|e| e.to_string())?;
-    Ok(visibility_changed || !missing.is_empty())
+    let arranged = v.arrange(id).map_err(|e| e.to_string())?;
+    Ok(visibility_changed || arranged || !missing.is_empty())
 }
 
 pub fn begin_live(id: &str, title: &str, language: &str, started_at: i64, recipients: Vec<String>) -> Result<(), String> {
@@ -572,7 +570,7 @@ pub fn sync_update_shared_meeting(
         let Ok(m) = s.vault.meeting(&uid) else {
             return Ok(false);
         };
-        if !s.vault.is_mine(&m) || (!complete_transcript && m.shared_with.is_empty() && m.division.resumes.is_empty()) {
+        if !s.vault.is_mine(&m) || (!complete_transcript && m.shared_with.is_empty() && !m.division.resumed()) {
             return Ok(false);
         }
         let mut changed = false;
@@ -1354,18 +1352,19 @@ mod tests {
         a.append_transcript(&id, &[line]).unwrap();
         a.share_existing_meeting(&id, &[contact]).unwrap();
         deliver(&a, &b);
-        a.remember_pause(&id, 500, 10_000).unwrap();
+        a.remember_pause(&id, 500, 10_000, 200).unwrap();
         assert!(a.meeting(&id).unwrap().division.resumes.is_empty());
-        a.remember_pause(&id, 500, 2_000_500).unwrap();
+        a.remember_pause(&id, 500, 2_000_500, 200).unwrap();
         assert!(a.outbox().unwrap().is_empty());
         assert!(b.meeting(&id).unwrap().division.resumes.is_empty());
-        let line = RawSegment { start_ms: 201, end_ms: 400, speaker: None, text: "Después".into() };
-        a.append_transcript(&id, &[line]).unwrap();
+        // The first take can finish transcribing only now. The pause still goes where the audio went on.
+        let line = |start_ms, end_ms, text: &str| MirrorSegmentInput { start_ms, end_ms, speaker: None, text: text.into() };
+        append_missing(&a, &id, &[line(110, 190, "Tarde"), line(201, 400, "Después")]).unwrap();
         a.finish_recording_at(&id, false, vec![], 2_001_000).unwrap();
         deliver(&a, &b);
-        assert_eq!(b.meeting(&id).unwrap().division.resumes[&1].pause_ms(), 2_000_000);
-        b.dismiss_split(&id, 1).unwrap();
-        assert!(b.meeting(&id).unwrap().division.dismissed.contains(&1));
+        assert_eq!(b.meeting(&id).unwrap().division.resumes[&2].pause_ms(), 2_000_000);
+        b.dismiss_split(&id, 2).unwrap();
+        assert!(b.meeting(&id).unwrap().division.dismissed.contains(&2));
         assert!(a.meeting(&id).unwrap().division.dismissed.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

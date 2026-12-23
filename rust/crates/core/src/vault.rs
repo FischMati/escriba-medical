@@ -21,6 +21,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::{
     Error, Result, codes,
     crypto::{self, KdfParams, SecretKey},
+    division::{LONG_PAUSE_MS, Resume},
     identity::{self, Identity},
     invite::{InviteOffer, InviteSecrets},
     model::*,
@@ -717,6 +718,7 @@ impl UnlockedVault {
     }
 
     fn share_in_transaction(&self, meeting_id: &Uuid, contact_ids: &[Uuid]) -> Result<Meeting> {
+        self.arrange_in_transaction(meeting_id)?;
         let mut meeting = self.meeting(meeting_id)?;
         if !self.is_mine(&meeting) {
             return Err(Error::Forbidden("solo quien grabó puede compartir la sesión"));
@@ -796,7 +798,7 @@ impl UnlockedVault {
             status: m.status,
             partial_transcript: m.partial_transcript,
             long_resumes: m.division.resumes.iter()
-                .filter(|(_, r)| r.pause_ms() >= crate::division::LONG_PAUSE_MS)
+                .filter(|(_, r)| r.pause_ms() >= LONG_PAUSE_MS)
                 .map(|(&seq, r)| (seq, r.clone())).collect(),
             hidden_echoes: Some(hidden.iter().copied().filter(|&seq| !m.division.was_moved(seq)).collect()),
         }
@@ -852,8 +854,9 @@ impl UnlockedVault {
 
     /// A delayed/private resume doesn't announce Recording. Retain its real
     /// pause locally so that a later split can still use the signed boundary.
-    pub fn remember_pause(&self, id: &Uuid, closed: i64, resumed: i64) -> Result<()> {
-        if resumed.saturating_sub(closed) < crate::division::LONG_PAUSE_MS as i64 {
+    pub fn remember_pause(&self, id: &Uuid, closed: i64, resumed: i64, at_ms: u64) -> Result<()> {
+        let pause = Resume { closed_at: Some(closed), resumed_at: resumed, at_ms: Some(at_ms) };
+        if pause.pause_ms() < LONG_PAUSE_MS {
             return Ok(());
         }
         let tx = self.conn.unchecked_transaction()?;
@@ -861,11 +864,8 @@ impl UnlockedVault {
         if !self.is_mine(&m) || m.status != MeetingStatus::Ended {
             return Err(Error::Forbidden("la sesión debe ser propia y estar terminada"));
         }
-        let seq = self.next_seq(&m)?;
-        if seq > 0 {
-            m.division.record_resume(seq, Some(closed), resumed);
-            self.put("meeting", &id.to_string(), &m)?;
-        }
+        m.division.pauses.push(pause);
+        self.put("meeting", &id.to_string(), &m)?;
         tx.commit()?;
         Ok(())
     }
@@ -1012,6 +1012,11 @@ impl UnlockedVault {
             start_ms: original.start_ms, end_ms: original.end_ms };
         let names = [notes.call_names.get(&seq).cloned()];
         let (replacement, _) = self.append_in_transaction(id, &[raw], &names)?;
+        // Una pausa que todavía no tiene texto esperaba ese número.
+        if let Some(pause) = m.division.resumes.remove(&replacement[0].seq) {
+            m.division.resumes.insert(replacement[0].seq + 1, pause);
+            self.put("meeting", &id.to_string(), &m)?;
+        }
         if let Some(mut turns) = notes.turns.get(&seq).cloned() {
             if turns.len() != offsets.len() {
                 return Err(Error::Format("Revisá los límites de los turnos".into()));
@@ -1024,6 +1029,9 @@ impl UnlockedVault {
         notes.updated_at = now_ms();
         notes.call_names.clear();
         self.store_speaker_notes(id, &key, &notes)?;
+        if self.arrange_in_transaction(id)? {
+            m = self.meeting(id)?;
+        }
         self.save_meeting_and_notify(&mut m)?;
         self.queue_speakers_update(&m, &notes)?;
         tx.commit()?;
@@ -1087,7 +1095,7 @@ impl UnlockedVault {
             params![m.id.to_string()],
             |r| r.get(0),
         )?;
-        Ok(next.max(m.division.next_after_cuts()))
+        Ok(next.max(m.division.next_free()))
     }
 
     fn store_segment(&self, meeting_id: &Uuid, key: &SecretKey, seg: &Segment) -> Result<bool> {
@@ -1630,11 +1638,9 @@ impl UnlockedVault {
                 m.ended_at = ended_at;
                 m.status = status;
                 m.partial_transcript |= partial_transcript;
-                for (seq, resume) in long_resumes {
-                    if !m.division.was_moved(seq) && resume.pause_ms() >= crate::division::LONG_PAUSE_MS {
-                        m.division.resumes.insert(seq, resume);
-                    }
-                }
+                m.division.resumes = long_resumes.into_iter()
+                    .filter(|(seq, resume)| !m.division.was_moved(*seq) && resume.pause_ms() >= LONG_PAUSE_MS)
+                    .collect();
                 self.put("meeting", &m.id.to_string(), &m)?;
                 Ok(Incoming::MeetingUpdated { meeting_id })
             }
@@ -1802,24 +1808,23 @@ mod tests {
     }
 
     #[test]
-    fn a_correction_preserves_signed_original_and_rejects_stale_edits() {
+    fn a_private_correction_takes_the_place_of_the_original_and_rejects_stale_edits() {
         let v = new_vault("texto");
         let m = v.create_meeting("Archivo", "es", &[]).unwrap();
-        let original = v.append_transcript(&m.id, &[RawSegment {
-            start_ms: 2, end_ms: 700, speaker: Some("me".into()), text: "Era lunes".into(),
-        }]).unwrap()[0].clone();
+        let line = |start_ms, text: &str| RawSegment { start_ms, end_ms: start_ms + 700, speaker: Some("me".into()), text: text.into() };
+        let original = v.append_transcript(&m.id, &[line(2, "Era lunes"), line(800, "Sí")]).unwrap()[0].clone();
         v.finish_recording(&m.id, false).unwrap();
         let rev = v.speaker_notes(&m.id).unwrap().revision;
         assert!(v.correct_transcript(&m.id, rev, original.seq, "otra", "Era martes", &[0]).is_err());
         v.correct_transcript(&m.id, rev, original.seq, "Era lunes", "Era martes", &[0]).unwrap();
         assert!(v.correct_transcript(&m.id, rev, original.seq, "Era lunes", "Era viernes", &[0]).is_err());
+        assert!(v.correct_transcript(&m.id, rev + 1, original.seq, "Era lunes", "Era viernes", &[0]).is_err());
         assert_eq!(v.verify_transcript(&m.id).unwrap(), 2);
         let rows = v.segments(&m.id).unwrap();
-        assert_eq!(rows[0].text, "Era lunes");
-        assert_eq!(rows[1].text, "Era martes");
-        assert_eq!(rows[1].speaker, original.speaker);
-        assert_eq!(rows[1].start_ms, original.start_ms);
-        assert_eq!(v.hidden_echoes(&m.id).unwrap(), [original.seq].into());
+        assert_eq!(rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["Era martes", "Sí"]);
+        assert_eq!(rows[0].speaker, original.speaker);
+        assert_eq!(rows[0].start_ms, original.start_ms);
+        assert!(v.hidden_echoes(&m.id).unwrap().is_empty());
     }
 
     #[test]

@@ -530,6 +530,7 @@ pub fn sync_remember_pause(
     started_at: f64,
     closed: f64,
     resumed: f64,
+    start_ms: f64,
     segments_json: String,
 ) -> Result<()> {
     let id = uuid::Uuid::parse_str(&id).map_err(err)?;
@@ -543,7 +544,7 @@ pub fn sync_remember_pause(
         if v.is_mine(&m) && m.shared_with.is_empty() {
             sync_bridge::append_missing(v, &id, &rows)?;
         }
-        v.remember_pause(&id, closed as i64, resumed as i64).map_err(|e| e.to_string())
+        v.remember_pause(&id, closed as i64, resumed as i64, start_ms as u64).map_err(|e| e.to_string())
     }).map_err(err)
 }
 

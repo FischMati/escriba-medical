@@ -579,6 +579,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       getBridge().syncCorrectTranscript(id, revision, row.seq, row.text.trim(), text.trim(), offsets)
     })
     deps.broadcast('transcript:replaced', id)
+    deps.broadcast('escriba:division:changed', id)
     deps.onMeetingsChanged()
     void syncNow()
     return revision + 1
@@ -753,7 +754,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       if (!m || m.state !== 'recording') return
       // The media clock continues directly after the prior audio. Retain the
       // real pause without announcing a recording or changing its audience.
-      getBridge().syncRememberPause(id, m.title, m.language || 'es', m.startedAt, previousEnd, at, serializeSegments(id))
+      getBridge().syncRememberPause(id, m.title, m.language || 'es', m.startedAt, previousEnd, at, startMs, serializeSegments(id))
     },
     transcriptSaved(id) {
       if (stopped || !live.saved(id) || batch) return

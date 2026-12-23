@@ -85,6 +85,29 @@ it('una sesión abierta para poner nombres y vuelta a transcribir se puede divid
   expect(await cuts()).toEqual([[false, false], [true, false], [true, false]])
 })
 
+it('la pausa queda delante de lo nuevo aunque lo anterior se transcriba después o se corrija, y ahí se divide', async () => {
+  const s = await session()
+  const texts = (id: string) => s.store.segments(id).map(row => row.text)
+  const pause = async () => {
+    const pauses = await handlers.get('escriba:division:pauses')!({}, { meetingId: s.id })
+    expect(pauses).toMatchObject([{ startMs: 21_000 }])
+    return pauses[0].seq
+  }
+  s.store.updateMeeting(s.id, { state: 'recording' })
+  s.ipc.resumed(s.id, 20_000, 20_000)
+  s.store.updateMeeting(s.id, { state: 'done' })
+  s.store.addSegments([s.line(12_000, 'Nos vemos el lunes.'), s.line(21_000, 'Buen día.')])
+  s.ipc.transcriptSettled(s.id)
+  await pause()
+  await s.correct('lunes', 'martes')
+  await pause()
+  await s.correct('Buen', 'Muy buen')
+
+  const child = await handlers.get('escriba:division:split')!({}, { meetingId: s.id, seq: await pause() })
+  expect(texts(s.id)).toEqual(['Toma 50 mg por noche.', 'Seguimos igual.', 'Nos vemos el martes.'])
+  expect(texts(child)).toEqual(['Muy buen día.'])
+})
+
 it('«Preguntar» lee la corrección aunque tenga la misma cantidad de letras', async () => {
   const s = await session()
   const library = new Library(s.store.db)
