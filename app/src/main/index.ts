@@ -907,7 +907,7 @@ app.whenReady().then(async () => {
   store.markInterrupted()
   if (vaultGate.isVaultActive()) {
     // Recupera también correcciones recibidas por versiones anteriores.
-    await reconcileVaultIntoStore(store, join(userDataDir(), 'meetings'), undefined, { plans: new SessionPlans(store, loadEscribaBridge) })
+    await reconcileVaultIntoStore(store, meetingsDir, loadEscribaBridge(), { plans: new SessionPlans(store, loadEscribaBridge) })
       .catch((e) => console.error('legacy session import failed', e))
   }
   const settingsFile = join(userDataDir(), 'settings.json')

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { loadEscribaBridge } from '../../src/escriba/bridge'
+import { SessionPlans } from '../../src/escriba/sessionPlans'
 import { reconcileVaultIntoStore, registerEscribaIpc } from '../../src/escriba/syncBridge'
 import { createIndexer } from '../../src/main/library/indexer'
 import { Library } from '../../src/main/library/store'
@@ -84,7 +85,7 @@ it('también avisa por lo corregido con una versión que todavía no lo marcaba'
   }
   const store = openStore(file)
   cleanups.push(() => store.close())
-  await reconcileVaultIntoStore(store, dir, bridge)
+  await reconcileVaultIntoStore(store, dir, bridge, { plans: new SessionPlans(store, loadEscribaBridge) })
   expect(store.hasCorrections(id)).toBe(true)
   store.deleteSegments([store.segments(id)[0].id])
   expect(store.hasCorrections(id)).toBe(false)

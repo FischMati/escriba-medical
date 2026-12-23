@@ -6,7 +6,7 @@ import { SessionPlans } from './sessionPlans'
 import { ipcMain } from 'electron'
 import { speakerName } from '../main/speakerName'
 import type { LegacyMeetingExport, LegacySegmentExport } from './bridge'
-import type { Store } from '../main/store'
+import type { Meeting, Store } from '../main/store'
 import { loadEscribaBridge, signedSession, type EscribaNativeBridge, type SyncStatusDto } from './bridge'
 import { importLegacySessionsIntoStore, localSegment } from './legacyMigration'
 
@@ -38,25 +38,33 @@ export type ReconcileOptions = {
   ownSplitIds?: ReadonlySet<string>
   transcriptOnly?: boolean
   ownerTitles?: ReadonlyMap<string, string>
-  plans?: SessionPlans
+  plans: SessionPlans
   /** Una sesión dividida cuyo resumen, que nadie editó, contaba lo de las dos. */
   summarize?: (id: string) => void
+}
+
+type Line = { startMs: number; endMs: number; text: string; hidden?: boolean }
+
+/** Busca la línea firmada que corresponde a una guardada acá. Puede haber dos iguales: cada una se entrega una sola vez. */
+export function signedLines(segments: LegacySegmentExport[]): (line: Line) => LegacySegmentExport | undefined {
+  const key = (s: Line) => JSON.stringify([s.startMs, s.endMs, s.text.trim(), !!s.hidden])
+  const byKey = new Map<string, LegacySegmentExport[]>()
+  for (const s of segments) {
+    const same = byKey.get(key(s))
+    if (same) same.push(s)
+    else byKey.set(key(s), [s])
+  }
+  return line => byKey.get(key(line))?.shift()
 }
 
 // La pista de audio pertenece al dispositivo que grabó. Una corrección de voz
 // siempre apunta al fragmento firmado, nunca a su posición en la lista visible.
 export function projectSpeakers(store: Store, m: LegacyMeetingExport): boolean {
   if (!m.segments.some(s => s.corrected)) return false
-  const key = (s: { startMs: number; endMs: number; text: string; hidden?: boolean }) => JSON.stringify([s.startMs, s.endMs, s.text.trim(), !!s.hidden])
-  const byKey = new Map<string, LegacySegmentExport[]>()
-  for (const seg of m.segments) {
-    const k = key(seg)
-    if (!byKey.has(k)) byKey.set(k, [])
-    byKey.get(k)!.push(seg)
-  }
+  const signed = signedLines(m.segments)
   const changes = []
   for (const seg of store.segments(m.id, { hidden: true })) {
-    const original = byKey.get(key(seg))?.shift()
+    const original = signed(seg)
     if (original?.corrected && original.speaker && original.speaker !== seg.speaker) {
       changes.push({ id: seg.id, speaker: original.speaker })
     }
@@ -104,28 +112,96 @@ export function voiceChanges(m: LegacyMeetingExport, names: Record<string, strin
 }
 
 /**
- * Reconcilia `vault.db` hacia `yogurt.db` cifrado sin alterar su schema ni pisar notas editadas:
- * 1) Importa sesiones compartidas nuevas o hijas creadas por una división remota.
- * 2) Para sesiones propias (`isMine === true`): nunca pisa segmentos locales ni ecos ocultos
- *    ante eventos ajenos o reanudaciones en curso; solo recorta segmentos posteriores al corte
- *    cuando `syncTick` emitió un `meetingUpdated` explícito para esa sesión y el conteo visible
- *    en `vault.db` efectivamente se redujo.
- * 3) Para sesiones remotas (`!isMine`): propaga título, segmentos nuevos, recortes por división
- *    remota y resúmenes compartidos (respetando ediciones locales).
+ * Una sesión propia se edita acá. De la bóveda toma las voces corregidas, el título que pidió un contacto
+ * y qué líneas se llevó una división.
  */
+function reconcileOwn(store: Store, m: LegacyMeetingExport, existing: Meeting, byId: ReadonlyMap<string, LegacyMeetingExport>,
+  { affectedIds, ownSplitIds, ownerTitles, plans, summarize }: ReconcileOptions): boolean {
+  let updated = projectSpeakers(store, m)
+  if (store.correctionsUnmarked && !affectedIds) markCorrections(store, m)
+  if (ownerTitles?.has(m.id) && (existing.titleSource !== 'user' || ownerTitles.get(m.id) === existing.title) && m.title !== existing.title) {
+    store.updateMeeting(m.id, { title: m.title, titleSource: 'user' })
+    updated = true
+  }
+  if (!m.cuts?.length || (affectedIds && !ownSplitIds?.has(m.id))) return updated
+  plans.keepCuts(m.id, m.cuts)
+  // Remove only rows demonstrably moved to an imported child. A recording
+  // can have unsent lines, earlier hidden echoes and out-of-order tracks.
+  const kept = signedLines(m.segments)
+  const moved = signedLines(m.cuts.flatMap(({ child, first, last, offset }) => {
+    const lines = store.meeting(child) ? byId.get(child)?.segments ?? [] : []
+    return lines.filter(s => s.seq >= first && s.seq <= last)
+      .map(s => ({ ...s, startMs: s.startMs + offset, endMs: s.endMs + offset }))
+  }))
+  const idsToDelete = store.segments(m.id, { hidden: true }).filter(s => !kept(s) && moved(s)).map(s => s.id)
+  if (!idsToDelete.length) return updated
+  const { child } = m.cuts.at(-1)!
+  const { enhanced, edited } = store.notes(m.id)
+  // Each session tells its own part. Stopped, as after a recording: a summary the app closes on is written at launch.
+  const owed = !edited && !existing.summaryManual && (existing.state === 'stopped' || enhanced?.trim()) ? [m.id, child] : []
+  store.writeAtomically(() => {
+    store.deleteSegments(idsToDelete)
+    if (m.endedAt != null) store.updateMeeting(m.id, { endedAt: m.endedAt })
+    // Not its people: they could be someone else's.
+    store.updateMeeting(child, { app: existing.app, language: existing.language, summaryManual: existing.summaryManual })
+    for (const id of owed) store.updateMeeting(id, { state: 'stopped' })
+  })
+  for (const id of owed) summarize?.(id)
+  return true
+}
+
+/** Una sesión recibida sigue a quien la grabó: título, líneas y resumen, sin pisar el resumen que se editó acá. */
+function reconcileReceived(store: Store, m: LegacyMeetingExport, existing: Meeting, { affectedIds, plans }: ReconcileOptions): boolean {
+  let updated = false
+  // Receiving text never starts a microphone, a local recorder or a summary job.
+  const source = plans.incomingSource(m.id, !!m.recording, !!affectedIds?.has(m.id))
+  const endedAt = m.recording ? null : m.endedAt ?? m.startedAt
+  const title = plans.reconcile(m.id, m.title) || existing.title
+  if (existing.source !== source || existing.endedAt !== endedAt || existing.title !== title) {
+    store.updateMeeting(m.id, { source, endedAt, title })
+    updated = true
+  }
+
+  // Lo nuevo se agrega al final. Si cambió algo de lo que ya estaba, se escribe todo de nuevo.
+  const current = store.segments(m.id, { hidden: true })
+  const ordered = [...m.segments].sort((a, b) => a.startMs - b.startMs || a.seq - b.seq)
+  const prefixMatches = current.length <= ordered.length && current.every((a, i) => {
+    const b = ordered[i]
+    return a.text === b.text && a.startMs === b.startMs && a.endMs === b.endMs &&
+      a.track === b.track && (a.speaker ?? null) === (b.speaker ?? null) && !!a.hidden === !!b.hidden
+  })
+  const added = prefixMatches ? ordered.slice(current.length) : ordered
+  if (!prefixMatches || added.length) {
+    store.writeAtomically(() => {
+      if (!prefixMatches) store.deleteSegments(current.map(s => s.id))
+      store.addSegments(added.map(s => localSegment(m.id, s)))
+    })
+    updated = true
+  }
+
+  const { enhanced, edited } = store.notes(m.id)
+  if (m.summary?.trim() && m.summary !== enhanced && !(enhanced && edited)) {
+    store.setNotes(m.id, { enhanced: m.summary, edited: false })
+    updated = true
+  }
+  return updated
+}
+
+/** Lleva a `yogurt.db` lo que cambió en `vault.db`, incluidas las sesiones que todavía no estaban. */
 export async function reconcileVaultIntoStore(
   store: Store,
   meetingsDir: string,
-  bridge: Pick<EscribaNativeBridge, 'vaultExportLegacySessions' | 'vaultExportLegacyAudioEnc'> = loadEscribaBridge(),
-  opts?: ReconcileOptions,
+  bridge: Pick<EscribaNativeBridge, 'vaultExportLegacySessions' | 'vaultExportLegacyAudioEnc'>,
+  opts: ReconcileOptions,
 ): Promise<boolean> {
-  const sessions = bridge.vaultExportLegacySessions(opts?.affectedIds && [...opts.affectedIds], !!opts?.transcriptOnly)
+  const { affectedIds, ownSplitIds } = opts
+  const sessions = bridge.vaultExportLegacySessions(affectedIds && [...affectedIds], !!opts.transcriptOnly)
   // A split event identifies the parent only. Fetch its new children without
   // decrypting the rest of the library on each line of a live session.
   const byId = new Map(sessions.map(m => [m.id, m]))
   const missing = new Set<string>()
   for (const m of sessions) {
-    if (!opts?.ownSplitIds?.has(m.id)) continue
+    if (!ownSplitIds?.has(m.id)) continue
     for (const cut of m.cuts ?? []) if (!byId.has(cut.child)) missing.add(cut.child)
   }
   if (missing.size) {
@@ -136,103 +212,9 @@ export async function reconcileVaultIntoStore(
 
   for (const m of byId.values()) {
     const existing = store.meeting(m.id)
-    if (!existing || existing.state === 'recording') continue
-    if (opts?.affectedIds && !opts.affectedIds.has(m.id)) continue
-
-    if (m.isMine) {
-      if (projectSpeakers(store, m)) updated = true
-      if (store.correctionsUnmarked && !opts?.affectedIds) markCorrections(store, m)
-      if (opts?.ownerTitles?.has(m.id) && (existing.titleSource !== 'user' || opts.ownerTitles.get(m.id) === existing.title) && m.title !== existing.title) {
-        store.updateMeeting(m.id, { title: m.title, titleSource: 'user' })
-        updated = true
-      }
-      // Remove only rows demonstrably moved to an imported child. A recording
-      // can have unsent lines, earlier hidden echoes and out-of-order tracks.
-      if (!m.cuts?.length || (opts?.affectedIds && !opts.ownSplitIds?.has(m.id))) continue
-      opts?.plans?.keepCuts(m.id, m.cuts)
-      const moved = new Map<string, number>()
-      const identity = (start: number, end: number, text: string, hidden = false) => JSON.stringify([start, end, text.trim(), !!hidden])
-      const count = (key: string) => moved.set(key, (moved.get(key) ?? 0) + 1)
-      for (const cut of m.cuts) {
-        const child = byId.get(cut.child)
-        if (!child || !store.meeting(child.id)) continue
-        for (const s of child.segments) {
-          if (s.seq >= cut.first && s.seq <= cut.last) count(identity(s.startMs + cut.offset, s.endMs + cut.offset, s.text, s.hidden))
-        }
-      }
-      const kept = new Map<string, number>()
-      for (const s of m.segments) {
-        const key = identity(s.startMs, s.endMs, s.text, s.hidden)
-        kept.set(key, (kept.get(key) ?? 0) + 1)
-      }
-      const idsToDelete: number[] = []
-      for (const s of store.segments(m.id, { hidden: true })) {
-        const key = identity(s.startMs, s.endMs, s.text, s.hidden)
-        if (kept.get(key)) {
-          kept.set(key, kept.get(key)! - 1)
-        } else if (moved.get(key)) {
-          idsToDelete.push(s.id)
-          moved.set(key, moved.get(key)! - 1)
-        }
-      }
-      if (idsToDelete.length) {
-        const { child } = m.cuts.at(-1)!
-        const { enhanced, edited } = store.notes(m.id)
-        // Each session tells its own part. Stopped, as after a recording: a summary the app closes on is written at launch.
-        const owed = !edited && !existing.summaryManual && (existing.state === 'stopped' || enhanced?.trim()) ? [m.id, child] : []
-        store.writeAtomically(() => {
-          store.deleteSegments(idsToDelete)
-          if (m.endedAt != null) store.updateMeeting(m.id, { endedAt: m.endedAt })
-          // Not its people: they could be someone else's.
-          store.updateMeeting(child, { app: existing.app, language: existing.language, summaryManual: existing.summaryManual })
-          for (const id of owed) store.updateMeeting(id, { state: 'stopped' })
-        })
-        for (const id of owed) opts?.summarize?.(id)
-        updated = true
-      }
-      continue
-    }
-
-    // Receiving text never starts a microphone, a local recorder or a summary job.
-    const source = opts?.plans?.incomingSource(m.id, !!m.recording, !!opts.affectedIds?.has(m.id)) ??
-      (m.recording ? 'escriba-live' : 'escriba-vault')
-    const endedAt = m.recording ? null : m.endedAt ?? m.startedAt
-    if (existing.source !== source || existing.endedAt !== endedAt) {
-      store.updateMeeting(m.id, { source, endedAt })
-      updated = true
-    }
-    const sharedTitle = opts?.plans?.reconcile(m.id, m.title) ?? m.title
-    if (sharedTitle && sharedTitle !== existing.title) {
-      store.updateMeeting(m.id, { title: sharedTitle })
-      updated = true
-    }
-
-    const currentSegs = store.segments(m.id, { hidden: true })
-    const ordered = [...m.segments].sort((a, b) => a.startMs - b.startMs || a.seq - b.seq)
-    const prefixMatches = currentSegs.length <= ordered.length && currentSegs.every((a, i) => {
-      const b = ordered[i]
-      return a.text === b.text && a.startMs === b.startMs && a.endMs === b.endMs &&
-        a.track === b.track && (a.speaker ?? null) === (b.speaker ?? null) && !!a.hidden === !!b.hidden
-    })
-    if (!prefixMatches || currentSegs.length < ordered.length) {
-      store.writeAtomically(() => {
-        if (!prefixMatches) store.deleteSegments(currentSegs.map(s => s.id))
-        const added = prefixMatches ? ordered.slice(currentSegs.length) : ordered
-        if (added.length) store.addSegments(added.map(s => localSegment(m.id, s)))
-      })
-      updated = true
-    }
-
-    if (m.summary && m.summary.trim()) {
-      const localNotes = store.notes(m.id)
-      const canApplySummary = !localNotes.enhanced || (!localNotes.edited && localNotes.enhanced !== m.summary)
-      if (canApplySummary && localNotes.enhanced !== m.summary) {
-        store.setNotes(m.id, { enhanced: m.summary, edited: false })
-        updated = true
-      }
-    }
+    if (!existing || existing.state === 'recording' || (affectedIds && !affectedIds.has(m.id))) continue
+    if (m.isMine ? reconcileOwn(store, m, existing, byId, opts) : reconcileReceived(store, m, existing, opts)) updated = true
   }
-
   return updated
 }
 

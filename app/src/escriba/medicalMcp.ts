@@ -8,6 +8,7 @@ import type { Store } from '../main/store'
 import { configureAntigravity } from './antigravityConfig'
 import { editTools, listTurns, proposal, type Editor, type EditSnapshot } from './mcpEdits'
 import { protectedDocument, protectedServer } from './protectedReading'
+import { signedLines } from './syncBridge'
 import { incomingTranscriptOpen, transcriptionBusy } from '../shared/transcription'
 import type { McpProposal, McpReview } from './preload'
 import { loadEscribaBridge, signedSession } from './bridge'
@@ -52,16 +53,10 @@ export function medicalMcp(store: Store, profile: string, active: () => boolean,
     const local = store.segments(id).filter(s => s.text.trim())
     if (local.length !== signed.length) return null
     // The signed sequence number changes after a correction, even when two tracks have equal timestamps.
-    const key = (s: { startMs: number; endMs: number; text: string }) => JSON.stringify([s.startMs, s.endMs, s.text.trim()])
-    const buckets = new Map<string, typeof signed>()
-    for (const line of signed) {
-      const k = key(line)
-      if (!buckets.has(k)) buckets.set(k, [])
-      buckets.get(k)!.push(line)
-    }
+    const signedLine = signedLines(signed)
     const rows: EditSnapshot['rows'] = []
     for (const line of local) {
-      const source = buckets.get(key(line))?.shift()
+      const source = signedLine(line)
       if (!source) return null
       rows.push({ ...source, text: line.text, localId: line.id })
     }
