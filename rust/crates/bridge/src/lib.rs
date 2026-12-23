@@ -63,10 +63,19 @@ pub struct Qwen3TranscribeOpts {
 }
 
 #[napi(object)]
+pub struct Qwen3Heard {
+    pub language: String,
+    pub probability: f64,
+}
+
+#[napi(object)]
 pub struct Qwen3TranscriptResult {
     pub text: String,
     pub pieces: Vec<String>,
     pub logprobs: Vec<f64>,
+    pub language: String,
+    pub heard: Vec<Qwen3Heard>,
+    pub looped: bool,
     pub elapsed_ms: f64,
     pub audio_ms: f64,
 }
@@ -135,6 +144,9 @@ pub async fn qwen3_asr_transcribe(opts: Qwen3TranscribeOpts) -> Result<Qwen3Tran
         text: res.text,
         pieces: res.pieces,
         logprobs: res.logprobs,
+        language: res.language,
+        heard: res.heard.into_iter().map(|(language, probability)| Qwen3Heard { language, probability }).collect(),
+        looped: res.looped,
         elapsed_ms: res.elapsed_ms as f64,
         audio_ms: res.audio_ms as f64,
     })

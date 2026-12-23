@@ -107,6 +107,7 @@ pub mod llm {
             gpu: bool,
         },
         /// Transcribe un recorte 16 kHz mono usando Qwen3-ASR con idioma y prompt de vocabulario.
+        /// `language` admite varios (`es,en`). Con `max_tokens` en cero solo dice qué idioma oye.
         TranscribeAudio {
             id: u64,
             pcm: Vec<f32>,
@@ -138,6 +139,15 @@ pub mod llm {
             pieces: Vec<String>,
             #[serde(default)]
             logprobs: Vec<f64>,
+            /// Código del idioma en que se escribió.
+            #[serde(default)]
+            language: String,
+            /// Idiomas oídos (`none`: sin voz) y su probabilidad, de mayor a menor.
+            #[serde(default)]
+            heard: Vec<(String, f64)>,
+            /// Se quedó repitiendo lo mismo, o no terminó.
+            #[serde(default)]
+            looped: bool,
         },
         Prefilled { id: u64, cached_tokens: u32, decoded_tokens: u32, elapsed_ms: u64 },
     }

@@ -52,6 +52,9 @@ pub struct Qwen3Transcript {
     pub text: String,
     pub pieces: Vec<String>,
     pub logprobs: Vec<f64>,
+    pub language: String,
+    pub heard: Vec<(String, f64)>,
+    pub looped: bool,
     pub elapsed_ms: u64,
     pub audio_ms: u64,
 }
@@ -263,6 +266,9 @@ pub fn transcribe_blocking(
             text: String::new(),
             pieces: vec![],
             logprobs: vec![],
+            language: String::new(),
+            heard: vec![],
+            looped: false,
             elapsed_ms: 0,
             audio_ms,
         });
@@ -289,10 +295,13 @@ pub fn transcribe_blocking(
         match send_res {
             Err(e) => Err(format!("Error enviando audio al worker Qwen3-ASR: {e}")),
             Ok(()) => match loaded.worker.recv::<llm::Response>() {
-                Ok(llm::Response::Transcript { text, pieces, logprobs, elapsed_ms, .. }) => Ok(Qwen3Transcript {
+                Ok(llm::Response::Transcript { text, pieces, logprobs, language, heard, looped, elapsed_ms, .. }) => Ok(Qwen3Transcript {
                     text: text.trim().to_string(),
                     pieces,
                     logprobs,
+                    language,
+                    heard,
+                    looped,
                     elapsed_ms,
                     audio_ms,
                 }),

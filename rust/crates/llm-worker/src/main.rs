@@ -17,7 +17,7 @@ use escriba_ipc::{
     read_frame, write_frame,
 };
 use llama_cpp_2::llama_backend::LlamaBackend;
-use escriba_llm_worker::{Engine, PromptCache, generate_with_cache, load, prefill};
+use escriba_llm_worker::{Engine, PromptCache, generate_with_cache, load, prefill, qwen3_asr::Qwen3AsrEngine};
 use zeroize::Zeroize;
 
 fn run_loaded_llm(
@@ -140,6 +140,53 @@ fn run_loaded_llm(
     false
 }
 
+fn run_loaded_asr(
+    backend: &LlamaBackend,
+    mut engine: Qwen3AsrEngine,
+    rx: &mpsc::Receiver<Request>,
+    backlog: &mut VecDeque<Request>,
+    out: &mut BufWriter<io::StdoutLock<'_>>,
+) -> bool {
+    let mut reader = engine.reader(backend);
+    while let Some(req) = backlog.pop_front().or_else(|| rx.recv().ok()) {
+        let resp = match req {
+            Request::TranscribeAudio { id, mut pcm, language, mut prompt, max_tokens } => {
+                let started = Instant::now();
+                let result = reader.transcribe(&pcm, language.as_deref(), prompt.as_deref(), max_tokens);
+                pcm.zeroize();
+                prompt.zeroize();
+                match result {
+                    Ok(reading) => Response::Transcript {
+                        id,
+                        text: reading.text,
+                        pieces: reading.pieces,
+                        logprobs: reading.logprobs,
+                        language: reading.language,
+                        heard: reading.heard,
+                        looped: reading.looped,
+                        elapsed_ms: started.elapsed().as_millis() as u64,
+                    },
+                    Err(message) => Response::Error { id: Some(id), message },
+                }
+            }
+            Request::Count { .. } | Request::Prefill { .. } | Request::Generate { .. } => {
+                Response::Error { id: None, message: "modelo no cargado".into() }
+            }
+            Request::Cancel { .. } => continue,
+            Request::Shutdown => return false,
+            other => {
+                // Nuevo Load / LoadQwen3Asr: salir para soltar `reader` y `engine` limpiamente.
+                backlog.push_front(other);
+                return true;
+            }
+        };
+        if write_frame(out, &resp).is_err() {
+            return false;
+        }
+    }
+    false
+}
+
 fn main() {
     escriba_core::hardening::harden_process();
     let mut backend = LlamaBackend::init().expect("inicializar llama.cpp");
@@ -159,14 +206,12 @@ fn main() {
 
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
-    let mut qwen3_asr: Option<escriba_llm_worker::qwen3_asr::Qwen3AsrEngine> = None;
     // Pedidos que llegaron durante una generación (no se descartan).
     let mut backlog: VecDeque<Request> = VecDeque::new();
 
     while let Some(req) = backlog.pop_front().or_else(|| rx.recv().ok()) {
         match req {
             Request::Load { model_path, n_ctx, gpu } => {
-                qwen3_asr = None;
                 match load(&backend, &model_path, n_ctx, gpu) {
                     Ok(e) => {
                         let r = Response::Ready {
@@ -195,64 +240,33 @@ fn main() {
                 model_path,
                 mmproj_path,
                 gpu,
-            } => {
-                qwen3_asr = None;
-                let resp = match escriba_llm_worker::qwen3_asr::Qwen3AsrEngine::load(
-                    &backend,
-                    &model_path,
-                    &mmproj_path,
-                    gpu,
-                ) {
-                    Ok(e) => {
-                        let r = Response::Ready {
-                            model: Path::new(&model_path)
-                                .file_name()
-                                .map(|s| s.to_string_lossy().into_owned())
-                                .unwrap_or_default(),
-                            n_ctx: 4096,
-                            info: format!("llama.cpp+mtmd (Qwen3-ASR), gpu={gpu}"),
-                        };
-                        qwen3_asr = Some(e);
-                        r
+            } => match Qwen3AsrEngine::load(&backend, &model_path, &mmproj_path, gpu) {
+                Ok(engine) => {
+                    let r = Response::Ready {
+                        model: Path::new(&model_path)
+                            .file_name()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        n_ctx: 4096,
+                        info: format!("llama.cpp+mtmd (Qwen3-ASR), gpu={gpu}"),
+                    };
+                    if write_frame(&mut out, &r).is_err() {
+                        break;
                     }
-                    Err(message) => Response::Error { id: None, message },
-                };
-                if write_frame(&mut out, &resp).is_err() {
-                    break;
+                    if !run_loaded_asr(&backend, engine, &rx, &mut backlog, &mut out) {
+                        break;
+                    }
                 }
-            }
-            Request::TranscribeAudio {
-                id,
-                mut pcm,
-                language,
-                mut prompt,
-                max_tokens,
-            } => {
-                let started = Instant::now();
-                let result = match qwen3_asr.as_mut() {
-                    Some(e) => e.transcribe(
-                        &backend,
-                        &pcm,
-                        language.as_deref(),
-                        prompt.as_deref(),
-                        max_tokens,
-                    ),
-                    None => Err("Qwen3-ASR no cargado".into()),
-                };
+                Err(message) => {
+                    if write_frame(&mut out, &Response::Error { id: None, message }).is_err() {
+                        break;
+                    }
+                }
+            },
+            Request::TranscribeAudio { id, mut pcm, mut prompt, .. } => {
                 pcm.zeroize();
-                if let Some(p) = prompt.as_mut() {
-                    p.zeroize();
-                }
-                let resp = match result {
-                    Ok(reading) => Response::Transcript {
-                        id,
-                        text: reading.text,
-                        pieces: reading.pieces,
-                        logprobs: reading.logprobs,
-                        elapsed_ms: started.elapsed().as_millis() as u64,
-                    },
-                    Err(message) => Response::Error { id: Some(id), message },
-                };
+                prompt.zeroize();
+                let resp = Response::Error { id: Some(id), message: "Qwen3-ASR no cargado".into() };
                 if write_frame(&mut out, &resp).is_err() {
                     break;
                 }

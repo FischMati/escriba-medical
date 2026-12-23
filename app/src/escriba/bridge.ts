@@ -26,9 +26,11 @@ export type Qwen3ReadyInfo = {
 
 export type Qwen3TranscribeOpts = {
   pcm: Float32Array
+  /** `es`; varios separados por coma: se escribe en el que mejor se oye; `auto` */
   language?: string
   prompt?: string
   partial?: boolean
+  /** cero: solo dice qué idioma oye */
   maxTokens?: number
 }
 
@@ -36,6 +38,12 @@ export type Qwen3TranscriptResult = {
   text: string
   pieces?: string[]
   logprobs?: number[]
+  /** el idioma en que se escribió */
+  language?: string
+  /** los idiomas que oye (`none`: sin voz), del más probable al menos */
+  heard?: Array<{ language: string; probability: number }>
+  /** se quedó repitiendo lo mismo: el texto llega hasta la primera repetición */
+  looped?: boolean
   elapsedMs: number
   audioMs: number
 }
