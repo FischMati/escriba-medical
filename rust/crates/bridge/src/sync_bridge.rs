@@ -16,6 +16,7 @@ use escriba_core::{
     invite::InviteSecrets,
     model::{Contact, ContactStatus, Meeting, MeetingStatus, OutboxItem, RawSegment, Segment},
     now_ms,
+    speakers::Turn,
     vault::{Incoming, UnlockedVault},
 };
 use escriba_relay::client::{ClientError, RelayClient};
@@ -530,13 +531,12 @@ pub fn edit_speakers(
     revision: u32,
     changes: BTreeMap<u32, Vec<(usize, String)>>,
 ) -> Result<(), String> {
-    use escriba_core::speakers::{SegmentAssignment, SpeakerEdit, Turn};
-    let uid = Uuid::parse_str(meeting_id).map_err(|_| "Sesión inválida".to_owned())?;
+    let uid = Uuid::parse_str(meeting_id).map_err(|_| "Sesión inválida")?;
     with_vault(|s| {
         let v = &s.vault;
         let notes = v.speaker_notes(&uid)?;
         let mut names = notes.names;
-        let mut assignments = Vec::new();
+        let mut edited = Vec::new();
         let mut next = 1u32;
         for (seq, labels) in changes {
             if labels.is_empty() {
@@ -559,9 +559,9 @@ pub fn edit_speakers(
                 };
                 turns.push(Turn { at, voice: Some(voice) });
             }
-            assignments.push(SegmentAssignment { seq, turns });
+            edited.push((seq, turns));
         }
-        v.edit_speakers(&uid, u64::from(revision), SpeakerEdit::Names { names, assignments })?;
+        v.edit_speakers(&uid, u64::from(revision), names, edited)?;
         Ok(())
     })
 }
@@ -1303,16 +1303,10 @@ mod tests {
 
         // Una corrección hecha en la bóveda receptora vuelve al autor sin
         // modificar los segmentos firmados, su orden o su contenido.
-        use escriba_core::speakers::{SegmentAssignment, SpeakerEdit, Turn};
         let original = va.segments(&mid).unwrap();
-        let correction = SpeakerEdit::Names {
-            names: BTreeMap::from([("Persona 1".into(), "Alicia".into())]),
-            assignments: vec![SegmentAssignment {
-                seq: 0,
-                turns: vec![Turn { at: 0, voice: Some("Persona 1".into()) }],
-            }],
-        };
-        vb.edit_speakers(&mid, 0, correction).unwrap();
+        vb.edit_speakers(&mid, 0, BTreeMap::from([("Persona 1".into(), "Alicia".into())]), vec![
+            (0, vec![Turn { at: 0, voice: Some("Persona 1".into()) }]),
+        ]).unwrap();
         for item in vb.outbox().unwrap() {
             va.process_incoming(&item.envelope).unwrap();
             vb.outbox_done(&item.id).unwrap();
@@ -1322,7 +1316,7 @@ mod tests {
         assert_eq!(received.reading(&original[0], &BTreeMap::new())[0].label, "Alicia");
         assert_eq!(va.segments(&mid).unwrap(), original);
         assert_eq!(va.verify_transcript(&mid).unwrap(), 3);
-        assert!(va.edit_speakers(&mid, 0, SpeakerEdit::Turns { seq: 0, turns: vec![] }).is_err());
+        assert!(va.edit_speakers(&mid, 0, BTreeMap::new(), vec![(0, vec![])]).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

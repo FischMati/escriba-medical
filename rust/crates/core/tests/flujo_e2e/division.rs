@@ -7,7 +7,7 @@ fn forget_seen(v: &UnlockedVault) {
 #[test]
 fn dividir_con_dos_bovedas_fallo_parcial_y_entrega_desordenada() {
     use escriba_core::division::LONG_PAUSE_MS;
-    use escriba_core::speakers::{SpeakerEdit, Turn};
+    use escriba_core::speakers::Turn;
     use rusqlite::Connection;
     let owner = new_vault("Farid");
     let guest = new_vault("Luz");
@@ -61,30 +61,10 @@ fn dividir_con_dos_bovedas_fallo_parcial_y_entrega_desordenada() {
         owner.outbox_done(&item.id).unwrap();
     }
     let edit = |v: &UnlockedVault, name: &str| {
-        v.edit_speakers(
-            &id,
-            0,
-            SpeakerEdit::Names {
-                names: [("Voz 1".into(), name.into())].into(),
-                assignments: vec![],
-            },
-        )
-        .unwrap();
-        v.edit_speakers(
-            &id,
-            1,
-            SpeakerEdit::Turns {
-                seq: 2,
-                turns: vec![
-                    Turn {
-                        at: 0,
-                        voice: Some("Voz 1".into()),
-                    },
-                    Turn { at: 2, voice: None },
-                ],
-            },
-        )
-        .unwrap();
+        let names = || [("Voz 1".into(), name.into())].into();
+        let turns = vec![Turn { at: 0, voice: Some("Voz 1".into()) }, Turn { at: 2, voice: None }];
+        v.edit_speakers(&id, 0, names(), vec![]).unwrap();
+        v.edit_speakers(&id, 1, names(), vec![(2, turns)]).unwrap();
     };
     edit(&owner, "Nombre de Farid");
     let note = guest
@@ -291,7 +271,7 @@ fn correct(v: &UnlockedVault, id: &uuid::Uuid, before: &str, text: &str) {
 
 #[test]
 fn cada_pausa_queda_delante_de_lo_que_se_dijo_al_seguir_grabando() {
-    use escriba_core::speakers::{SpeakerEdit, Turn};
+    use escriba_core::speakers::Turn;
     let v = new_vault("Consultorio");
     let id = v.create_meeting("Mañana", "es", &[]).unwrap().id;
     v.append_transcript(&id, &[said(0, "Uno A"), said(1000, "Uno B")]).unwrap();
@@ -306,7 +286,7 @@ fn cada_pausa_queda_delante_de_lo_que_se_dijo_al_seguir_grabando() {
 
     let voice = vec![Turn { at: 0, voice: Some("Persona 1".into()) }];
     let last = v.segments(&id).unwrap().last().unwrap().seq;
-    v.edit_speakers(&id, 0, SpeakerEdit::Turns { seq: last, turns: voice.clone() }).unwrap();
+    v.edit_speakers(&id, 0, Default::default(), vec![(last, voice.clone())]).unwrap();
     v.dismiss_split(&id, last).unwrap();
     correct(&v, &id, "Uno C", "Uno C bis");
     correct(&v, &id, "Dos A", "Dos A bis");

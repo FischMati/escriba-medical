@@ -1,5 +1,5 @@
 use super::*;
-use crate::speakers::{SegmentAssignment, SpeakerEdit, SpeakerNotes, Turn, nameable_group};
+use crate::speakers::{SpeakerNotes, Turn, nameable_group};
 
 /// Los nombres que alguien puso a las voces: sin espacios de más y sin los que quedaron vacíos.
 fn clean_voice_names(names: BTreeMap<String, String>) -> Result<BTreeMap<String, String>> {
@@ -56,11 +56,13 @@ impl UnlockedVault {
         Ok(notes)
     }
 
+    /// Reemplaza los nombres y, de los fragmentos indicados, los turnos.
     pub fn edit_speakers(
         &self,
         id: &Uuid,
         revision: u64,
-        edit: SpeakerEdit,
+        names: BTreeMap<String, String>,
+        turns: Vec<(u32, Vec<Turn>)>,
     ) -> Result<SpeakerNotes> {
         let tx = self.conn.unchecked_transaction()?;
         let key = self.meeting_key(id)?;
@@ -72,17 +74,10 @@ impl UnlockedVault {
         }
         let meeting = self.meeting(id)?;
         meeting.division.verify_origins(id, &meeting.owner)?;
-        let mut changed = false;
-        let assignments = match edit {
-            SpeakerEdit::Names { names, assignments } => {
-                let names = clean_voice_names(names)?;
-                changed = notes.names != names;
-                notes.names = names;
-                assignments
-            }
-            SpeakerEdit::Turns { seq, turns } => vec![SegmentAssignment { seq, turns }],
-        };
-        for SegmentAssignment { seq, turns } in assignments {
+        let names = clean_voice_names(names)?;
+        let mut changed = notes.names != names;
+        notes.names = names;
+        for (seq, turns) in turns {
             let segment = self.stored_segment(id, &key, seq)?;
             verify_segment(&meeting, &segment)?;
             if notes.turns.get(&seq).map(Vec::as_slice).unwrap_or_default() != turns {

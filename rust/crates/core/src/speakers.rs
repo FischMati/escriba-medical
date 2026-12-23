@@ -72,23 +72,6 @@ pub struct SpeakerNotes {
     pub hidden: BTreeSet<u32>,
 }
 
-#[derive(Deserialize, Debug)]
-pub struct SegmentAssignment {
-    pub seq: u32,
-    pub turns: Vec<Turn>,
-}
-
-#[derive(Deserialize, Debug)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum SpeakerEdit {
-    Names {
-        names: BTreeMap<String, String>,
-        #[serde(default)]
-        assignments: Vec<SegmentAssignment>,
-    },
-    Turns { seq: u32, turns: Vec<Turn> },
-}
-
 pub struct ReadingTurn<'a> {
     pub at: usize,
     pub voice: Option<&'a str>,
