@@ -590,6 +590,7 @@ function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeo
   let recordingIndicator = visibility.recordingIndicator
   updateRecordingIcon = hookRecordingIcon({ show: !BACKGROUND, indicator: () => recordingIndicator, window: () => win, os: process.platform })
   const widget = createWidget({
+    namesHidden: () => true,
     recordingIndicator: () => recordingIndicator,
     notch: () => displayNotch,
     os: platform, windowOs: process.platform,
