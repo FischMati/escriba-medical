@@ -237,10 +237,7 @@ impl UnlockedVault {
                 "El límite no coincide con la transcripción".into(),
             ));
         }
-        source.division.verify_origins(&source.id, &source.owner)?;
-        for s in &segments {
-            verify_segment(&source, s)?;
-        }
+        verify_segments(&source, &segments)?;
         let moved = &segments[first..present];
         let offset = moved
             .iter()

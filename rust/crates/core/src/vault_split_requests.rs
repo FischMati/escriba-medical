@@ -76,10 +76,7 @@ impl UnlockedVault {
         }
         let segments = self.segments(source)?;
         let pair = division_storage::boundary(&segments, first)?;
-        meeting.division.verify_origins(source, &meeting.owner)?;
-        for s in pair {
-            verify_segment(&meeting, s)?;
-        }
+        verify_segments(&meeting, pair)?;
         let request = SplitRequest {
             id: Uuid::new_v4(),
             source: *source,
@@ -156,10 +153,7 @@ impl UnlockedVault {
         }) else {
             return reply(RequestStatus::Unavailable);
         };
-        source.division.verify_origins(&source.id, &source.owner)?;
-        for s in pair {
-            verify_segment(&source, s)?;
-        }
+        verify_segments(&source, pair)?;
         if source.status == MeetingStatus::Recording || self.local_captures.borrow().contains(&source.id) {
             let waiting = Waiting {
                 contact: contact.id,

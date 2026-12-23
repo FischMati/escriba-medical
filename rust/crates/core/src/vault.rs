@@ -1057,11 +1057,8 @@ impl UnlockedVault {
     /// Verifica que cada segmento esté firmado por quien transcribió la sesión.
     pub fn verify_transcript(&self, meeting_id: &Uuid) -> Result<usize> {
         let m = self.meeting(meeting_id)?;
-        m.division.verify_origins(&m.id, &m.owner)?;
         let segs = self.segments(meeting_id)?;
-        for s in &segs {
-            verify_segment(&m, s)?;
-        }
+        verify_segments(&m, &segs)?;
         Ok(segs.len())
     }
 
@@ -1536,10 +1533,7 @@ impl UnlockedVault {
             return Err(Error::Forbidden("solo el autor envía segmentos"));
         }
         let key = self.meeting_key(&meeting_id)?;
-        m.division.verify_origins(&meeting_id, &m.owner)?;
-        for s in segments {
-            verify_segment(&m, s)?;
-        }
+        verify_segments(&m, segments)?;
         for s in segments.iter().filter(|s| !m.division.was_moved(s.seq)) {
             let inserted = self.store_segment(&meeting_id, &key, s)?;
             if let Some(name) = call_names.get(&s.seq)
@@ -1577,6 +1571,11 @@ fn get_raw(conn: &Connection, key: &SecretKey, kind: &str, id: &str) -> Result<O
         Some(b) => Ok(Some(crypto::open(key, &record_aad(kind, id), &b)?)),
         None => Ok(None),
     }
+}
+
+fn verify_segments(m: &Meeting, segments: &[Segment]) -> Result<()> {
+    m.division.verify_origins(&m.id, &m.owner)?;
+    segments.iter().try_for_each(|s| verify_segment(m, s))
 }
 
 fn verify_segment(m: &Meeting, s: &Segment) -> Result<()> {
