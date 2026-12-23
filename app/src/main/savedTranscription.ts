@@ -80,11 +80,12 @@ export function createSavedTranscriptions(d: {
           d.store.clearRecordingSpeakers(id)
           d.changed(id,!!meeting.transcriptionAgain)
           d.transcribed?.(id)
-          // Replacing a transcript must not overwrite an existing or edited summary.
+          // Replacing a transcript must not overwrite an existing or edited summary. Completing one adds words that a
+          // summary from before does not have.
           // a phone recording's draft notes are rewritten once, by this computer's notes model
           const phoneDraft=isPhoneDraft(d.store.meeting(id))
           if(phoneDraft)phoneDraftReplaced(d.store,id)
-          if(!meeting.summaryManual && (phoneDraft||(!meeting.transcriptionAgain && meeting.transcriptionDeferred)||!d.store.notes(id).enhanced?.trim()))d.summarize(id)
+          if(!meeting.summaryManual && (phoneDraft||(!meeting.transcriptionAgain && (meeting.transcriptionDeferred||!d.store.notes(id).edited))||!d.store.notes(id).enhanced?.trim()))d.summarize(id)
           else d.titleOnly?.(id)
         } catch(error) {
           // A failed replacement can contain lines AFTER a gap. Resuming from

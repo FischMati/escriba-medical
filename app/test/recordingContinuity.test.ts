@@ -15,7 +15,7 @@ import {
   activeMeeting, bindMeetingApp, initMeetings, onMeetingBound, onMeetingStart, onMeetingStop, resumeMeeting, retryStopSave, startMeeting,
   stopMeeting, stopSavePending,
 } from '../src/main/meeting'
-import { hookRecordingContinuity } from '../src/main/recordingContinuity'
+import { continueMeeting, hookRecordingContinuity } from '../src/main/recordingContinuity'
 import { openStore, type Meeting } from '../src/main/store'
 
 const limit = 20 * 60_000
@@ -49,7 +49,7 @@ function helper() {
   }
 }
 
-function rig(deferred = false) {
+function rig(deferred = false, later = deferred) {
   let clock = 1_000_000
   const now = () => clock
   vi.spyOn(Date, 'now').mockImplementation(now)
@@ -57,7 +57,7 @@ function rig(deferred = false) {
   cleanup.push(() => store.close())
   initMeetings(store, () => !deferred)
   const blocker = { start: vi.fn(() => 0), stop: vi.fn() }
-  const continuity = hookRecordingContinuity(blocker, now)
+  const continuity = hookRecordingContinuity(blocker, now, () => later)
   cleanup.push(continuity.dispose)
   const helpers: ReturnType<typeof helper>[] = []
   hookCapture({
@@ -211,6 +211,26 @@ it.each(['joined', 'detected', 'off', 'deferred'] as const)('does not apply the 
     expect(r.continuity.inactiveMs()).toBe(0)
     expect(r.continuity.silentMs()).toBe(0)
   }
+})
+
+it('a session continued with part of it still unread stops by itself like any other, and never asks for lack of words', async () => {
+  const r = rig()
+  const { id } = r.store.createMeeting({ title: 'Fixture', startedAt: 1, endedAt: 60_001, eventId: null, app: null, attendees: [], state: 'done' })
+  r.store.updateMeeting(id, { transcriptionPending: true, transcriptionState: 'error' })
+  continueMeeting(r.store, id, { part: 1, startMs: 60_000 })
+  expect(activeMeeting()?.transcriptionDeferred).toBe(true)
+  const h = r.helpers[0]
+  r.advance(limit - 1)
+  h.pcm('them', 0.5)
+  r.advance(limit - 1)
+  await r.watcher.tick()
+  expect(activeMeeting()?.id).toBe(id)
+  expect(r.continuity.conversationIdleMs()).toBe(0)
+  r.advance(1)
+  await r.watcher.tick()
+  expect(activeMeeting()).toBeNull()
+  expect(r.idle).toHaveBeenCalledOnce()
+  expect(r.askStop).not.toHaveBeenCalled()
 })
 
 it('ignores buffered frames from a replaced helper and releases the blocker only when capture gives up', async () => {

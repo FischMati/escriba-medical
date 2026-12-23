@@ -132,6 +132,41 @@ it('a line that could not be saved goes in with the next one, in order, and the 
   expect(await reread(r.store)).toEqual([[id, { them: r.store.segments(id).at(-1)!.endMs }]])
 })
 
+it('audio that got no lines is read again after a crash, with everything saved after it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const r = rig(turn => { if (turn === 2) throw new Error('reader'); return `Turno ${turn}.` })
+  const id = r.start()
+  r.say()
+  await vi.waitFor(() => expect(r.store.segments(id)).toHaveLength(1))
+  r.say(); r.say(); r.say()
+  await vi.waitFor(() => expect(r.store.segments(id).map(line => line.text)).toEqual(['Turno 1.', 'Turno 3.', 'Turno 4.']))
+  // the app dies here: nothing else runs before the next launch
+  r.store.markInterrupted()
+  const [line] = r.store.segments(id)
+  expect(await reread(r.store)).toEqual([[id, { them: line.endMs }]])
+  expect(r.store.segments(id)).toEqual([line])
+})
+
+it('audio that fails in the session that just stopped does not cost the next one its lines', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  let fail: (() => void) | undefined
+  const r = rig(turn => turn === 1 ? new Promise((_, reject) => { fail = () => reject(new Error('reader')) }) : `Turno ${turn}.`)
+  const before = r.start()
+  r.say()
+  await vi.waitFor(() => expect(fail).toBeDefined())
+  await r.stop(before)
+  const id = r.start()
+  fail!()
+  await vi.waitFor(() => expect(r.warn).toHaveBeenCalledWith('transcribe-failed'))
+  r.say(0)
+  await vi.waitFor(() => expect(r.store.segments(id)).toHaveLength(1))
+  await r.stop(id)
+  await settleTranscription(500)
+  expect(r.store.meeting(id)?.transcriptionPending).toBeFalsy()
+  r.store.retryAsrCleanup(id)
+  expect(r.store.segments(id)).toHaveLength(1)
+})
+
 it('nothing is saved past a line that was still missing at Stop: the saved recording is read from before it', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   let finish = () => {}

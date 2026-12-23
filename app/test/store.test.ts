@@ -143,14 +143,16 @@ describe('store', () => {
     expect(s.notes(m.id)).toEqual({ mine: 'hello', enhanced: '# Mine now', edited: true })
   })
 
-  it('lists stopped meetings whose enhanced notes were never written', () => {
+  it('lists stopped meetings whose enhanced notes were never written, or are from before the meeting was resumed', () => {
     const s = fresh()
     const a = s.createMeeting({ ...base, title: 'A', startedAt: 1, state: 'stopped' })
     const b = s.createMeeting({ ...base, title: 'B', startedAt: 2, state: 'stopped' })
     s.createMeeting({ ...base, title: 'C', startedAt: 3, state: 'done' })
     s.createMeeting({ ...base, title: 'D', startedAt: 4 })
-    s.setNotes(b.id, { enhanced: '## Done' })
-    expect(s.unenhancedMeetings().map((m) => m.id)).toEqual([a.id])
+    const e = s.createMeeting({ ...base, title: 'E', startedAt: 5, state: 'stopped' })
+    s.setNotes(b.id, { enhanced: '## Mine', edited: true })
+    s.setNotes(e.id, { enhanced: '## Before' })
+    expect(s.unenhancedMeetings().map((m) => m.id)).toEqual([a.id, e.id])
   })
 
   it('adds the edited column to a notes table from before it existed', () => {

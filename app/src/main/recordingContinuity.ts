@@ -12,12 +12,13 @@ export function continueMeeting(store: Store, id: string, append: Parameters<typ
 }
 
 /** The recorder can restart within a meeting. Each new helper owns a fresh clock,
- * while the sleep blocker belongs to the whole recording, including pauses. */
-export function hookRecordingContinuity(blocker: Parameters<typeof createKeepAwake>[0], now = Date.now) {
+ * while the sleep blocker belongs to the whole recording, including pauses.
+ * later: the person chose to transcribe after the call. */
+export function hookRecordingContinuity(blocker: Parameters<typeof createKeepAwake>[0], now = Date.now, later = () => true) {
   const keepAwake = createKeepAwake(blocker)
   /** said: when the last phrase was heard */
   let current: { id: string; activity: CaptureActivity; said: number } | undefined
-  /** live transcription failed in this recording: that no phrases come says nothing about the people in it */
+  /** live transcription failed or waits (continueMeeting): that no phrases come says nothing about the people in it */
   let unread = false
   const offStart = onMeetingStart(keepAwake.started)
   const offStop = onMeetingStop(() => {
@@ -29,7 +30,8 @@ export function hookRecordingContinuity(blocker: Parameters<typeof createKeepAwa
     const meeting = activeMeeting()
     // Work only has an activity clock for live transcription. A deferred
     // recording still has a sleep blocker and can end with its call window.
-    if (meeting?.id !== id || meeting.transcriptionDeferred) return
+    if (meeting?.id !== id || (meeting.transcriptionDeferred && later())) return
+    if (meeting.transcriptionDeferred) unread = true
     const activity = new CaptureActivity(now())
     current = { id, activity, said: now() }
     capture.on('pcm', (track, _ms, samples) => {

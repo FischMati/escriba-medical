@@ -34,6 +34,17 @@ it.each([true, false])('requests only a title when a saved transcript has a manu
  expect(summarize).not.toHaveBeenCalled()
  expect(store.notes(id).enhanced).toBe(summaryManual ? null : 'Resumen parcial')
 })
+it.each([false, true])('completing a transcript writes again the summary from before, never one edited by hand (edited: %s)', async edited => {
+ const id = note().id
+ store.addSegments([line(id)])
+ store.setNotes(id, { enhanced: 'Resumen de la primera parte', edited })
+ store.updateMeeting(id, { transcriptionPending: true, transcriptionState: 'queued' })
+ transcribe.mockImplementationOnce(async () => { store.addSegments([line(id, 100, 200, 'Next line')]); return true })
+ await jobs.pump()
+ expect(store.meeting(id)?.transcriptionState).toBe('done')
+ expect(summarize.mock.calls).toEqual(edited ? [] : [[id]])
+ expect(titleOnly.mock.calls).toEqual(edited ? [[id]] : [])
+})
 it('stages a replacement durably and keeps the old transcript and summary through quit and restart',async()=>{
  const id=note().id;store.addSegments([line(id,0,300,'Original words')]);store.db.prepare('INSERT INTO notes (meeting_id,mine,enhanced) VALUES (?,?,?)').run(id,'','Edited summary')
  transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{options.save([line(id,0,100,'Replacement start')]);return new Promise(resolve=>options.signal.addEventListener('abort',()=>resolve(false),{once:true}))})
@@ -65,6 +76,8 @@ it('Resume pauses the reading instead of refusing, and starts it again when reco
  const main=readFileSync(new URL('../src/main/index.ts',import.meta.url),'utf8')
  const resume=main.slice(main.indexOf("ipcMain.handle('meetings:resume'"),main.indexOf('const waitsForMeeting'))
  expect(resume).toContain('(existing.transcriptionAgain && transcriptionBusy(existing.transcriptionState))')
+ expect(resume).toContain('continueMeeting(store, id, append)')
+ expect(main).toContain('continuity.suspend(widget.callEnded, m => sayStoppedBySleep(')
  expect(resume.indexOf('savedTranscriptions.pause()')).toBeGreaterThan(resume.indexOf('resumingId = id'))
  expect(resume.indexOf('if (!started) void savedTranscriptions.pump()')).toBeGreaterThan(resume.indexOf('resumingId = null'))
 })

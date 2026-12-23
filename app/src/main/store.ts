@@ -343,6 +343,7 @@ export class Store {
       } catch (e) { this.db.exec('ROLLBACK'); throw e }
     }
     if (!segmentCols.includes('corrected')) this.db.exec('ALTER TABLE segments ADD COLUMN corrected INTEGER NOT NULL DEFAULT 0')
+    if (!segmentCols.includes('after_gap')) this.db.exec('ALTER TABLE segments ADD COLUMN after_gap INTEGER NOT NULL DEFAULT 0')
     // hidden lines are never in the search index, so their deletes and updates must not touch it (an FTS 'delete' of a row
     // that was never indexed corrupts the index). Made fresh on every open: a database from before keeps its old triggers otherwise.
     this.db.exec(`DROP TRIGGER IF EXISTS segments_au; DROP TRIGGER IF EXISTS segments_ad;
@@ -688,19 +689,17 @@ export class Store {
     return r?.language == null ? null : String(r.language)
   }
 
-  // Persist only the IDs Yogurt selected for cleanup. If deletion fails twice,
-  // a restart must not treat these rows as the last reliable audio position.
+  /** Lines saved after audio that got none: they are not where the next reading goes on from, so it takes them out first. */
   deferAsrCleanup(ids: number[]) {
-    this.writeAtomically(() => {
-      this.db.exec('CREATE TABLE IF NOT EXISTS asr_cleanup (segment_id INTEGER PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE)')
-      const mark = this.db.prepare('INSERT OR IGNORE INTO asr_cleanup SELECT id FROM segments WHERE id=?')
-      for (const id of ids) mark.run(id)
-    })
+    const mark = this.db.prepare('UPDATE segments SET after_gap = 1 WHERE id = ?')
+    this.writeAtomically(() => { for (const id of ids) mark.run(id) })
   }
   retryAsrCleanup(meetingId: string) {
-    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='asr_cleanup'").get()) return
-    const rows = this.db.prepare('SELECT id FROM segments JOIN asr_cleanup ON segment_id=id WHERE meeting_id=?').all(meetingId)
+    const rows = this.db.prepare('SELECT id FROM segments WHERE meeting_id = ? AND after_gap = 1').all(meetingId)
     if (rows.length) this.deleteSegments(rows.map(row => Number(row.id)))
+  }
+  cancelAsrCleanup(meetingId: string) {
+    this.db.prepare('UPDATE segments SET after_gap = 0 WHERE meeting_id = ? AND after_gap = 1').run(meetingId)
   }
 
   /** Lines found to be echoes once the meeting is over (the mic's copy of the other side): gone, from search too (the fts trigger) */
@@ -755,10 +754,10 @@ export class Store {
       AND (transcription_state IS NULL OR transcription_state NOT IN ('manual','stopped','error','preparing')) AND (transcription_state IS NOT NULL OR transcription_deferred=1 OR source='audio-file' OR NOT EXISTS (SELECT 1 FROM segments s WHERE s.meeting_id=m.id)) ORDER BY started_at`).all() as Row[]).map(r => this.readMeeting(r))
   }
 
-  /** Stopped meetings with no enhanced notes: a quit or crash came before they were written */
+  /** Stopped meetings whose notes a quit or crash came before: none, or still those from before it was resumed */
   unenhancedMeetings(): Meeting[] {
     return (this.db.prepare(`SELECT * FROM meetings m WHERE state = 'stopped' AND trashed_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.meeting_id = m.id AND n.enhanced IS NOT NULL) ORDER BY started_at`).all() as Row[]).map(r => this.readMeeting(r))
+      AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.meeting_id = m.id AND n.enhanced IS NOT NULL AND n.edited = 1) ORDER BY started_at`).all() as Row[]).map(r => this.readMeeting(r))
   }
 
   /** Past meetings for the home screen, newest first, a page at a time: before is the last card of the page before */

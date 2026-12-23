@@ -38,7 +38,7 @@ import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isFake, modelsFolder, userDataDir } from './paths'
 import { logToFile } from './log'
-import { beginReminderOnboarding, meetingRemindersSetting, detectsMeetings, includesRecordingCredit, tellsSpeakersApart, loadSettings, localeOf, keepsRecording, recordingReminderOn, spokenSetting, stopsWhenCallEnds, updateSettings, migrateVisibility, visibilityOf, summaryLanguageSetting } from './settings'
+import { beginReminderOnboarding, meetingRemindersSetting, detectsMeetings, includesRecordingCredit, tellsSpeakersApart, loadSettings, localeOf, keepsRecording, recordingReminderOn, spokenSetting, stopsWhenCallEnds, updateSettings, migrateVisibility, visibilityOf, summaryLanguageSetting, transcriptionTimingSetting } from './settings'
 import { CALL_GONE_MS, micPids, useCallApps, watchEveryMs, type MicApp } from './detect'
 import { systemLocale } from './locale'
 import { onLanguage, setLanguage, t } from '../shared/i18n'
@@ -331,7 +331,7 @@ const audioHelper = createHelperRunner(audioHelperPath)
 let micBlocked = false
 onCaptureStart(() => { micBlocked = false })
 onRecordingEvent((e) => { if (e.t === 'warn' && e.code === 'no-mic') micBlocked = true })
-const continuity = hookRecordingContinuity(powerSaveBlocker)
+const continuity = hookRecordingContinuity(powerSaveBlocker, Date.now, () => transcriptionTimingSetting(loadSettings(join(userDataDir(), 'settings.json'))) !== 'live')
 app.on('will-quit', continuity.dispose)
 
 /**
