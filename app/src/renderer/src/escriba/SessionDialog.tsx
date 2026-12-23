@@ -298,9 +298,9 @@ export function VoiceFields({ voices, rows, draft, update, suggestions, disabled
 }
 
 function VoiceReview({ id, session, back, close }: { id: string; session: SharedSession; back: () => void; close: () => void }) {
-  const [rows, setRows] = useState<ReviewTurn[]>([])
-  const [loaded, setLoaded] = useState<number>()
-  const [voiceList, setVoiceList] = useState(session.voices)
+  // Sin revision todavía no se leyó, o falta volver a leer después de guardar.
+  const [{ rows, voices, revision }, setReview] =
+    useState<{ rows: ReviewTurn[]; voices: SharedSession['voices']; revision?: number }>({ rows: [], voices: session.voices })
   const [mode, setMode] = useState<'pending' | 'estimated' | 'all' | 'groups'>('groups')
   const [edits, setEdits] = useState<Record<number, string>>({})
   const [draft, setDraft] = useState<Record<string, string>>({})
@@ -313,26 +313,24 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
     void window.escriba.session.review(id).then(result => {
       if (!active) return
       if (!result) { setError('Esta sesión ya no está disponible.'); return }
-      setRows(result.rows)
-      setVoiceList(result.voices)
-      setLoaded(result.revision)
+      setReview(result)
       if (!reload && result.voices.every(v => !groupable(v.label))) setMode('pending')
     }).catch(e => { if (active) setError(cleanError(e)) })
     return () => { active = false }
   }, [id, reload])
   const pending = rows.filter(r => needsVoiceName(r.label))
   const estimated = rows.filter(r => r.estimated)
-  const names = voiceList.filter(v => !needsVoiceName(v.label)).map(v => v.label)
+  const names = voices.filter(v => !needsVoiceName(v.label)).map(v => v.label)
   const turns = { pending, estimated, all: rows, groups: rows }[mode]
   const changedNames = Object.fromEntries(Object.entries(draft).filter(([k,v]) => v.trim() && v.trim() !== k))
   const different = Object.fromEntries(Object.entries(edits).filter(([,v]) => v.trim()))
   const count = Object.keys(mode === 'groups' ? changedNames : different).length
-  const stale = loaded !== undefined && loaded !== session.revision
+  const stale = revision !== undefined && revision !== session.revision
   const save = () => run(async () => {
-    if (loaded === undefined) return
-    if (mode === 'groups') await window.escriba.session.voices(id, loaded, changedNames)
-    else await window.escriba.session.turns(id, loaded, different)
-    setDraft({}); setEdits({}); setPage(0); setSaved(true); setLoaded(undefined); setReload(v => v + 1)
+    if (revision === undefined) return
+    if (mode === 'groups') await window.escriba.session.voices(id, revision, changedNames)
+    else await window.escriba.session.turns(id, revision, different)
+    setDraft({}); setEdits({}); setPage(0); setSaved(true); setReview(last => ({ ...last, revision: undefined })); setReload(v => v + 1)
     sessionChanged()
   })
   return <MedicalDialog title="Corregir voces" testId="medical-voices" onClose={close}>
@@ -353,10 +351,10 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
     {mode === 'estimated' && <p className="escriba-muted">Estas voces se estimaron a partir de los grupos de voz y el diálogo. Elegí el nombre para confirmarlo o corregirlo.</p>}
     {mode === 'groups' ? <div className="escriba-stack">
       <p className="escriba-muted">El nombre se aplica a todos los turnos de esa voz. Para corregir un solo turno, elegí Todos los fragmentos.</p>
-      <VoiceFields voices={voiceList.filter(v => groupable(v.label))} rows={rows} draft={draft}
+      <VoiceFields voices={voices.filter(v => groupable(v.label))} rows={rows} draft={draft}
         disabled={busy || stale} update={next => { setSaved(false); setDraft(next) }} />
     </div> : <>
-      {!turns.length && loaded !== undefined && <p>No quedan fragmentos en esta vista.</p>}
+      {!turns.length && revision !== undefined && <p>No quedan fragmentos en esta vista.</p>}
       {!!turns.length && <div className="medical-turns" key={page}>
         {turns.slice(page * 5, page * 5 + 5).map(r => {
           const pos = rows.indexOf(r)
@@ -386,7 +384,7 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
         <button className="medical-link" disabled={page * 5 + 5 >= turns.length} onClick={() => setPage(page + 1)}>Siguiente</button>
       </div>}
     </>}
-    <button className="escriba-btn escriba-btn-primary" disabled={busy || !count || stale || loaded === undefined} onClick={() => void save()}>
+    <button className="escriba-btn escriba-btn-primary" disabled={busy || !count || stale || revision === undefined} onClick={() => void save()}>
       {session.contacts.length ? 'Guardar y sincronizar voces' : 'Guardar voces'}
     </button>
   </MedicalDialog>
