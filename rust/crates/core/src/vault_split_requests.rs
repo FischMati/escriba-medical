@@ -227,18 +227,14 @@ impl UnlockedVault {
         Ok(())
     }
 
-    pub(super) fn retry_split_requests(
-        &self,
-        now: i64,
-        immediately_for: Option<Uuid>,
-    ) -> Result<()> {
+    pub(super) fn retry_split_requests(&self, immediately_for: Option<Uuid>) -> Result<()> {
         for mut p in self.list::<Outgoing>(OUTGOING)? {
-            let due = immediately_for.map_or(now >= p.delivery.retry_at, |id| p.author == id);
+            let due = immediately_for.map_or(now_ms() >= p.delivery.retry_at, |id| p.author == id);
             if p.status == RequestStatus::Unavailable || !due {
                 continue;
             }
             let body = Body::RequestMeetingSplit { request: p.request.clone() };
-            self.redeliver(&self.contact(&p.author)?, body, &mut p.delivery, now)?;
+            self.redeliver(&self.contact(&p.author)?, body, &mut p.delivery)?;
             self.put(OUTGOING, &p.request.source.to_string(), &p)?;
         }
         Ok(())

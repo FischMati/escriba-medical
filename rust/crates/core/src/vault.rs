@@ -1255,7 +1255,7 @@ impl UnlockedVault {
             Body::MeetingShare { meeting, meeting_key } => self.receive_meeting(&contact, meeting, meeting_key.into()),
             Body::RequestPendingSplits { include_call_names, include_speakers } => {
                 self.resend_pending_splits(&contact)?;
-                self.retry_split_requests(now_ms(), Some(contact.id))?;
+                self.retry_split_requests(Some(contact.id))?;
                 if include_call_names {
                     self.resend_call_names(&contact)?;
                 }

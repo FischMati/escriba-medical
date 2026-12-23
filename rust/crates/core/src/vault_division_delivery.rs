@@ -14,9 +14,8 @@ pub(super) struct Delivery {
     pub retry_at: i64,
 }
 
-fn next_retry(now: i64, attempts: u8) -> i64 {
-    let delay = (60_000_i64 << attempts.min(11)).min(86_400_000);
-    now.saturating_add(delay)
+fn next_retry(attempts: u8) -> i64 {
+    now_ms() + (60_000_i64 << attempts.min(11)).min(86_400_000)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -33,16 +32,16 @@ fn delivery_key(contact: Uuid, child: Uuid) -> String {
 
 impl UnlockedVault {
     pub(super) fn deliver(&self, to: &Contact, body: Body) -> Result<Delivery> {
-        Ok(Delivery { item: self.queue_item(to, body)?, attempts: 0, retry_at: next_retry(now_ms(), 0) })
+        Ok(Delivery { item: self.queue_item(to, body)?, attempts: 0, retry_at: next_retry(0) })
     }
 
-    pub(super) fn redeliver(&self, to: &Contact, body: Body, delivery: &mut Delivery, now: i64) -> Result<()> {
+    pub(super) fn redeliver(&self, to: &Contact, body: Body, delivery: &mut Delivery) -> Result<()> {
         // Un envío que todavía está en la bandeja ya se reintenta al sincronizar.
         if !self.outbox_pending(&delivery.item)? {
             delivery.item = self.queue_item(to, body)?;
             delivery.attempts = delivery.attempts.saturating_add(1);
         }
-        delivery.retry_at = next_retry(now, delivery.attempts);
+        delivery.retry_at = next_retry(delivery.attempts);
         Ok(())
     }
 
@@ -107,15 +106,13 @@ impl UnlockedVault {
             self.put("migration", "shared-speakers-sync-v1", &true)?;
         }
         let mut waiting = HashSet::new();
-        let now = now_ms();
-        for mut p in self.list::<PendingSplit>(PENDING)? {
+        for p in self.list::<PendingSplit>(PENDING)? {
             waiting.insert(delivery_key(p.contact, p.split.child));
-            if now >= p.delivery.retry_at {
-                let contact = self.contact(&p.contact)?;
-                self.retry_split(&contact, &mut p, now)?;
+            if now_ms() >= p.delivery.retry_at {
+                self.retry_split(&self.contact(&p.contact)?, p)?;
             }
         }
-        self.retry_split_requests(now, None)?;
+        self.retry_split_requests(None)?;
         let mut ready = self.outbox()?;
         ready.retain(|item| {
             !item
@@ -128,25 +125,23 @@ impl UnlockedVault {
     }
 
     pub(super) fn resend_pending_splits(&self, contact: &Contact) -> Result<()> {
-        for mut p in self.list::<PendingSplit>(PENDING)? {
+        for p in self.list::<PendingSplit>(PENDING)? {
             if p.contact == contact.id {
-                self.retry_split(contact, &mut p, now_ms())?;
+                self.retry_split(contact, p)?;
             }
         }
         Ok(())
     }
 
     pub(super) fn resend_one_split(&self, contact: &Contact, child: Uuid) -> Result<()> {
-        if let Some(mut pending) =
-            self.get::<PendingSplit>(PENDING, &delivery_key(contact.id, child))?
-        {
-            self.retry_split(contact, &mut pending, now_ms())?;
+        if let Some(pending) = self.get(PENDING, &delivery_key(contact.id, child))? {
+            self.retry_split(contact, pending)?;
         }
         Ok(())
     }
 
-    fn retry_split(&self, contact: &Contact, p: &mut PendingSplit, now: i64) -> Result<()> {
-        self.redeliver(contact, Body::MeetingSplit { split: p.split.clone() }, &mut p.delivery, now)?;
-        self.put(PENDING, &delivery_key(contact.id, p.split.child), p)
+    fn retry_split(&self, contact: &Contact, mut p: PendingSplit) -> Result<()> {
+        self.redeliver(contact, Body::MeetingSplit { split: p.split.clone() }, &mut p.delivery)?;
+        self.put(PENDING, &delivery_key(contact.id, p.split.child), &p)
     }
 }
