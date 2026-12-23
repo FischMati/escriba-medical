@@ -24,7 +24,7 @@ export type Reading = {
 }
 /** segundos de voz clara en cada idioma que no es el elegido */
 export type Spoken = Record<string, number>
-export type Part<R> = Span & { language: string; reading: R }
+export type Part<R> = Span & { reading: R }
 /** `seconds`: cuánta voz tiene */
 type Piece = { heard: Heard; seconds: number }
 /** `split`: salió de partir una frase que cambia de idioma sin hacer una pausa */
@@ -221,20 +221,18 @@ function runsOf(turns: Turn[]): Turn[][] {
 }
 
 async function readRun<R extends Reading>(clip: Clip<R>, run: Turn[], languages: string[]): Promise<Part<R>[]> {
-  const readIn = async (language: string, { start, end }: Span): Promise<Part<R>> =>
-    ({ start, end, language, reading: await clip.read(start, end, language) })
-  const whole = { start: run[0].start, end: run.at(-1)!.end }
-  let best = await readIn(run[0].language, whole)
-  if (voiced(clip.speech, whole.start, whole.end) < SHORT_S && !run.some(turn => turn.split)) {
-    for (const language of languages) {
-      const other = await readIn(language, whole)
-      if (sureness(other.reading.logprobs) > sureness(best.reading.logprobs)) best = other
+  const start = run[0].start, end = run.at(-1)!.end
+  let language = run[0].language, reading = await clip.read(start, end, language)
+  if (voiced(clip.speech, start, end) < SHORT_S && !run.some(turn => turn.split)) {
+    for (const other of languages) {
+      const again = await clip.read(start, end, other)
+      if (sureness(again.logprobs) > sureness(reading.logprobs)) { reading = again; language = other }
     }
   }
-  if (!best.reading.looped) return [best]
+  if (!reading.looped) return [{ start, end, reading }]
   // se quedó repitiendo: tramo por tramo aparece el resto de lo que se dijo
   const parts: Part<R>[] = []
-  for (const turn of run) parts.push(await readIn(best.language, turn))
+  for (const turn of run) parts.push({ start: turn.start, end: turn.end, reading: await clip.read(turn.start, turn.end, language) })
   return parts
 }
 
@@ -248,8 +246,8 @@ export async function readByLanguage<R extends Reading>(o: Clip<R>): Promise<{ p
   // lo que se oyó claro acá vale para este recorte aunque sea una frase suelta: en el otro idioma saldría inventada
   const languages = [...new Set([...knownLanguages(spoken, o.main), ...Object.keys(clear)])]
   if (!languages.length) {
-    const { start, end } = o, reading = await clip.read(start, end, 'auto')
-    return { parts: [{ start, end, language: reading.language, reading }], spoken }
+    const { start, end } = o
+    return { parts: [{ start, end, reading: await clip.read(start, end, 'auto') }], spoken }
   }
 
   const path = follow(pieces, languages)

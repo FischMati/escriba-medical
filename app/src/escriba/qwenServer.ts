@@ -126,8 +126,8 @@ export function qwenServer(infer: Infer, detect: Detect = detectSpeech, cpu = ()
 
   /** A quick look, or a slow computer: one reading, in the best heard of the languages of this meeting. */
   async function readAtOnce({ start, end, main, spoken, read }: Clip<Qwen3TranscriptResult>): Promise<Readings> {
-    const language = knownLanguages(spoken, main).join(',') || 'auto'
-    return { parts: [{ start, end, language, reading: await read(start, end, language) }], spoken }
+    const reading = await read(start, end, knownLanguages(spoken, main).join(',') || 'auto')
+    return { parts: [{ start, end, reading }], spoken }
   }
 
   async function readEachLanguage(clip: Clip<Qwen3TranscriptResult>): Promise<Readings> {
