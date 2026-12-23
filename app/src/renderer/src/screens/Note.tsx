@@ -302,7 +302,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const resumeUntil = Math.max(m?.eventEndedAt ?? 0, m?.endedAt == null ? 0 : m.endedAt + 10 * 60_000)
   const recent = useBoundaryTime(resumeUntil) < resumeUntil
   const finished = !!m && !incomingTranscriptOpen(m.source) && (m.state === 'stopped' || m.state === 'done') && !finishing && !m.stopSavePending && m.trashedAt == null
-  const resumable = !received && finished && resumesNote(m) && !transcriptionBusy(m.transcriptionState)
+  const resumable = !received && finished && resumesNote(m) && !(m.transcriptionAgain && transcriptionBusy(m.transcriptionState))
   const stoppedHere = session?.stopped?.id === id
   const stoppingHere = stoppedHere && (m?.state === 'recording' || finishing || m?.stopSavePending)
   const headerResume = !session?.recording && !summaryPending && ((resumable && recent) || (stoppingHere && !received && m?.trashedAt == null))

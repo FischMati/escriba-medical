@@ -165,7 +165,12 @@ it('offers Stop only while rewriting an old note and keeps non-resumable notes o
   expect(find(tree, 'note-resume')).toBeUndefined()
   expect(find(tree, NoteMenu)?.props.onResume).toBeTypeOf('function')
   const saved = meeting
-  for (const patch of [{ trashedAt: 1 }, { source: 'audio-file' }, { transcriptionState: 'transcribing' }, { stopSavePending: true }] as const) {
+  // reading the saved recording makes way for more of it
+  for (const transcriptionState of ['queued', 'transcribing'] as const) {
+    meeting = { ...saved, transcriptionPending: true, transcriptionState }; meetingChanged(); await render(); await render()
+    expect(find(tree, NoteMenu)?.props.onResume).toBeTypeOf('function')
+  }
+  for (const patch of [{ trashedAt: 1 }, { source: 'audio-file' }, { transcriptionState: 'transcribing', transcriptionAgain: true }, { stopSavePending: true }] as const) {
     meeting = { ...saved, ...patch }; meetingChanged(); await render(); await render()
     expect(find(tree, NoteMenu)?.props.onResume).toBeUndefined()
     expect(find(tree, 'note-resume')).toBeUndefined()
@@ -270,7 +275,7 @@ it('can cancel summary preparation while the transcript is still processing', as
   ;(stop.props.onClick as () => void)()
   expect(stopSummary).toHaveBeenCalledExactlyOnceWith(meeting.id)
   notesChanged({ ...notes, status: 'stopped' }); await render()
-  expect(find(tree, 'note-resume')).toBeUndefined()
+  expect(find(tree, 'note-resume')?.props.primaryLabel).toBe('Resume recording')
   expect(resume).not.toHaveBeenCalled()
 })
 

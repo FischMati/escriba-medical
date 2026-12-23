@@ -1266,13 +1266,14 @@ app.whenReady().then(async () => {
     // shortcut: imports keep one WAV; add a safe native-recording merge before offering Resume.
     if (existing && vaultGate.isVaultActive() && loadEscribaBridge().divisionInfo(id, true)?.mine === false) return { error: 'gone' }
     if (!existing || deleting.has(id) || existing.source === 'audio-file' || uploads.owns(id) || existing.trashedAt != null || (existing.state !== 'stopped' && existing.state !== 'done')) return { error: 'gone' }
-    if (transcriptionBusy(existing.transcriptionState) || resumingId || stopSavePending(id) || closingAudio() || !notes.retryDrafts(id)) return { error: 'failed' }
+    // Reading the saved recording makes way for more of it, except to transcribe it again: recording would drop that work.
+    if ((existing.transcriptionAgain && transcriptionBusy(existing.transcriptionState)) || resumingId || stopSavePending(id) || closingAudio() || !notes.retryDrafts(id)) return { error: 'failed' }
     resumingId = id
     const analysis = notes.suspendForResume(id)
     let started = false, timer: NodeJS.Timeout | undefined
     try {
       await Promise.race([
-        Promise.all([recordingFinished(id), transcriptFinished(id), callNames.finished(id), analysis.settled, audioWrites.get(id)]),
+        Promise.all([recordingFinished(id), transcriptFinished(id), callNames.finished(id), analysis.settled, audioWrites.get(id), savedTranscriptions.pause()]),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Previous recording is still finishing')), 30_000) }),
       ])
       clearTimeout(timer)
@@ -1299,6 +1300,7 @@ app.whenReady().then(async () => {
       clearTimeout(timer)
       preparingAudio = undefined
       resumingId = null; analysis.release(!started)
+      if (!started) void savedTranscriptions.pump()
     }
   })
   const waitsForMeeting = () => smallMac && !!activeMeeting()
