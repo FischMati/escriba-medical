@@ -8,6 +8,7 @@
 //!
 //! El código es de un solo uso y nunca viaja al relay; el relay solo ve `invite_id`.
 
+use data_encoding::HEXLOWER;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -38,10 +39,10 @@ impl InviteSecrets {
         let id = root.derive(b"invite-id");
         let del = root.derive(b"delete-token");
         Ok(InviteSecrets {
-            invite_id: hex(&id.expose()[..16]),
+            invite_id: HEXLOWER.encode(&id.expose()[..16]),
             offer_key: root.derive(b"offer-key"),
             proof_key: root.derive(b"proof-key"),
-            delete_token: hex(&del.expose()[..]),
+            delete_token: HEXLOWER.encode(del.expose()),
             code,
         })
     }
@@ -79,13 +80,9 @@ pub struct InviteOffer {
     pub created_at: i64,
 }
 
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// SHA-256 del token de borrado (lo único que guarda el relay).
 pub fn delete_token_hash(token: &str) -> String {
-    hex(&crypto::sha256(&[token.as_bytes()]))
+    HEXLOWER.encode(&crypto::sha256(&[token.as_bytes()]))
 }
 
 #[cfg(test)]

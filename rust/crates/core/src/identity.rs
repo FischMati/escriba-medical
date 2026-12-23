@@ -1,6 +1,7 @@
 //! Identidad de un dispositivo: Ed25519 (firmas) + X-Wing (KEM híbrido poscuántico
 //! X25519 + ML-KEM-768) para recibir sobres cifrados.
 
+use data_encoding::HEXLOWER;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use hpke::{Deserializable, Kem as _, Serializable, kem::XWing};
 use serde::{Deserialize, Serialize};
@@ -48,8 +49,7 @@ pub fn verify_with(sign_pk: &[u8; 32], msg: &[u8], sig: &[u8]) -> Result<()> {
 }
 
 pub fn mailbox_id_for(sign_pk: &[u8; 32]) -> String {
-    let h = crypto::sha256(&[b"escriba/v1/mailbox", sign_pk]);
-    h[..16].iter().map(|b| format!("{b:02x}")).collect()
+    HEXLOWER.encode(&crypto::sha256(&[b"escriba/v1/mailbox", sign_pk])[..16])
 }
 
 /// Identidad completa (con secretos). Las claves se borran de memoria al soltarse.
