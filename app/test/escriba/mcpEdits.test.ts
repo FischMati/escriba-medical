@@ -5,7 +5,7 @@ import { protectedDocument } from '../../src/escriba/protectedReading'
 function fixture(): EditSnapshot {
   const rows: EditSnapshot['rows'] = [{ localId: 9, seq: 41, startMs: 12, endMs: 500, hidden: false,
     text: '👋 Hola, Ana. Hola, 💡', speaker: 'Ana / Raúl', track: 'them', turns: [[0, 'Raúl'], [13, 'Ana']] }]
-  return { ...protectedDocument(rows)!, rows, title: 'Ensayo', shared: true, mine: true }
+  return { ...protectedDocument(rows, [], { title: 'Ensayo', summary: null })!, rows, title: 'Ensayo', shared: true, mine: true }
 }
 
 describe('propuestas de cambios protegidos', () => {
