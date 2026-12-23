@@ -19,7 +19,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::{
     Error, Result, codes,
@@ -690,16 +690,10 @@ impl UnlockedVault {
         self.save_meeting(&meeting)?;
 
         for c in &added {
-            let mut key_copy = key.expose().to_vec();
-            let r = self.queue(
-                c,
-                Body::MeetingShare {
-                    meeting: shared_view(&meeting),
-                    meeting_key: key_copy.clone(),
-                },
-            );
-            key_copy.zeroize();
-            r?;
+            self.queue(c, Body::MeetingShare {
+                meeting: shared_view(&meeting),
+                meeting_key: key.expose().to_vec(),
+            })?;
             self.queue_segments(c, meeting_id, &segs, &call_names)?;
             if !notes.hidden.is_empty() {
                 self.queue_meeting_update(c, &meeting)?;
@@ -1320,7 +1314,7 @@ impl UnlockedVault {
                 }
                 Ok(Incoming::DeliveryConfirmed)
             }
-            Body::MeetingShare { meeting, meeting_key } => self.receive_meeting(&contact, meeting, meeting_key),
+            Body::MeetingShare { meeting, meeting_key } => self.receive_meeting(&contact, meeting, meeting_key.into()),
             Body::RequestPendingSplits { include_call_names, include_speakers } => {
                 self.resend_pending_splits(&contact)?;
                 self.retry_split_requests(now_ms(), Some(contact.id))?;
@@ -1488,18 +1482,14 @@ impl UnlockedVault {
         Ok(Incoming::ContactNameChanged)
     }
 
-    fn receive_meeting(&self, contact: &Contact, meeting: SharedMeeting, mut meeting_key: Vec<u8>) -> Result<Incoming> {
+    fn receive_meeting(&self, contact: &Contact, meeting: SharedMeeting, meeting_key: Zeroizing<Vec<u8>>) -> Result<Incoming> {
         if self.is_deleted(&meeting.id)? {
-            meeting_key.zeroize();
             return Err(Error::Forbidden("sesión borrada en este equipo"));
         }
         if self.get::<Meeting>("meeting", &meeting.id.to_string())?.is_some() {
-            meeting_key.zeroize();
             return Ok(Incoming::MeetingUpdated { meeting_id: meeting.id });
         }
-        let key = SecretKey::from_slice(&meeting_key);
-        meeting_key.zeroize();
-        self.store_meeting_key(&meeting.id, &key?)?;
+        self.store_meeting_key(&meeting.id, &SecretKey::from_slice(&meeting_key)?)?;
         self.save_meeting(&Meeting {
             id: meeting.id,
             title: clean_name(&meeting.title),
