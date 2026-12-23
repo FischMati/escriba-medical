@@ -63,13 +63,18 @@ export function createSavedTranscriptions(d: {
             catch(error){ draftFailed=true; throw error }
             d.draft?.(id)
           } : undefined
-          const complete=await d.transcribe(id,tracks,{signal:job.abort.signal,fromMs,...(language?{language}:{}),...(save?{save}:{})})
+          let complete=false,heard=current.language
+          try { complete=await d.transcribe(id,tracks,{signal:job.abort.signal,fromMs,...(language?{language}:{}),...(save?{save}:{})}) }
+          finally {
+            // The engine saves the language it heard even when it stops early: that is the draft's, not the transcript's still in place.
+            if(meeting.transcriptionAgain){heard=d.store.meeting(id)?.language??null;d.store.updateMeeting(id,{language:current.language})}
+          }
           if(draftFailed || job.recognitionFailed)throw new Error('Incomplete draft write')
           if(!d.store.meeting(id)||d.store.meeting(id)?.trashedAt!=null)continue
           if(job.abort.signal.aborted){if(job.stopped)stopped(id);else set(id,d.recording()?'waiting-recording':'queued');continue}
           if(!complete)throw new Error('Saved transcription incomplete')
           if(meeting.transcriptionAgain&&!d.store.transcriptionDraft(id).some(line=>!line.hidden&&line.text.trim())){d.store.cancelTranscriptionReplacement(id);d.changed(id);continue}
-          if(meeting.transcriptionAgain)d.store.commitTranscriptionDraft(id)
+          if(meeting.transcriptionAgain){d.store.commitTranscriptionDraft(id);d.store.updateMeeting(id,{language:heard})}
           else d.store.updateMeeting(id,{transcriptionPending:false,transcriptionDeferred:false,transcriptionState:'done'})
           d.store.clearRecordingSpeakers(id)
           d.changed(id,!!meeting.transcriptionAgain)

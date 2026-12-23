@@ -109,6 +109,47 @@ it.each([
   expect(store.segments(id).map(s => [s.startMs, s.speaker])).toEqual([[900, 'Paula'], [4000, heard], [6900, 'Lucía'], [13_000, heard]])
 })
 
+it('keeps the language of the transcript in place until another one replaces it', async () => {
+  const id = note().id
+  store.addSegments([line(id, 0, 300, 'Original')])
+  store.updateMeeting(id, { language: 'spanish' })
+  // like the engine, which saves the language it heard however its reading ends
+  const read = (end: (options: any) => Promise<boolean>) => transcribe.mockImplementationOnce(async (_id, _tracks, options) => {
+    try { return await end(options) }
+    finally { store.updateMeeting(id, { language: 'portuguese' }) }
+  })
+  const settle = async (state: string) => {
+    await vi.waitFor(() => { expect(jobs.owns(id)).toBe(false); expect(store.meeting(id)?.transcriptionState).toBe(state) })
+    // nor did the screen get to see the other language
+    return store.meeting(id)?.language
+  }
+  const seen = new Set<unknown>()
+  changed.mockImplementation(() => { seen.add(store.meeting(id)?.language) })
+
+  read(options => new Promise(resolve => { options.save([line(id, 0, 100, 'Draft')]); options.signal.addEventListener('abort', () => resolve(false), { once: true }) }))
+  await jobs.start(id, true)
+  await vi.waitFor(() => expect(store.transcriptionDraft(id)).toHaveLength(1))
+  jobs.stop(id)
+  expect(await settle('done')).toBe('spanish')
+
+  read(async () => true)
+  await jobs.start(id, true)
+  expect(await settle('done')).toBe('spanish')
+
+  read(async () => false)
+  await jobs.start(id, true)
+  expect(await settle('error')).toBe('spanish')
+
+  read(async () => { throw new Error('engine') })
+  await jobs.start(id, true)
+  expect(await settle('error')).toBe('spanish')
+  expect([...seen]).toEqual(['spanish'])
+
+  read(async options => { options.save([line(id, 0, 300, 'Replaced')]); return true })
+  await jobs.start(id, true)
+  expect(await settle('done')).toBe('portuguese')
+})
+
 it('rewrites the notes of a phone recording once its transcript is replaced, then never again over them',async()=>{
  const id=note().id;store.addSegments([line(id,0,300,'Phone line')]);store.setNotes(id,{enhanced:'Phone draft'});store.updateMeeting(id,{sourceId:`phone-draft:${id}`})
  transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{options.save([line(id,0,300,'Computer line')]);return true})
