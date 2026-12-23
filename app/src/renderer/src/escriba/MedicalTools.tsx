@@ -52,12 +52,16 @@ export function Messages({ error, notice }: { error: string; notice?: string }) 
   </>
 }
 
+function pendingLabel(sync: EscribaSyncStatus | null) {
+  if (!sync || sync.disabled) return ''
+  if (sync.error) return 'Sin conexión'
+  return sync.pending ? sync.pending + ' pendientes' : ''
+}
+
 export function ContactsLink({ active, navigate }: { active: boolean; navigate: (route: string) => void }) {
   const tools = useContext(MedicalContext)
   if (!tools) return null
-  const { sync } = tools
-  const label =
-    !sync || sync.disabled ? '' : sync.error ? 'Sin conexión' : sync.pending ? sync.pending + ' pendientes' : ''
+  const label = pendingLabel(tools.sync)
   return (
     <button
       className="workspace-nav"

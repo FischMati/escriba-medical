@@ -122,38 +122,48 @@ export function AgentDialog({ id, onClose }: { id: string; onClose: () => void }
   const { status, error, busy, run } = useAccess(id)
   const [editing, setEditing] = useState(false)
   const [otherNames, setOtherNames] = useState<string[]>([])
+  function content() {
+    if (!status && !error) return <p>Preparando la sesión…</p>
+    if (!status?.installed) return <>
+      <p>Antigravity podrá leer el título, el resumen y la transcripción completa cuando autorices la sesión. Instalar el conector mantiene tus sesiones privadas.</p>
+      <button disabled={busy} className="escriba-btn escriba-btn-primary" onClick={() => void run('install')}>Instalar en Antigravity</button>
+    </>
+    if (!status.available) return <p>Elegí una sesión terminada que tenga una transcripción.</p>
+    if (!status.text) return <ConfirmVoices id={id} suggestions={status.suggestions} otherNames={otherNames} setOtherNames={setOtherNames}
+      preview={revision => run('preview', undefined, { revision, otherNames })} />
+    let access = 'El acceso termina cuando bloqueás la bóveda o lo quitás.'
+    if (status.allowed) access = 'Acceso activo. Si bloqueás la bóveda o quitás el acceso, Antigravity ya no podrá volver a leer esta sesión.'
+    else if (status.sharing) access = 'Si autorizás esta sesión, Antigravity pierde el acceso a la anterior.'
+    const allowLabel = editing ? 'Permitir lectura y propuestas' : 'Permitir lectura'
+    return <>
+      <p>Solo se ocultan los nombres que identificaste. Revisá si quedó algún nombre o apodo en el título, el resumen o la transcripción.</p>
+      <div>
+        <h3>Lo que puede leer Antigravity</h3>
+        <div tabIndex={0} data-testid="medical-agent-preview" className="medical-mcp-preview">{status.text}</div>
+      </div>
+      <p className="escriba-muted">El audio y «Mis notas» quedan fuera. Antigravity puede enviar el texto a su proveedor y conservarlo.</p>
+      {!status.allowed ? <div>
+        <label className="escriba-row">
+          <input type="checkbox" checked={editing} disabled={busy} onChange={event => setEditing(event.target.checked)} />
+          Permitir que Antigravity proponga cambios de voces y texto
+        </label>
+        <p className="escriba-muted">Vas a revisar cada propuesta acá antes de guardarla y sincronizarla. Solo quien grabó puede corregir el texto.</p>
+      </div> : status.editable && <p>Podés revisar y aprobar propuestas de Antigravity en Escriba.</p>}
+      <p role="status">{access}</p>
+      <div className="escriba-row between">
+        {status.allowed ? <button className="escriba-btn escriba-btn-ghost" onClick={onClose}>Cerrar</button> :
+          <button className="escriba-btn escriba-btn-ghost" disabled={busy} onClick={() => void run('status')}>Revisar nombres</button>}
+        <button disabled={busy} className="escriba-btn escriba-btn-primary" data-testid="medical-grant"
+          onClick={() => status.allowed ? void run('revoke') : void run('allow', status.text!, { ...status.review!, edit: editing })}>
+          {status.allowed ? 'Quitar acceso' : allowLabel}
+        </button>
+      </div>
+    </>
+  }
+
   return (
     <MedicalDialog title="Compartir con Antigravity" testId="medical-agent-dialog" onClose={onClose}>
-      {!status && !error ? <p>Preparando la sesión…</p> : !status?.installed ? <>
-        <p>Antigravity podrá leer el título, el resumen y la transcripción completa cuando autorices la sesión. Instalar el conector mantiene tus sesiones privadas.</p>
-        <button disabled={busy} className="escriba-btn escriba-btn-primary" onClick={() => void run('install')}>Instalar en Antigravity</button>
-      </> : !status.available ? <p>Elegí una sesión terminada que tenga una transcripción.</p> : !status.text ?
-        <ConfirmVoices id={id} suggestions={status.suggestions} otherNames={otherNames} setOtherNames={setOtherNames}
-          preview={revision => run('preview', undefined, { revision, otherNames })} /> : <>
-        <p>Solo se ocultan los nombres que identificaste. Revisá si quedó algún nombre o apodo en el título, el resumen o la transcripción.</p>
-        <div>
-          <h3>Lo que puede leer Antigravity</h3>
-          <div tabIndex={0} data-testid="medical-agent-preview" className="medical-mcp-preview">{status.text}</div>
-        </div>
-        <p className="escriba-muted">El audio y «Mis notas» quedan fuera. Antigravity puede enviar el texto a su proveedor y conservarlo.</p>
-        {!status.allowed ? <div>
-          <label className="escriba-row">
-            <input type="checkbox" checked={editing} disabled={busy} onChange={event => setEditing(event.target.checked)} />
-            Permitir que Antigravity proponga cambios de voces y texto
-          </label>
-          <p className="escriba-muted">Vas a revisar cada propuesta acá antes de guardarla y sincronizarla. Solo quien grabó puede corregir el texto.</p>
-        </div> : status.editable && <p>Podés revisar y aprobar propuestas de Antigravity en Escriba.</p>}
-        <p role="status">{status.allowed ? 'Acceso activo. Si bloqueás la bóveda o quitás el acceso, Antigravity ya no podrá volver a leer esta sesión.' : status.sharing
-          ? 'Si autorizás esta sesión, Antigravity pierde el acceso a la anterior.' : 'El acceso termina cuando bloqueás la bóveda o lo quitás.'}</p>
-        <div className="escriba-row between">
-          {status.allowed ? <button className="escriba-btn escriba-btn-ghost" onClick={onClose}>Cerrar</button> :
-            <button className="escriba-btn escriba-btn-ghost" disabled={busy} onClick={() => void run('status')}>Revisar nombres</button>}
-          <button disabled={busy} className="escriba-btn escriba-btn-primary" data-testid="medical-grant"
-            onClick={() => status.allowed ? void run('revoke') : void run('allow', status.text!, { ...status.review!, edit: editing })}>
-            {status.allowed ? 'Quitar acceso' : editing ? 'Permitir lectura y propuestas' : 'Permitir lectura'}
-          </button>
-        </div>
-      </>}
+      {content()}
       {error && <p role="alert" className="escriba-error-inline">{error}</p>}
     </MedicalDialog>
   )

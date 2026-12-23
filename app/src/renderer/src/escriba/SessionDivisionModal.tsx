@@ -14,6 +14,12 @@ function fmtTs(ms: number): string {
     : `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
 }
 
+function pendingCut(status: string) {
+  if (status === 'unavailable') return 'No se pudo aplicar el corte. Elegí otro punto.'
+  if (status === 'recording') return 'El corte espera a que termine la grabación.'
+  return 'El corte se aplicará cuando sincronice quien grabó la sesión.'
+}
+
 export function SessionDivisionModal({
   meetingId,
   initialSeq,
@@ -46,6 +52,7 @@ export function SessionDivisionModal({
     void load()
   }, [load])
 
+  const confirmLabel = info?.mine ? 'Confirmar división' : 'Solicitar división'
   const selected = info?.segments.find(row => selectedSeq !== null && row.boundary === selectedSeq)
   useEffect(() => {
     if (initialSeq != null && selected?.boundary === initialSeq) {
@@ -77,21 +84,13 @@ export function SessionDivisionModal({
         {info?.mine && info.summaryStays && ' El resumen también, tal como está: revisá si habla de las dos.'}
         {!!info?.participants.length && ' El corte se aplica en los dos equipos al sincronizar.'}</p>
 
-      {info?.pendingSplitRequest && (
-        <div className="escriba-notice" role="status">
-          {info.pendingSplitRequest.status === 'unavailable' ? 'No se pudo aplicar el corte. Elegí otro punto.'
-            : info.pendingSplitRequest.status === 'recording' ? 'El corte espera a que termine la grabación.'
-              : 'El corte se aplicará cuando sincronice quien grabó la sesión.'}
-        </div>
-      )}
+      {info?.pendingSplitRequest && <div className="escriba-notice" role="status">{pendingCut(info.pendingSplitRequest.status)}</div>}
 
       <Messages error={error} notice={requested ? 'Solicitud de división enviada. Se aplicará cuando ambos equipos sincronicen.' : ''} />
 
-      {!info ? (
-        !error && <p className="escriba-muted">Cargando transcripción…</p>
-      ) : info.segments.length < 2 ? (
-        <p className="escriba-muted">Se necesitan dos fragmentos de transcripción para dividir la sesión.</p>
-      ) : (
+      {!info && !error && <p className="escriba-muted">Cargando transcripción…</p>}
+      {info && info.segments.length < 2 && <p className="escriba-muted">Se necesitan dos fragmentos de transcripción para dividir la sesión.</p>}
+      {info && info.segments.length > 1 && (
         <div className="escriba-stack" style={{ maxHeight: '46vh', overflowY: 'auto' }}>
           {info.segments.map(seg => {
             const gap = seg.pauseMs
@@ -170,7 +169,7 @@ export function SessionDivisionModal({
               disabled={busy}
               onClick={() => void confirmSplit(selected.boundary!)}
             >
-              {busy ? 'Dividiendo…' : info?.mine ? 'Confirmar división' : 'Solicitar división'}
+              {busy ? 'Dividiendo…' : confirmLabel}
             </button>
           </div>
         </div>

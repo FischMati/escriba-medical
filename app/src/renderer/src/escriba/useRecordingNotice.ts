@@ -3,12 +3,16 @@ import { t } from '../../../shared/i18n'
 import type { WidgetView } from '../../../shared/types'
 import { toasts } from '../components/TrashToast'
 
+function micWarning(view: WidgetView | null | undefined) {
+  if (view?.micState === 'unconfirmed') return t('Mic mute couldn’t be confirmed.')
+  if (view?.micState === 'still-off') return t('Mic is still off.')
+}
+
 /** The active note has an inline warning. Keep it reachable while browsing the rest of Medical. */
 export function useRecordingNotice(view: WidgetView | null | undefined, route: string) {
   const target = view && `/note/${view.meetingId}`
   const away = target !== route
-  const warning = view?.note?.text ?? (view?.micState === 'unconfirmed' ? t('Mic mute couldn’t be confirmed.')
-    : view?.micState === 'still-off' ? t('Mic is still off.') : undefined)
+  const warning = view?.note?.text ?? micWarning(view)
   const temporary = view?.note?.tone === 'hiccup'
   useEffect(() => {
     if (!away || !target || !warning) return

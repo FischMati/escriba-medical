@@ -90,7 +90,9 @@ export function IncomingLive({ id, shortcut }: { id: string; shortcut?: boolean 
   const { session, contacts } = useSession(id, 'receiving')
   const sync = useContext(MedicalContext)?.sync
   const name = contacts.find(c => session?.contacts.includes(c.id))?.displayName
-  const label = syncOff(sync) ? 'Sincronización desactivada' : sync?.error ? 'Sin conexión' : 'En vivo'
+  let label = 'En vivo'
+  if (syncOff(sync)) label = 'Sincronización desactivada'
+  else if (sync?.error) label = 'Sin conexión'
   return <span className="medical-live-label" data-testid={shortcut ? undefined : 'incoming-live'}>
     {!shortcut && <Circle size={6} fill="currentColor" />}{label}{name ? ' · ' + name : ''}
   </span>
@@ -118,6 +120,31 @@ function linkLabel(session: SharedSession | null, names: string, recording: bool
   return recording && !session.deferred ? 'Compartir en vivo' : 'Solo para mí'
 }
 
+function contactsTitle(session: SharedSession, recording: boolean) {
+  if (session.live) return 'Transcripción en vivo'
+  return session.planned || recording ? 'Envío al terminar la transcripción' : 'Contactos de esta sesión'
+}
+
+function connection(sync: Sync) {
+  if (sync?.disabled) return 'Sincronización desactivada'
+  if (sync?.error) return 'Sin conexión'
+  if (sync?.pending) return 'Envíos pendientes'
+  return sync?.online ? 'Conectado al servidor' : 'Conectando…'
+}
+
+/** Cómo se comparte según el momento de la sesión: el botón, el envío y el aviso de que salió bien. */
+function sharing(id: string, live: boolean, recording: boolean) {
+  if (live) return {
+    label: 'Compartir en vivo', done: 'Ahora compartís en vivo.', send: (contact: string) => window.escriba.session.live(id, [contact]),
+  }
+  if (recording) return {
+    label: 'Enviar al terminar', done: 'Se enviará cuando esté lista la transcripción.', send: (contact: string) => window.escriba.session.plan(id, contact),
+  }
+  return {
+    label: 'Compartir sesión', done: 'Sesión compartida.', send: (contact: string) => window.escriba.contacts.shareMeeting(id, [contact]),
+  }
+}
+
 export function SessionLink({ id, state }: { id: string; state: string }) {
   const medical = useContext(MedicalContext)
   const sync = medical?.sync
@@ -127,9 +154,10 @@ export function SessionLink({ id, state }: { id: string; state: string }) {
   const live = !!session?.live && !sync?.error && !syncOff(sync) && !waitsForContact(session, sync)
   const label = error ? 'Revisar conexión' : linkLabel(session, names, state === 'recording', sync)
   const pending = session?.titlePending || sync?.disabled || sync?.error || sync?.pending
+  const Audience = ids.length ? Users : Lock
   return <><button className="note-chip medical-session-link" data-testid="session-sync" data-live={live} title={label} aria-haspopup="dialog"
     onClick={() => medical?.open({ kind: 'session', id })}>
-    {live ? <AudioLines size={14} /> : ids.length ? <Users size={14} /> : <Lock size={14} />}
+    {live ? <AudioLines size={14} /> : <Audience size={14} />}
     <span>{label}</span>
     {ids.length > 0 && !!pending && <span className="medical-status" aria-label="Revisar sincronización" />}
   </button>
@@ -161,6 +189,7 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
   const current = contacts.filter(c => linked.includes(c.id) || session?.planned === c.id)
   const candidates = contacts.filter(c => !linked.includes(c.id))
   const target = candidates.find(c => c.id === selected)
+  const share = sharing(id, live, recording)
   const run = (action: () => Promise<unknown>, message: string) => act(async () => {
     await action()
     setNotice(message)
@@ -175,7 +204,7 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
       {session.inactive && <p role="status">Hace al menos cinco minutos que no llega texto. Si la otra persona sigue grabando, las frases nuevas aparecerán acá.</p>}
       {session.partial && !recording && <p role="status">La grabación se interrumpió o faltó transcribir una parte. Guardamos las frases que llegaron.</p>}
       {!!(linked.length || session.planned) && <div className="medical-choice">
-        <h3>{session.live ? 'Transcripción en vivo' : session.planned || recording ? 'Envío al terminar la transcripción' : 'Contactos de esta sesión'}</h3>
+        <h3>{contactsTitle(session, recording)}</h3>
         {current.map(c => <div key={c.id} className="directory-line">
           <ContactSummary contact={c} />
         </div>)}
@@ -205,8 +234,7 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
         </>}
         {session.titlePending && <p className="escriba-muted">El título espera confirmación del equipo que grabó. Ambos necesitan la versión 0.2.5 o posterior.</p>}
         <div className="escriba-row between">
-          <span className="escriba-muted">{sync?.disabled ? 'Sincronización desactivada' : sync?.error ? 'Sin conexión'
-            : sync?.pending ? 'Envíos pendientes' : sync?.online ? 'Conectado al servidor' : 'Conectando…'}</span>
+          <span className="escriba-muted">{connection(sync)}</span>
           <button className="escriba-btn escriba-btn-ghost escriba-btn-sm" disabled={busy || sync?.disabled}
             onClick={() => void run(() => window.escriba.sync.now(), '')}>Sincronizar ahora</button>
         </div>
@@ -225,12 +253,8 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
                   <p>{scope}</p>
                   {disabled && <p>El envío quedará pendiente hasta que actives la sincronización.</p>}
                 </div>}
-              <button className="escriba-btn escriba-btn-primary" data-testid="session-confirm" disabled={busy} onClick={() =>
-                void run(() => live ? window.escriba.session.live(id, [target.id])
-                  : recording ? window.escriba.session.plan(id, target.id) : window.escriba.contacts.shareMeeting(id, [target.id]),
-                  live ? 'Ahora compartís en vivo.' : recording ? 'Se enviará cuando esté lista la transcripción.' : 'Sesión compartida.')}>
-                {live ? 'Compartir en vivo' : recording ? 'Enviar al terminar' : 'Compartir sesión'}
-              </button>
+              <button className="escriba-btn escriba-btn-primary" data-testid="session-confirm" disabled={busy}
+                onClick={() => void run(() => share.send(target.id), share.done)}>{share.label}</button>
             </>}
           </div>
         </details>}
@@ -297,7 +321,7 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
   const pending = rows.filter(r => needsVoiceName(r.label))
   const estimated = rows.filter(r => r.estimated)
   const names = voiceList.filter(v => !needsVoiceName(v.label)).map(v => v.label)
-  const turns = mode === 'pending' ? pending : mode === 'estimated' ? estimated : rows
+  const turns = { pending, estimated, all: rows, groups: rows }[mode]
   const changedNames = Object.fromEntries(Object.entries(draft).filter(([k,v]) => v.trim() && v.trim() !== k))
   const different = Object.fromEntries(Object.entries(edits).filter(([,v]) => v.trim()))
   const count = Object.keys(mode === 'groups' ? changedNames : different).length

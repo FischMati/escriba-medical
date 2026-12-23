@@ -2,13 +2,19 @@ import { useCallback, useContext, useEffect, useState } from 'react'
 import { ChevronRight, Mic, Plus, Users } from '../components/Icons'
 import { cleanError, MedicalContext, Messages, useAction } from './MedicalTools'
 import { ContactSummary, useSessionStart } from './SessionStart'
-import type { EscribaContact, EscribaInvite } from '../../../escriba/preload'
+import type { EscribaContact, EscribaInvite, EscribaSyncStatus } from '../../../escriba/preload'
 
 type Flow =
   | { step: 'choice' }
   | { step: 'join' }
   | { step: 'code'; code: string }
   | { step: 'requested'; contact: EscribaContact }
+
+function syncLabel(sync?: EscribaSyncStatus | null) {
+  if (sync?.disabled) return 'Desactivada'
+  if (sync?.error) return 'Revisar sincronización'
+  return sync?.online ? 'Conectada' : 'En espera'
+}
 
 export function ContactsPage() {
   const syncStatus = useContext(MedicalContext)?.sync
@@ -301,13 +307,7 @@ export function ContactsPage() {
             <summary>
               Sincronización cifrada
               <span>
-                {syncStatus?.disabled
-                  ? 'Desactivada'
-                  : syncStatus?.error
-                    ? 'Revisar sincronización'
-                    : syncStatus?.online
-                      ? 'Conectada'
-                      : 'En espera'}
+                {syncLabel(syncStatus)}
                 {syncStatus?.pending ? ` · ${syncStatus.pending} pendientes` : ''}
               </span>
             </summary>
