@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { McpAction, McpProposal, McpReview, McpStatus, EscribaApi } from '../../../escriba/preload'
 import { needsVoiceName } from '../../../escriba/voiceLabels'
 import { VoiceFields } from './SessionDialog'
@@ -10,7 +10,7 @@ function useAccess(id?: string) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const latest = useRef(0)
-  const run = useCallback(async (action: McpAction, reviewed?: string, review?: McpReview) => {
+  async function run(action: McpAction, reviewed?: string, review?: McpReview) {
     const request = ++latest.current
     setBusy(true)
     setError('')
@@ -21,13 +21,13 @@ function useAccess(id?: string) {
     }
     catch { if (request === latest.current) setError(action === 'allow' ? 'La sesión cambió. Volvé a abrir la vista previa.' : 'No se pudo conectar. Revisá mcp_config.json en Antigravity.') }
     finally { if (request === latest.current) setBusy(false) }
-  }, [id])
+  }
   useEffect(() => {
     const refresh = () => { void run('status') }
     refresh()
     window.addEventListener('medical:proposal-decided', refresh)
     return () => window.removeEventListener('medical:proposal-decided', refresh)
-  }, [run])
+  }, [id])
   return { status, error, busy, run }
 }
 

@@ -1,7 +1,7 @@
 import { dismissPause, pauseLength } from './SessionPause'
 import { MedicalDialog } from './MedicalDialog'
 import { cleanError, Messages, SmallButton, useAction } from './MedicalTools'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { EscribaDivisionInfo } from '../../../escriba/preload'
 import { clock } from '../../../shared/transcript'
 
@@ -28,7 +28,7 @@ export function SessionDivisionModal({
   const { busy, error, setError, run } = useAction()
   const [requested, setRequested] = useState(false)
 
-  const load = useCallback(async () => {
+  async function load() {
     try {
       const data = await window.escriba.division.info(meetingId)
       setInfo(data)
@@ -38,11 +38,11 @@ export function SessionDivisionModal({
     } catch (err) {
       setError(cleanError(err))
     }
-  }, [meetingId, initialSeq])
+  }
 
   useEffect(() => {
     void load()
-  }, [load])
+  }, [meetingId, initialSeq])
 
   const confirmLabel = info?.mine ? 'Confirmar división' : 'Solicitar división'
   const selected = info?.segments.find(row => selectedSeq !== null && row.boundary === selectedSeq)

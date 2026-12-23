@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { ChevronRight, Mic, Plus, Users } from '../components/Icons'
 import { cleanError, Field, MedicalContext, Messages, SmallButton, useAction } from './MedicalTools'
 import { ContactSummary, useSessionStart } from './SessionStart'
@@ -31,7 +31,7 @@ export function ContactsPage() {
   const { busy, error, setError, notice, setNotice, run: act } = useAction()
   const [copied, setCopied] = useState(false)
 
-  const load = useCallback(async () => {
+  async function load() {
     try {
       // Primero los ajustes: si un contacto no se puede leer, igual se ve lo que quedó guardado.
       setSettings(await window.escriba.sync.settings())
@@ -41,12 +41,12 @@ export function ContactsPage() {
     } catch (err) {
       setError(cleanError(err))
     }
-  }, [])
+  }
 
   useEffect(() => {
     void load()
     return window.escriba.sync.onChanged(() => void load())
-  }, [load])
+  }, [])
 
   const run = (action: () => Promise<unknown>) => act(async () => {
     await action()

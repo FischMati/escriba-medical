@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { needsVoiceName } from '../../../escriba/voiceLabels'
 import type { Meeting } from '../../../shared/types'
 import type { EscribaContact, EscribaSyncStatus, ReviewTurn, SharedSession } from '../../../escriba/preload'
@@ -13,7 +13,6 @@ function useSession(id: string, state?: string) {
   const [contacts, setContacts] = useState<EscribaContact[]>([])
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
-  const refresh = useCallback(() => setVersion(i => i + 1), [])
   useEffect(() => {
     let active = true
     void Promise.all([window.escriba.session.details(id), window.escriba.contacts.list()]).then(([s, c]) => {
@@ -25,13 +24,14 @@ function useSession(id: string, state?: string) {
     return () => { active = false }
   }, [id, state, version])
   useEffect(() => {
+    const refresh = () => setVersion(i => i + 1)
     const off = window.escriba.sync.onChanged(events => {
       if (events.some(ev => ev.kind !== 'segments')) refresh()
     })
     const onMeeting = state === 'recording' || state === 'receiving' ? () => {} : window.yogurt.meetings.onChange(refresh)
     window.addEventListener('medical:session', refresh)
     return () => { off(); onMeeting(); window.removeEventListener('medical:session', refresh) }
-  }, [refresh, state])
+  }, [state])
   return { session, contacts, error }
 }
 
