@@ -117,17 +117,7 @@ export function EscribaShell({ children }: { children: ReactNode }) {
       {choice && <StartDialog choice={choice} finish={finish} />}
       {panel?.kind === 'session' && <SessionDialog id={panel.id} voices={panel.voices} close={close} />}
       {panel?.kind === 'antigravity' && <AgentDialog id={panel.id} onClose={close} />}
-      {panel?.kind === 'division' && (
-        <SessionDivisionModal
-          meetingId={panel.id}
-          initialSeq={panel.seq}
-          onClose={close}
-          onSplitDone={(childId) => {
-            close()
-            window.yogurt.nav.go(`/note/${childId}`)
-          }}
-        />
-      )}
+      {panel?.kind === 'division' && <SessionDivisionModal meetingId={panel.id} initialSeq={panel.seq} onClose={close} />}
       {panel?.kind === 'license' && <LicenseAndVaultModal license={license} onClose={close} onLicenseChange={setLicense} />}
     </MedicalContext.Provider>
   )

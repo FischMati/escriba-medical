@@ -18,12 +18,10 @@ export function SessionDivisionModal({
   meetingId,
   initialSeq,
   onClose,
-  onSplitDone,
 }: {
   meetingId: string
   initialSeq?: number
   onClose: () => void
-  onSplitDone: (childId: string) => void
 }) {
   const [info, setInfo] = useState<EscribaDivisionInfo | null>(null)
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null)
@@ -55,7 +53,12 @@ export function SessionDivisionModal({
   }, [initialSeq, selected])
 
   const confirmSplit = (seq: number) => run(async () => {
-    if (info?.mine) return onSplitDone(await window.escriba.division.split(meetingId, seq))
+    if (info?.mine) {
+      const childId = await window.escriba.division.split(meetingId, seq)
+      onClose()
+      window.yogurt.nav.go('/note/' + childId)
+      return
+    }
     await window.escriba.division.requestSplit(meetingId, seq)
     setRequested(true)
     setSelectedSeq(null)
