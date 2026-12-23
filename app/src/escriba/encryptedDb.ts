@@ -9,8 +9,8 @@ export type EncryptedDbExtras = {
   openSibling(siblingPath: string, opts?: { readOnly?: boolean }): DatabaseSync & EncryptedDbExtras
 }
 
-export function isEncryptedDb(db: unknown): db is DatabaseSync & EncryptedDbExtras {
-  return !!db && typeof db === 'object' && ENCRYPTED_TAG in db
+export function isEncryptedDb(db: DatabaseSync): db is DatabaseSync & EncryptedDbExtras {
+  return ENCRYPTED_TAG in db
 }
 
 /**
@@ -36,9 +36,7 @@ export function wrapSqlCipherDb(native: NativeSqlCipherDb): DatabaseSync & Encry
           return native.allQuery(sql, params)
         },
         *iterate(...params: unknown[]) {
-          for (const row of native.allQuery(sql, params)) {
-            yield row
-          }
+          yield* native.allQuery(sql, params)
         },
       }
     },
@@ -58,14 +56,4 @@ export function wrapSqlCipherDb(native: NativeSqlCipherDb): DatabaseSync & Encry
 /** Abre `file` cifrado con la subclave SQLCipher derivada en Rust desde la bóveda abierta. */
 export function openVaultDatabase(file: string): DatabaseSync & EncryptedDbExtras {
   return wrapSqlCipherDb(loadEscribaBridge().openVaultStoreDb(file))
-}
-
-/** Abre `file` con una clave hex explícita (para tests unitarios y validación del adapter SQLCipher). */
-export function openSqlCipherDatabase(
-  file: string,
-  keyHex: string,
-  opts?: { readOnly?: boolean },
-): DatabaseSync & EncryptedDbExtras {
-  const bridge = loadEscribaBridge()
-  return wrapSqlCipherDb(new bridge.SqlCipherDb(file, keyHex, opts?.readOnly === true))
 }
