@@ -99,15 +99,15 @@ pub struct Segment {
 
 impl Segment {
     /// Bytes canónicos que se firman (incluye la sesión para que no se pueda mover).
-    pub fn signing_bytes(meeting_id: &Uuid, seq: u32, start_ms: u64, end_ms: u64, speaker: Option<&str>, text: &str) -> Vec<u8> {
+    pub fn signing_bytes(&self, meeting_id: &Uuid) -> Vec<u8> {
         serde_json::to_vec(&(
             "escriba/v1/segment",
             meeting_id,
-            seq,
-            start_ms,
-            end_ms,
-            speaker,
-            text,
+            self.seq,
+            self.start_ms,
+            self.end_ms,
+            &self.speaker,
+            &self.text,
         ))
         .expect("serializar tupla no falla")
     }
@@ -158,39 +158,32 @@ pub struct Summary {
 }
 
 impl Summary {
-    /// Los offsets de la interfaz están en UTF-16. Si se repite la hora, sólo
-    /// mantenemos la atribución cuando se reconoce la línea original completa.
+    /// Los offsets de la interfaz están en UTF-16.
     pub fn citations_after_edit(&self, text: &str) -> Option<Vec<NoteCitation>> {
-        let sources = self.citations.as_ref()?;
-        let mut kept = Vec::new();
-        for source in sources {
-            let mark = format!("[{}]", timestamp(source.start_ms));
-            let mut original = self.text.match_indices(&mark);
-            if original.next().is_none() { continue; }
-            let unique = original.next().is_none();
-            let Some((pos, _)) = self.text.match_indices(&mark)
-                .find(|(p, _)| self.text[..*p].encode_utf16().count() == source.offset) else { continue };
-            let start = self.text[..pos].rfind('\n').map_or(0, |p| p + 1);
-            let end = pos + self.text[pos..].find('\n').unwrap_or(self.text.len() - pos);
-            let line = &self.text[start..end];
-            let mut matches = text.match_indices(&mark);
-            let Some((new_first, _)) = matches.next() else { continue };
-            let new_pos = if unique && matches.next().is_none() {
-                new_first
-            } else {
-                if self.text.lines().filter(|s| *s == line).count() != 1 { continue; }
-                let mut lines = text.split_inclusive('\n').scan(0, |offset, s| {
-                    let at = *offset;
-                    *offset += s.len();
-                    Some((at, s.trim_end_matches('\n')))
-                }).filter(|(_, s)| *s == line);
-                let Some((at, _)) = lines.next() else { continue };
-                if lines.next().is_some() { continue; }
-                at + pos - start
-            };
-            kept.push(NoteCitation { offset: text[..new_pos].encode_utf16().count(), ..source.clone() });
+        let kept = self.citations.as_ref()?.iter().filter_map(|source| {
+            let pos = self.mark_after_edit(source, text)?;
+            Some(NoteCitation { offset: text[..pos].encode_utf16().count(), ..source.clone() })
+        });
+        Some(kept.collect())
+    }
+
+    /// Si se repite la hora, sólo mantenemos la atribución cuando se reconoce
+    /// la línea original completa.
+    fn mark_after_edit(&self, source: &NoteCitation, text: &str) -> Option<usize> {
+        let mark = format!("[{}]", timestamp(source.start_ms));
+        let (pos, _) = self.text.match_indices(&mark)
+            .find(|(p, _)| self.text[..*p].encode_utf16().count() == source.offset)?;
+        if self.text.matches(&mark).count() == 1 && text.matches(&mark).count() == 1 {
+            return text.find(&mark);
         }
-        Some(kept)
+        let start = self.text[..pos].rfind('\n').map_or(0, |p| p + 1);
+        let line = self.text[start..].split('\n').next()?;
+        let same = |s: &&str| *s == line;
+        if self.text.lines().filter(same).count() != 1 || text.split('\n').filter(same).count() != 1 {
+            return None;
+        }
+        let before: usize = text.split('\n').take_while(|s| *s != line).map(|s| s.len() + 1).sum();
+        Some(before + pos - start)
     }
 }
 
@@ -205,13 +198,10 @@ fn timestamp(ms: u64) -> String {
 }
 
 /// Pregunta al modelo guardada por la app anterior: solo se lee para borrarla con su sesión.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct ChatTurn {
     pub id: Uuid,
     pub meeting_id: Uuid,
-    pub question: String,
-    pub answer: String,
-    pub at: i64,
 }
 
 /// Invitación pendiente creada por este dispositivo.

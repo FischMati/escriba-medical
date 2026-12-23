@@ -1,6 +1,6 @@
 //! Un participante pide un límite. Sólo el autor mueve los segmentos y firma el
 //! certificado. La solicitud sobrevive al ACK del relay y al cierre de la app.
-use super::*;
+use super::{division_delivery::Delivery, *};
 use crate::division::{RequestStatus, SplitRequest, SplitRequestView};
 
 const OUTGOING: &str = "outgoing-split-request";
@@ -11,9 +11,8 @@ struct Outgoing {
     author: Uuid,
     request: SplitRequest,
     status: RequestStatus,
-    item: Uuid,
-    attempts: u8,
-    retry_at: i64,
+    #[serde(flatten)]
+    delivery: Delivery,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -72,14 +71,11 @@ impl UnlockedVault {
                     ))
                 };
             }
-            self.outbox_done(&p.item)?;
+            self.outbox_done(&p.delivery.item)?;
         }
         let segments = self.segments(source)?;
         let pair = division_storage::boundary(&segments, first)?;
-        meeting.division.verify_origins(source, &meeting.owner)?;
-        for s in pair {
-            verify_segment(&meeting, s)?;
-        }
+        verify_segments(&meeting, pair)?;
         let request = SplitRequest {
             id: Uuid::new_v4(),
             source: *source,
@@ -88,24 +84,8 @@ impl UnlockedVault {
             left_signature: pair[0].sig.clone(),
             right_signature: pair[1].sig.clone(),
         };
-        let item = self.queue_item(
-            &author,
-            Body::RequestMeetingSplit {
-                request: request.clone(),
-            },
-        )?;
-        self.put(
-            OUTGOING,
-            &key,
-            &Outgoing {
-                author: author.id,
-                request,
-                status: RequestStatus::Queued,
-                item,
-                attempts: 0,
-                retry_at: now_ms() + 60_000,
-            },
-        )?;
+        let delivery = self.deliver(&author, Body::RequestMeetingSplit { request: request.clone() })?;
+        self.put(OUTGOING, &key, &Outgoing { author: author.id, request, status: RequestStatus::Queued, delivery })?;
         tx.commit()?;
         Ok(())
     }
@@ -156,10 +136,7 @@ impl UnlockedVault {
         }) else {
             return reply(RequestStatus::Unavailable);
         };
-        source.division.verify_origins(&source.id, &source.owner)?;
-        for s in pair {
-            verify_segment(&source, s)?;
-        }
+        verify_segments(&source, pair)?;
         if source.status == MeetingStatus::Recording || self.local_captures.borrow().contains(&source.id) {
             let waiting = Waiting {
                 contact: contact.id,
@@ -218,7 +195,7 @@ impl UnlockedVault {
             && status != RequestStatus::Queued
         {
             if status == RequestStatus::Unavailable {
-                self.outbox_done(&p.item)?;
+                self.outbox_done(&p.delivery.item)?;
             }
             p.status = status;
             self.put(OUTGOING, &key, &p)?;
@@ -239,7 +216,7 @@ impl UnlockedVault {
             && p.author == author
             && p.request.prior_cuts == generation
         {
-            self.outbox_done(&p.item)?;
+            self.outbox_done(&p.delivery.item)?;
             if first == p.request.first {
                 self.delete(OUTGOING, &key)?;
             } else {
@@ -250,26 +227,14 @@ impl UnlockedVault {
         Ok(())
     }
 
-    pub(super) fn retry_split_requests(
-        &self,
-        now: i64,
-        immediately_for: Option<Uuid>,
-    ) -> Result<()> {
+    pub(super) fn retry_split_requests(&self, immediately_for: Option<Uuid>) -> Result<()> {
         for mut p in self.list::<Outgoing>(OUTGOING)? {
-            let due = immediately_for.map_or(now >= p.retry_at, |id| p.author == id);
+            let due = immediately_for.map_or(now_ms() >= p.delivery.retry_at, |id| p.author == id);
             if p.status == RequestStatus::Unavailable || !due {
                 continue;
             }
-            if !self.outbox_pending(&p.item)? {
-                p.item = self.queue_item(
-                    &self.contact(&p.author)?,
-                    Body::RequestMeetingSplit {
-                        request: p.request.clone(),
-                    },
-                )?;
-                p.attempts = p.attempts.saturating_add(1);
-            }
-            p.retry_at = division_delivery::next_retry(now, p.attempts);
+            let body = Body::RequestMeetingSplit { request: p.request.clone() };
+            self.redeliver(&self.contact(&p.author)?, body, &mut p.delivery)?;
             self.put(OUTGOING, &p.request.source.to_string(), &p)?;
         }
         Ok(())
@@ -279,7 +244,7 @@ impl UnlockedVault {
     pub(super) fn forget_split_requests(&self, matches: impl Fn(Uuid, Uuid) -> bool) -> Result<()> {
         for p in self.list::<Outgoing>(OUTGOING)? {
             if matches(p.author, p.request.source) {
-                self.outbox_done(&p.item)?;
+                self.outbox_done(&p.delivery.item)?;
                 self.delete(OUTGOING, &p.request.source.to_string())?;
             }
         }

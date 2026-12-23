@@ -147,25 +147,19 @@ impl UnlockedVault {
         let Some(last) = headers.last() else {
             return Ok(None);
         };
-        let total_bytes = usize::try_from(last.end().saturating_mul(2))
-            .map_err(|_| Error::Format("audio demasiado grande para exportar".into()))?;
-        let size = u32::try_from(total_bytes)
+        let size = u32::try_from(last.end().saturating_mul(2))
             .map_err(|_| Error::Format("audio demasiado grande para WAV".into()))?;
-        let mut wav = Zeroizing::new(vec![0u8; 44 + total_bytes]);
-        wav[0..4].copy_from_slice(b"RIFF");
-        wav[4..8].copy_from_slice(&(36u32.saturating_add(size)).to_le_bytes());
-        wav[8..24].copy_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-        wav[24..28].copy_from_slice(&AUDIO_RATE.to_le_bytes());
-        wav[28..32].copy_from_slice(&(AUDIO_RATE * 2).to_le_bytes());
-        wav[32..40].copy_from_slice(b"\x02\0\x10\0data");
-        wav[40..44].copy_from_slice(&size.to_le_bytes());
+        let mut wav = Zeroizing::new(Vec::with_capacity(44 + size as usize));
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&36u32.saturating_add(size).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        wav.extend_from_slice(&AUDIO_RATE.to_le_bytes());
+        wav.extend_from_slice(&(AUDIO_RATE * 2).to_le_bytes());
+        wav.extend_from_slice(b"\x02\0\x10\0data");
+        wav.extend_from_slice(&size.to_le_bytes());
         for (i, header) in headers.iter().enumerate() {
-            let pcm = self.read_pcm(id, &key, i as u32)?;
-            let dst_off = 44 + (header.start as usize) * 2;
-            let dst_end = dst_off + pcm.len();
-            if dst_end <= wav.len() {
-                wav[dst_off..dst_end].copy_from_slice(&pcm);
-            }
+            wav.resize(44 + header.start as usize * 2, 0);
+            wav.extend_from_slice(&self.read_pcm(id, &key, i as u32)?);
         }
         Ok(Some(wav))
     }
@@ -176,9 +170,6 @@ impl UnlockedVault {
         let headers = self.audio_headers(source, &source_key)?;
         let boundary = offset_ms.saturating_mul(FRAMES_PER_MS);
         let first = headers.partition_point(|h| h.end() <= boundary);
-        if first == headers.len() {
-            return Ok(());
-        }
         let child_key = self.audio_key(child)?;
         for (i, header) in headers[first..].iter().enumerate() {
             let index = (first + i) as u32;

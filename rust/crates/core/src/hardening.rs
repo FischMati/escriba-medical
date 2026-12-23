@@ -3,14 +3,21 @@
 
 /// Llamar al inicio de cualquier proceso que maneje datos clínicos (app y workers).
 pub fn harden_process() {
-    disable_core_dumps();
+    #[cfg(unix)]
+    unsafe {
+        let rl = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        libc::setrlimit(libc::RLIMIT_CORE, &rl);
+    }
     #[cfg(target_os = "linux")]
     unsafe {
         // Sin volcados y sin ptrace desde otros procesos del mismo usuario.
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
     }
+    // En builds de release, impide que un depurador se adjunte al proceso.
     #[cfg(all(target_os = "macos", not(debug_assertions)))]
-    deny_debugger_attach();
+    unsafe {
+        libc::ptrace(libc::PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0);
+    }
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::System::{
@@ -20,23 +27,6 @@ pub fn harden_process() {
         // Sin diálogos de error y sin el heap (claves, texto) en los reportes de Windows.
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
         WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP);
-    }
-}
-
-fn disable_core_dumps() {
-    #[cfg(unix)]
-    unsafe {
-        let rl = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        libc::setrlimit(libc::RLIMIT_CORE, &rl);
-    }
-}
-
-/// En builds de release, impide que un depurador se adjunte al proceso.
-#[cfg(all(target_os = "macos", not(debug_assertions)))]
-fn deny_debugger_attach() {
-    const PT_DENY_ATTACH: libc::c_int = 31;
-    unsafe {
-        libc::ptrace(PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0);
     }
 }
 

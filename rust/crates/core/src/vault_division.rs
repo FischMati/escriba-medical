@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     division::{Cut, DivisionState, Origin, SharedSplit},
-    speakers::{PROVISIONAL, SpeakerNotes, Turn, VoiceProfile, voice_aliases, voice_number},
+    speakers::{PROVISIONAL, SpeakerNotes, VoiceProfile, voice_aliases, voice_number},
 };
 
 /// Las dos líneas que separa `first`, si queda texto de los dos lados.
@@ -19,11 +19,8 @@ impl UnlockedVault {
         let tx = self.conn.unchecked_transaction()?;
         let mut m = self.meeting(id)?;
         let segments = self.segments(id)?;
-        let boundary = segments
-            .windows(2)
-            .find(|pair| pair[1].seq == seq)
-            .ok_or(Error::NotFound("límite de la transcripción"))?;
-        if m.division.pause_ms(&boundary[0], &boundary[1]) < LONG_PAUSE_MS {
+        let pair = boundary(&segments, seq).map_err(|_| Error::NotFound("límite de la transcripción"))?;
+        if m.division.pause_ms(&pair[0], &pair[1]) < LONG_PAUSE_MS {
             return Err(Error::Format("Ese límite no tiene una sugerencia".into()));
         }
         m.division.dismissed.insert(seq);
@@ -90,9 +87,7 @@ impl UnlockedVault {
             for (s, seq) in lines.iter_mut().zip(self.next_seq(&m)?..) {
                 number.insert(s.seq, seq);
                 s.seq = seq;
-                s.sig = self.identity.sign(&Segment::signing_bytes(
-                    id, seq, s.start_ms, s.end_ms, s.speaker.as_deref(), &s.text,
-                ));
+                s.sig = self.identity.sign(&s.signing_bytes(id));
             }
         }
         let rewritten = lines.len() < before.len() || number.iter().any(|(old, new)| old != new);
@@ -180,10 +175,8 @@ impl UnlockedVault {
         Ok(split.child)
     }
 
+    /// El llamador ya comprobó que ninguna de las dos sesiones se haya borrado en este equipo.
     pub(super) fn receive_split(&self, contact: &Contact, mut split: SharedSplit) -> Result<()> {
-        if self.is_deleted(&split.source)? {
-            return Err(Error::Forbidden("sesión borrada en este equipo"));
-        }
         let source: Meeting = self
             .get("meeting", &split.source.to_string())?
             .ok_or(Error::SplitPending)?;
@@ -203,8 +196,6 @@ impl UnlockedVault {
         }
         if split.count < 2
             || split.first > split.last
-            || split.child == split.source
-            || self.is_deleted(&split.child)?
             || self
                 .get::<Meeting>("meeting", &split.child.to_string())?
                 .is_some()
@@ -239,10 +230,7 @@ impl UnlockedVault {
                 "El límite no coincide con la transcripción".into(),
             ));
         }
-        source.division.verify_origins(&source.id, &source.owner)?;
-        for s in &segments {
-            verify_segment(&source, s)?;
-        }
+        verify_segments(&source, &segments)?;
         let moved = &segments[first..present];
         let offset = moved
             .iter()
@@ -410,46 +398,28 @@ impl UnlockedVault {
     }
 }
 
-// Las atribuciones corregidas pertenecen a cada bóveda. Una sugerencia de voz
-// que dependía de evidencia en la otra mitad conserva su lectura anterior.
+// Las atribuciones corregidas pertenecen a cada bóveda.
 fn partition_notes(
     notes: &SpeakerNotes,
-    before: &BTreeMap<String, String>,
+    aliases: &BTreeMap<String, String>,
     segments: &[&Segment],
 ) -> SpeakerNotes {
-    let after = voice_aliases(segments.iter().filter_map(|s| s.speaker.as_deref()));
     let mut kept = SpeakerNotes {
         revision: notes.revision + 1,
         ..Default::default()
     };
     for s in segments {
-        if let Some(turns) = notes.turns.get(&s.seq) {
+        let turns = notes.turns.get(&s.seq);
+        if let Some(turns) = turns {
             kept.turns.insert(s.seq, turns.clone());
-        } else if let Some(voice) = s.speaker.as_ref()
-            && before.get(voice) != after.get(voice)
-            && let Some(label) = before.get(voice)
-        {
-            kept.turns.insert(
-                s.seq,
-                vec![Turn {
-                    at: 0,
-                    voice: Some(label.clone()),
-                }],
-            );
         }
         // El nombre de la atribución original también permite restaurarla.
         let original = s
             .speaker
             .as_ref()
-            .map(|v| before.get(v).unwrap_or(v).as_str());
-        for voice in original.into_iter().chain(
-            notes
-                .turns
-                .get(&s.seq)
-                .into_iter()
-                .flatten()
-                .filter_map(|t| t.voice.as_deref()),
-        ) {
+            .map(|v| aliases.get(v).unwrap_or(v).as_str());
+        let assigned = turns.into_iter().flatten().filter_map(|t| t.voice.as_deref());
+        for voice in original.into_iter().chain(assigned) {
             if let Some(name) = notes.names.get(voice) {
                 kept.names.insert(voice.to_owned(), name.clone());
             }

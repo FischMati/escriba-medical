@@ -1,6 +1,7 @@
 //! Identidad de un dispositivo: Ed25519 (firmas) + X-Wing (KEM híbrido poscuántico
 //! X25519 + ML-KEM-768) para recibir sobres cifrados.
 
+use data_encoding::HEXLOWER;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use hpke::{Deserializable, Kem as _, Serializable, kem::XWing};
 use serde::{Deserialize, Serialize};
@@ -32,10 +33,6 @@ impl PublicIdentity {
     pub fn kem_public(&self) -> Result<KemPublicKey> {
         KemPublicKey::from_bytes(&self.kem_pk).map_err(|_| Error::Format("clave KEM".into()))
     }
-
-    pub fn verify(&self, msg: &[u8], sig: &[u8]) -> Result<()> {
-        verify_with(&self.sign_pk, msg, sig)
-    }
 }
 
 /// Verifica una firma conociendo solo la clave Ed25519 (p. ej. el autor de una sesión).
@@ -48,58 +45,39 @@ pub fn verify_with(sign_pk: &[u8; 32], msg: &[u8], sig: &[u8]) -> Result<()> {
 }
 
 pub fn mailbox_id_for(sign_pk: &[u8; 32]) -> String {
-    let h = crypto::sha256(&[b"escriba/v1/mailbox", sign_pk]);
-    h[..16].iter().map(|b| format!("{b:02x}")).collect()
+    HEXLOWER.encode(&crypto::sha256(&[b"escriba/v1/mailbox", sign_pk])[..16])
 }
 
 /// Identidad completa (con secretos). Las claves se borran de memoria al soltarse.
 pub struct Identity {
     sign: SigningKey,
     kem_sk: KemPrivateKey,
-    kem_seed: Zeroizing<[u8; 32]>,
     public: PublicIdentity,
 }
 
 impl Identity {
     pub fn generate() -> Result<Self> {
-        let sign_seed = Zeroizing::new(crypto::random_array::<32>()?);
-        let kem_seed = Zeroizing::new(crypto::random_array::<32>()?);
-        Self::from_seeds(&sign_seed, &kem_seed)
-    }
-
-    fn from_seeds(sign_seed: &[u8; 32], kem_seed: &[u8; 32]) -> Result<Self> {
-        let sign = SigningKey::from_bytes(sign_seed);
-        let kem_sk = KemPrivateKey::from_bytes(kem_seed).map_err(|_| Error::Format("semilla KEM".into()))?;
-        let kem_pk = XWing::sk_to_pk(&kem_sk);
-        let public = PublicIdentity {
-            sign_pk: sign.verifying_key().to_bytes(),
-            kem_pk: kem_pk.to_bytes().to_vec(),
-        };
-        Ok(Identity {
-            sign,
-            kem_sk,
-            kem_seed: Zeroizing::new(*kem_seed),
-            public,
-        })
+        Self::from_secret_bytes(&Zeroizing::new(crypto::random_array::<64>()?)[..])
     }
 
     /// Serialización de los secretos (64 bytes) para guardarlos cifrados en la bóveda.
     pub fn to_secret_bytes(&self) -> Zeroizing<Vec<u8>> {
-        let mut v = Zeroizing::new(Vec::with_capacity(64));
-        v.extend_from_slice(&self.sign.to_bytes());
-        v.extend_from_slice(&self.kem_seed[..]);
+        let mut v = Zeroizing::new(vec![0; 64]);
+        v[..32].copy_from_slice(self.sign.as_bytes());
+        self.kem_sk.write_exact(&mut v[32..]);
         v
     }
 
     pub fn from_secret_bytes(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() != 64 {
-            return Err(Error::Format("identidad".into()));
-        }
-        let mut s = Zeroizing::new([0u8; 32]);
-        let mut k = Zeroizing::new([0u8; 32]);
-        s.copy_from_slice(&bytes[..32]);
-        k.copy_from_slice(&bytes[32..]);
-        Self::from_seeds(&s, &k)
+        let invalid = || Error::Format("identidad".into());
+        let (sign_seed, kem_seed) = bytes.split_first_chunk().ok_or_else(invalid)?;
+        let sign = SigningKey::from_bytes(sign_seed);
+        let kem_sk = KemPrivateKey::from_bytes(kem_seed).map_err(|_| invalid())?;
+        let public = PublicIdentity {
+            sign_pk: sign.verifying_key().to_bytes(),
+            kem_pk: XWing::sk_to_pk(&kem_sk).to_bytes().to_vec(),
+        };
+        Ok(Identity { sign, kem_sk, public })
     }
 
     pub fn public(&self) -> &PublicIdentity {
@@ -126,7 +104,7 @@ mod tests {
         assert_eq!(id.public(), restored.public());
         assert_eq!(id.public().kem_pk.len(), 1216); // X-Wing
         let sig = id.sign(b"segmento");
-        assert!(restored.public().verify(b"segmento", &sig).is_ok());
-        assert!(restored.public().verify(b"otro", &sig).is_err());
+        assert!(verify_with(&restored.public().sign_pk, b"segmento", &sig).is_ok());
+        assert!(verify_with(&restored.public().sign_pk, b"otro", &sig).is_err());
     }
 }

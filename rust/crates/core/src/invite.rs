@@ -8,6 +8,7 @@
 //!
 //! El código es de un solo uso y nunca viaja al relay; el relay solo ve `invite_id`.
 
+use data_encoding::HEXLOWER;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -19,7 +20,7 @@ use crate::{
 pub const CODE_LEN: usize = 20;
 
 pub struct InviteSecrets {
-    code: String,
+    pub(crate) code: String,
     pub invite_id: String,
     offer_key: SecretKey,
     proof_key: SecretKey,
@@ -28,29 +29,22 @@ pub struct InviteSecrets {
 
 impl InviteSecrets {
     pub fn generate() -> Result<Self> {
-        Ok(Self::from_normalized(codes::random_symbols(CODE_LEN)?))
+        Self::from_code(&codes::random_symbols(CODE_LEN)?)
     }
 
     /// Acepta el código como lo tipea una persona (con guiones, minúsculas, O/0...).
     pub fn from_code(input: &str) -> Result<Self> {
-        Ok(Self::from_normalized(codes::normalize(input, CODE_LEN)?))
-    }
-
-    fn from_normalized(code: String) -> Self {
+        let code = codes::normalize(input, CODE_LEN)?;
         let root = crypto::hkdf(Some(b"escriba/v1/invite"), code.as_bytes(), b"root");
         let id = root.derive(b"invite-id");
         let del = root.derive(b"delete-token");
-        InviteSecrets {
-            invite_id: hex(&id.expose()[..16]),
+        Ok(InviteSecrets {
+            invite_id: HEXLOWER.encode(&id.expose()[..16]),
             offer_key: root.derive(b"offer-key"),
             proof_key: root.derive(b"proof-key"),
-            delete_token: hex(&del.expose()[..]),
+            delete_token: HEXLOWER.encode(del.expose()),
             code,
-        }
-    }
-
-    pub fn code(&self) -> &str {
-        &self.code
+        })
     }
 
     /// `ABCDE-FGHJK-MNPQR-STVWX`
@@ -64,8 +58,7 @@ impl InviteSecrets {
     }
 
     pub fn open_offer(&self, sealed: &[u8]) -> Result<InviteOffer> {
-        let plain = crypto::open(&self.offer_key, self.offer_aad().as_bytes(), sealed)?;
-        Ok(serde_json::from_slice(&plain)?)
+        crypto::open_json(&self.offer_key, self.offer_aad().as_bytes(), sealed)
     }
 
     /// Prueba de posesión del código, atada a la identidad de quien se une.
@@ -87,13 +80,9 @@ pub struct InviteOffer {
     pub created_at: i64,
 }
 
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// SHA-256 del token de borrado (lo único que guarda el relay).
 pub fn delete_token_hash(token: &str) -> String {
-    hex(&crypto::sha256(&[token.as_bytes()]))
+    HEXLOWER.encode(&crypto::sha256(&[token.as_bytes()]))
 }
 
 #[cfg(test)]
