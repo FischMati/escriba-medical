@@ -266,6 +266,8 @@ fn sync_summary_into_vault(
     if text.is_empty() {
         return Ok(false);
     }
+    // Para mostrarlo, `current_summary` pasa por alto una elección que no se puede leer. Acá se escribe encima.
+    v.selected_summary(id)?;
     let saved = match v.current_summary(id)? {
         Some(current) if current.text.trim() == text => {
             if !share || current.shared {
@@ -855,6 +857,20 @@ mod tests {
         assert_eq!(b.meeting(&id).unwrap().status, MeetingStatus::Recording);
         b.delete_meeting(&id).unwrap();
         assert!(b.ensure_local_meeting_with_id(id, "Nueva", "es", 100, None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_summary_is_not_written_over_a_choice_that_cannot_be_read() {
+        let (dir, a, _b, contact) = paired();
+        let id = Uuid::new_v4();
+        a.ensure_local_meeting_with_id(id, "Sesión", "es", 100, None).unwrap();
+        a.start_live_share(&id, &[contact]).unwrap();
+        assert!(sync_summary_into_vault(&a, &id, Some("Resumen uno"), false, true).unwrap());
+        rusqlite::Connection::open(dir.join("a.db")).unwrap()
+            .execute("UPDATE records SET body = zeroblob(length(body)) WHERE kind = 'summary-selection'", []).unwrap();
+        assert!(sync_summary_into_vault(&a, &id, Some("Resumen dos"), true, true).is_err());
+        assert_eq!(a.current_summary(&id).unwrap().unwrap().text, "Resumen uno");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

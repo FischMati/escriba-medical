@@ -321,7 +321,11 @@ export function ContactsPage() {
                     checked={syncEnabled}
                     onChange={(e) => {
                       const next = e.target.checked
-                      void run(() => window.escriba.sync.setSettings({ syncEnabled: next }))
+                      void run(async () => {
+                        await window.escriba.sync.setSettings({ syncEnabled: next })
+                        // Si después falla la recarga, igual se ve lo que quedó guardado.
+                        setSyncEnabled(next)
+                      })
                     }}
                   />
                   <span>Sincronización de extremo a extremo</span>
