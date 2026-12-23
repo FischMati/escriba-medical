@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     division::{Cut, DivisionState, Origin, SharedSplit},
-    speakers::{PROVISIONAL, SpeakerNotes, Turn, VoiceProfile, voice_aliases, voice_number},
+    speakers::{PROVISIONAL, SpeakerNotes, VoiceProfile, voice_aliases, voice_number},
 };
 
 /// Las dos líneas que separa `first`, si queda texto de los dos lados.
@@ -410,46 +410,28 @@ impl UnlockedVault {
     }
 }
 
-// Las atribuciones corregidas pertenecen a cada bóveda. Una sugerencia de voz
-// que dependía de evidencia en la otra mitad conserva su lectura anterior.
+// Las atribuciones corregidas pertenecen a cada bóveda.
 fn partition_notes(
     notes: &SpeakerNotes,
-    before: &BTreeMap<String, String>,
+    aliases: &BTreeMap<String, String>,
     segments: &[&Segment],
 ) -> SpeakerNotes {
-    let after = voice_aliases(segments.iter().filter_map(|s| s.speaker.as_deref()));
     let mut kept = SpeakerNotes {
         revision: notes.revision + 1,
         ..Default::default()
     };
     for s in segments {
-        if let Some(turns) = notes.turns.get(&s.seq) {
+        let turns = notes.turns.get(&s.seq);
+        if let Some(turns) = turns {
             kept.turns.insert(s.seq, turns.clone());
-        } else if let Some(voice) = s.speaker.as_ref()
-            && before.get(voice) != after.get(voice)
-            && let Some(label) = before.get(voice)
-        {
-            kept.turns.insert(
-                s.seq,
-                vec![Turn {
-                    at: 0,
-                    voice: Some(label.clone()),
-                }],
-            );
         }
         // El nombre de la atribución original también permite restaurarla.
         let original = s
             .speaker
             .as_ref()
-            .map(|v| before.get(v).unwrap_or(v).as_str());
-        for voice in original.into_iter().chain(
-            notes
-                .turns
-                .get(&s.seq)
-                .into_iter()
-                .flatten()
-                .filter_map(|t| t.voice.as_deref()),
-        ) {
+            .map(|v| aliases.get(v).unwrap_or(v).as_str());
+        let assigned = turns.into_iter().flatten().filter_map(|t| t.voice.as_deref());
+        for voice in original.into_iter().chain(assigned) {
             if let Some(name) = notes.names.get(voice) {
                 kept.names.insert(voice.to_owned(), name.clone());
             }
