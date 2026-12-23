@@ -30,7 +30,7 @@ fn serve(backend: &LlamaBackend, input: &mut impl Read, out: &mut impl Write) ->
 
     let mut reader = engine.reader(backend);
     while let Some(Request::TranscribeAudio { ref pcm, ref language, ref prompt, max_tokens }) = read_frame(input)? {
-        write_frame(out, &reader.transcribe(pcm, language.as_deref(), prompt.as_deref(), max_tokens))?;
+        write_frame(out, &reader.transcribe(pcm, language, prompt, max_tokens))?;
     }
     Ok(())
 }

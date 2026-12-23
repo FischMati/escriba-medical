@@ -59,8 +59,8 @@ pub enum Request {
     /// `language` admite varios (`es,en`). Con `max_tokens` en cero solo dice qué idioma oye.
     TranscribeAudio {
         pcm: Vec<f32>,
-        language: Option<String>,
-        prompt: Option<String>,
+        language: String,
+        prompt: String,
         max_tokens: u32,
     },
 }
@@ -97,8 +97,8 @@ mod tests {
         write_frame(&mut buf, &Request::LoadQwen3Asr { model_path: "m.gguf".into(), mmproj_path: "p.gguf".into(), gpu: true }).unwrap();
         write_frame(&mut buf, &Request::TranscribeAudio {
             pcm: samples.to_vec(),
-            language: Some("es,en".into()),
-            prompt: Some("Conversación".into()),
+            language: "es,en".into(),
+            prompt: "Conversación".into(),
             max_tokens: 192,
         })
         .unwrap();
@@ -113,7 +113,7 @@ mod tests {
         };
         // Bit por bit: la comparación común da por iguales a 0 y -0.
         assert_eq!(pcm.iter().map(|s| s.to_bits()).collect::<Vec<_>>(), samples.map(f32::to_bits));
-        assert_eq!((language.as_deref(), prompt.as_deref()), (Some("es,en"), Some("Conversación")));
+        assert_eq!((language.as_str(), prompt.as_str()), ("es,en", "Conversación"));
         assert!(read_frame::<_, Request>(&mut r).unwrap().is_none());
     }
 }

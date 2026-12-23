@@ -7,7 +7,7 @@
 
 use std::{
     io,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Mutex, MutexGuard,
         mpsc::{self, RecvTimeoutError},
@@ -15,20 +15,17 @@ use std::{
     time::Duration,
 };
 
-use escriba_ipc::{
-    Reading, Request,
-    process::{Worker, find_worker},
-};
+use escriba_ipc::{Reading, Request, process::Worker};
 use napi::bindgen_prelude::Float32Array;
 use napi_derive::napi;
 use serde::de::DeserializeOwned;
 
 #[napi(object)]
 pub struct Qwen3LoadOpts {
-    pub worker_path: Option<String>,
+    pub worker_path: String,
     pub model_path: String,
     pub mmproj_path: String,
-    pub gpu: Option<bool>,
+    pub gpu: bool,
 }
 
 #[napi(object)]
@@ -45,10 +42,10 @@ pub struct Qwen3ReadyInfo {
 #[napi(object)]
 pub struct Qwen3TranscribeOpts {
     pub pcm: Float32Array,
-    pub language: Option<String>,
+    pub language: String,
     pub prompt: Option<String>,
-    pub partial: Option<bool>,
-    pub max_tokens: Option<u32>,
+    pub partial: bool,
+    pub max_tokens: u32,
 }
 
 #[napi(object)]
@@ -126,18 +123,6 @@ fn close(loaded: &mut Option<Worker>) -> bool {
     loaded.take().is_some()
 }
 
-fn resolve_worker_binary(explicit: Option<&str>) -> Result<PathBuf, String> {
-    if let Some(p) = explicit.filter(|s| !s.trim().is_empty()) {
-        let path = PathBuf::from(p);
-        if path.is_file() {
-            return Ok(path);
-        }
-        return Err(format!("No se encontró el binario del worker en {}", path.display()));
-    }
-    find_worker("escriba-llm-worker")
-        .ok_or_else(|| "No se encontró escriba-llm-worker. Compilalo con `pnpm native`.".to_string())
-}
-
 /// La carpeta de un archivo que el worker tiene que poder leer.
 fn folder_of<'a>(path: &'a str, label: &str) -> Result<&'a Path, String> {
     let file = Path::new(path);
@@ -154,11 +139,12 @@ fn ask<T: DeserializeOwned>(worker: &mut Worker, request: &Request, limit: Durat
     worker.recv()
 }
 
-fn spawn_and_load(worker_bin: &Path, model_path: &str, mmproj_path: &str, gpu: bool) -> Result<(Worker, Qwen3ReadyInfo), String> {
+fn spawn_and_load(opts: &Qwen3LoadOpts, gpu: bool) -> Result<(Worker, Qwen3ReadyInfo), String> {
+    let Qwen3LoadOpts { worker_path, model_path, mmproj_path, .. } = opts;
     let readable = [folder_of(model_path, "Qwen3-ASR")?, folder_of(mmproj_path, "mmproj Qwen3-ASR")?];
-    let mut worker = Worker::spawn(worker_bin, &[], &readable)
+    let mut worker = Worker::spawn(Path::new(worker_path), &[], &readable)
         .map_err(|e| format!("No se pudo lanzar escriba-llm-worker: {e}"))?;
-    let request = Request::LoadQwen3Asr { model_path: model_path.into(), mmproj_path: mmproj_path.into(), gpu };
+    let request = Request::LoadQwen3Asr { model_path: model_path.clone(), mmproj_path: mmproj_path.clone(), gpu };
     ask::<()>(&mut worker, &request, Duration::from_secs(180))
         .map_err(|e| format!("El worker Qwen3-ASR no respondió al cargar: {e}"))??;
     let info = Qwen3ReadyInfo {
@@ -173,15 +159,16 @@ fn spawn_and_load(worker_bin: &Path, model_path: &str, mmproj_path: &str, gpu: b
 }
 
 pub fn load_blocking(opts: Qwen3LoadOpts) -> Result<Qwen3ReadyInfo, String> {
-    let bin = resolve_worker_binary(opts.worker_path.as_deref())?;
-    let gpu = opts.gpu.unwrap_or(true);
+    if !Path::new(&opts.worker_path).is_file() {
+        return Err(format!("No se encontró el binario del worker en {}", opts.worker_path));
+    }
     let mut guard = LOADED.lock().map_err(|_| "Estado del worker Qwen3-ASR corrupto")?;
     close(&mut guard);
 
-    let (worker, info) = match spawn_and_load(&bin, &opts.model_path, &opts.mmproj_path, gpu) {
-        Err(gpu_err) if gpu && !cfg!(target_os = "macos") => {
+    let (worker, info) = match spawn_and_load(&opts, opts.gpu) {
+        Err(gpu_err) if opts.gpu && !cfg!(target_os = "macos") => {
             // En Windows/Linux si Vulkan/GPU falla al inicializar, reintentar una vez en CPU.
-            spawn_and_load(&bin, &opts.model_path, &opts.mmproj_path, false)
+            spawn_and_load(&opts, false)
                 .map_err(|cpu_err| format!("{gpu_err}; fallback CPU también falló: {cpu_err}"))?
         }
         result => result?,
@@ -194,12 +181,11 @@ pub fn load_blocking(opts: Qwen3LoadOpts) -> Result<Qwen3ReadyInfo, String> {
 
 pub fn transcribe_blocking(opts: Qwen3TranscribeOpts) -> Result<Qwen3TranscriptResult, String> {
     let audio_ms = opts.pcm.len() as u64 / 16;
-    let partial = opts.partial.unwrap_or(false);
     let request = Request::TranscribeAudio {
         pcm: opts.pcm.to_vec(),
         language: opts.language,
-        prompt: opts.prompt,
-        max_tokens: opts.max_tokens.unwrap_or(if partial { 192 } else { 384 }),
+        prompt: opts.prompt.unwrap_or_default(),
+        max_tokens: opts.max_tokens,
     };
     if audio_ms < 80 {
         return Ok(Qwen3TranscriptResult { audio_ms: audio_ms as f64, ..Default::default() });
@@ -211,7 +197,7 @@ pub fn transcribe_blocking(opts: Qwen3TranscribeOpts) -> Result<Qwen3TranscriptR
     let limit = if ready().as_ref().is_some_and(|info| info.gpu) {
         Duration::from_millis((audio_ms * 4).max(30_000))
     } else {
-        Duration::from_secs(if partial { 60 } else { 180 })
+        Duration::from_secs(if opts.partial { 60 } else { 180 })
     };
 
     let read = ask::<Reading>(worker, &request, limit)
@@ -256,10 +242,10 @@ mod tests {
     fn silence(samples: usize) -> Qwen3TranscribeOpts {
         Qwen3TranscribeOpts {
             pcm: vec![0.0; samples].into(),
-            language: Some("es".into()),
+            language: "es".into(),
             prompt: None,
-            partial: None,
-            max_tokens: None,
+            partial: false,
+            max_tokens: 384,
         }
     }
 

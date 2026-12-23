@@ -12,7 +12,7 @@
 
 use std::{
     io::{self, BufReader, Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
 };
 
@@ -153,44 +153,5 @@ impl Drop for Worker {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-    }
-}
-
-/// Busca el binario del worker: `ESCRIBA_WORKERS_DIR`, junto al ejecutable, o en
-/// `target/{release,debug}` durante el desarrollo.
-pub fn find_worker(name: &str) -> Option<PathBuf> {
-    find_worker_in(name, std::env::var_os("ESCRIBA_WORKERS_DIR").map(PathBuf::from))
-}
-
-fn find_worker_in(name: &str, workers_dir: Option<PathBuf>) -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(d) = workers_dir {
-        dirs.push(d);
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        dirs.push(dir.to_path_buf());
-        dirs.push(dir.join("../release"));
-        dirs.push(dir.join("../debug"));
-    }
-    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    dirs.into_iter().map(|d| d.join(&file)).find(|p| p.is_file())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// En Windows los workers son `.exe`; la búsqueda agrega el sufijo de la plataforma.
-    #[test]
-    fn find_worker_uses_platform_suffix() {
-        let dir = std::env::temp_dir().join(format!("escriba-workers-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join(format!("escriba-asr-worker{}", std::env::consts::EXE_SUFFIX));
-        std::fs::write(&file, b"").unwrap();
-        assert_eq!(find_worker_in("escriba-asr-worker", Some(dir.clone())), Some(file));
-        assert_eq!(find_worker_in("escriba-llm-worker", Some(dir.clone())), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
