@@ -251,14 +251,16 @@ it('ends a Zoom recording once if the helper refuses to mute, even with the mic 
 })
 
 it('stops on suspend even when paused and a metadata write fails, then starts a fresh clock on explicit resume', async () => {
-  const r = rig(), { id } = r.start(), callEnded = vi.fn()
+  const r = rig(), { id } = r.start(), callEnded = vi.fn(), say = vi.fn()
   setRecordingPaused(id, true)
   vi.spyOn(r.store, 'updateMeeting').mockImplementationOnce(() => { throw new Error('SQLITE_FULL') })
-  r.continuity.suspend(callEnded)
-  r.continuity.suspend(callEnded)
+  r.continuity.suspend(callEnded, say)
+  // sleep with nothing being recorded has nothing to say
+  r.continuity.suspend(callEnded, say)
   await recordingFinished(id)
   expect(r.helpers[0].commands).toEqual(['pause', 'stop'])
   expect(callEnded).toHaveBeenCalledExactlyOnceWith(id)
+  expect(say).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id }))
   expect(activeMeeting()).toBeNull()
   expect(activeCapture()).toBeNull()
   expect(stopSavePending(id)).toBe(true)
@@ -269,7 +271,7 @@ it('stops on suspend even when paused and a metadata write fails, then starts a 
   expect(r.continuity.inactiveMs()).toBe(0)
   expect(r.blocker.start).toHaveBeenCalledTimes(2)
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  r.continuity.suspend(() => { throw new Error('Window closed') })
+  r.continuity.suspend(() => { throw new Error('Window closed') }, say)
   expect(warn).toHaveBeenCalledWith('CALL suspend-stop could not notify the recording widget')
   expect(activeMeeting()).toBeNull()
   expect(r.blocker.stop).toHaveBeenCalledTimes(2)

@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { finishedParts, hookReadAhead, readAheadAllowed, readInSteps, readAheadText, READ_EVERY_MS, SETTLE_MS, shouldReadAhead, splitLong, stableTurns } from '../src/main/notes/readAhead'
 import { enhancePrompt, summaryHead, summaryPrompt, transcriptText, type Llm } from '../src/main/notes/enhance'
+import { hookNotes } from '../src/main/notes'
 import { createQueue } from '../src/main/notes/queue'
 import { createNotesModel } from '../src/main/notes/model'
 import type { Engine } from '../src/main/engine'
@@ -193,6 +194,38 @@ describe('hookReadAhead', () => {
     for (const t of [4, 8, 12]) await s.at(t, segs)
     await s.stop()
     expect(s.read).toEqual([])
+  })
+  it('Medical leaves the graphics card to the transcription while it records, and writes the whole summary after', async () => {
+    const main = readFileSync(new URL('../src/main/index.ts', import.meta.url), 'utf8')
+    expect(main.match(/hookReadAhead\(\{[^}]*?live: ([^,]+),/)?.[1]).toBe('false')
+    expect(main.match(/warmAllowed: ([^\r\n]+),/)?.[1]).toBe('() => !activeMeeting()')
+    const store = openStore(':memory:')
+    stores.push(store)
+    const m = store.createMeeting({ title: 'Sesión', startedAt: 0, endedAt: null, eventId: null, app: null, attendees: [], state: 'recording' })
+    let recording = true, now = 0
+    const prompts: string[] = [], loads: boolean[] = [], ticks: Array<() => void> = [], starts: Array<(m: Meeting) => void> = [], stops: Array<(m: Meeting) => void> = []
+    const queue = createQueue({ recording: () => recording, smallMac: false, backlogMs: () => 0 })
+    const llm: Llm = { contextSize: 32_000, count: async xs => xs.map(x => x.length / 4), chat: async prompt => { prompts.push(prompt); return '## Plan\n- Seguir\n' }, readAhead: async () => {} }
+    const model = { llm: async () => { loads.push(recording); return llm }, needsLoad: () => false }
+    const ahead = hookReadAhead({ store, queue, model, live: false, backlogMs: () => 0, language: () => 'spanish', transcribed: async () => {}, now: () => now,
+      every: fn => { ticks.push(fn); return () => {} }, onStart: fn => starts.push(fn), onStop: fn => stops.push(fn) })
+    const notes = hookNotes({ store, queue, model, transcribed: async () => {}, language: () => 'spanish', earlier: (id: string) => ahead.parts(id),
+      onStop: (fn: (m: Meeting) => void) => stops.push(fn), send: () => {}, changed: () => {}, me: () => '' } as unknown as Parameters<typeof hookNotes>[0])
+    starts.forEach(f => f(m))
+    for (let minute = 3; minute <= 60; minute += 3) {
+      now = minute * MIN
+      store.addSegments(Array.from({ length: 18 }, (_, i) => ({ meetingId: m.id, track: i % 2 ? 'them' as const : 'me' as const, startMs: now - 3 * MIN + i * 10_000, endMs: now - 3 * MIN + i * 10_000 + 9000, text: `minuto ${minute}, línea ${i}.`, speaker: null })))
+      ticks.forEach(f => f())
+      await new Promise(r => setTimeout(r))
+    }
+    expect(loads).toEqual([])
+    recording = false
+    store.updateMeeting(m.id, { state: 'stopped', endedAt: now })
+    stops.forEach(f => f(store.meeting(m.id)!))
+    await expect.poll(() => notes.view(m.id).status).toBe('done')
+    expect(loads.every(during => !during)).toBe(true)
+    expect(prompts.some(prompt => prompt.includes('minuto 3, línea 0.') && prompt.includes('minuto 60, línea 17.'))).toBe(true)
+    expect(store.notes(m.id).enhanced).toContain('Seguir')
   })
   it('never on a 16 GB Mac: the queue drops it there', async () => {
     const s = setup({ live: true, smallMac: true })

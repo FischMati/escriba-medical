@@ -42,7 +42,7 @@ function createCard(kind: PromptView['kind'], os = 'darwin'): BrowserWindow {
  * Main decides what the buttons mean; this only shows the card and passes the click on.
  */
 export function createPrompts(d: {
-  /** Call prompts and call-ended notices can also notify while Yogurt is away; reminders use only the card. */
+  /** the call-ended notice notifies only while Yogurt is away; every other prompt is the card alone */
   windowVisible(): boolean
   takeNotes(p: Prompt): void
   stop(meetingId: string): void
@@ -58,8 +58,8 @@ export function createPrompts(d: {
   let view: PromptView | null = null
   let prompt: Prompt | null = null
   let joinRecord: (() => void) | null = null
-  /** the system notification said with the card, while nothing of Yogurt is on screen; kept so its click still arrives */
-  let notice: { title: string; body: string; click: () => void; n?: Notification } | null = null
+  /** the system notification of a recording that stopped by itself, never with the session's title; kept so its click still arrives */
+  let notice: { title: string; click: () => void; n?: Notification } | null = null
 
   const close = () => {
     view = null; prompt = null; joinRecord = null
@@ -70,7 +70,7 @@ export function createPrompts(d: {
   onMeetingStop((m) => {
     if (view?.kind === 'stop' && view.meetingId === m.id) close()
   })
-  /** a button on the card, or a click on its notification (the card's yes: take notes, or stop) */
+  /** a button on the card */
   const act = (action: PromptAction) => {
     const v = view, p = prompt, join = joinRecord
     if (!v || action !== 'close' && !(v.kind === 'reminder' ? action === 'join-record'
@@ -99,21 +99,6 @@ export function createPrompts(d: {
       if (!BACKGROUND) next.once('ready-to-show', () => { if (!next.isDestroyed()) next.showInactive() })
     }
     notice?.n?.close(); notice = null
-    if (v.kind !== 'reminder' && !handoff && !d.windowVisible()) {
-      const title = v.kind === 'start' ? t('Take notes?') : t('Stop recording?')
-      const body = v.title || (v.kind === 'start' && v.app ? t('{app} call', { app: v.app }) : '')
-      // clicking it says yes, for this card only (a newer card has its own)
-      const mine = v
-      const click = () => { if (view === mine) act(mine.kind === 'start' ? 'take-notes' : 'stop') }
-      notice = { title, body, click }
-      // test runs show none: the click is made through the fake hooks
-      if (!BACKGROUND && Notification.isSupported()) {
-        const n = new Notification({ title, body, silent: true })
-        n.on('click', click)
-        n.show()
-        notice.n = n
-      }
-    }
   }
 
   ipcMain.handle('prompt:state', () => view)
@@ -137,26 +122,27 @@ export function createPrompts(d: {
     offer,
     askStop(m: Meeting) { prompt = null; show({ kind: 'stop', meetingId: m.id, title: m.title }) },
     hide: close,
-    /** the recording stopped by itself because the call ended: no card, a notification while Yogurt is away; clicking it opens the note to resume */
-    stopped(m: Meeting) {
+    /** the recording stopped by itself because the call ended: no card, a notification while Yogurt is away; clicking it opens the note to resume.
+     * `asleep`: because the computer went to sleep. Nobody was there to see it, so it is said with the window open too */
+    stopped(m: Meeting, asleep = false) {
       close()
-      if (d.windowVisible()) return
-      const title = t('Recording stopped when the call ended.'), body = m.title
+      if (!asleep && d.windowVisible()) return
+      const title = asleep ? 'La grabación se detuvo porque la computadora entró en reposo.' : t('Recording stopped when the call ended.')
       const click = () => {
         if (notice?.click !== click) return
         close()
         d.open(m.id)
       }
-      notice = { title, body, click }
+      notice = { title, click }
       if (!BACKGROUND && Notification.isSupported()) {
-        const n = new Notification({ title, body, silent: true })
+        const n = new Notification({ title, silent: true })
         n.on('click', click)
         n.show()
         notice.n = n
       }
     },
-    /** for tests: the notification shown with the card (null: none), and a click on it */
-    notice: () => (notice ? { title: notice.title, body: notice.body } : null),
+    /** for tests: that notification (null: none), and a click on it */
+    notice: () => (notice ? { title: notice.title } : null),
     clickNotice: () => notice?.click(),
   }
 }

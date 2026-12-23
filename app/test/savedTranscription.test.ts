@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {openStore,type Store} from '../src/main/store'
 import {createSavedTranscriptions} from '../src/main/savedTranscription'
@@ -49,6 +50,22 @@ it('waits for the model, yields to a recording and resumes without clearing part
  model=true;jobs.resume();await vi.waitFor(()=>expect(store.segments(id)).toHaveLength(1));recording=true;jobs.pause();await vi.waitFor(()=>expect(jobs.owns(id)).toBe(false))
  expect(store.meeting(id)?.transcriptionPending).toBe(true);expect(store.segments(id)).toHaveLength(1)
  recording=false;jobs.resume();await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionState).toBe('done'));expect(transcribe.mock.calls.at(-1)?.[2].fromMs).toEqual({them:100})
+})
+it('makes way for more of the same recording: pausing waits for the reader to let go, and the reading goes on if none starts',async()=>{
+ const id=note().id;let released=false
+ transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{store.addSegments([line(id)]);await new Promise<void>(resolve=>options.signal.addEventListener('abort',()=>setTimeout(()=>{released=true;resolve()},5),{once:true}));return false})
+ await jobs.start(id);await vi.waitFor(()=>expect(store.segments(id)).toHaveLength(1))
+ recording=true;await jobs.pause()
+ expect(released).toBe(true);expect(jobs.owns(id)).toBe(false);expect(store.meeting(id)).toMatchObject({transcriptionPending:true,transcriptionState:'waiting-recording'})
+ recording=false;await jobs.pump()
+ expect(transcribe.mock.calls.at(-1)?.[2].fromMs).toEqual({them:100});expect(store.meeting(id)?.transcriptionState).toBe('done')
+})
+it('Resume pauses the reading instead of refusing, and starts it again when recording could not begin',()=>{
+ const main=readFileSync(new URL('../src/main/index.ts',import.meta.url),'utf8')
+ const resume=main.slice(main.indexOf("ipcMain.handle('meetings:resume'"),main.indexOf('const waitsForMeeting'))
+ expect(resume).toContain('(existing.transcriptionAgain && transcriptionBusy(existing.transcriptionState))')
+ expect(resume.indexOf('savedTranscriptions.pause()')).toBeGreaterThan(resume.indexOf('resumingId = id'))
+ expect(resume.indexOf('if (!started) void savedTranscriptions.pump()')).toBeGreaterThan(resume.indexOf('resumingId = null'))
 })
 it('leaves failures retryable and never writes a summary from a failed partial result',async()=>{
  const id=note().id;transcribe.mockResolvedValueOnce(false);await jobs.start(id);await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionState).toBe('error'))

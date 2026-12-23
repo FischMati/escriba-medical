@@ -9,6 +9,7 @@ import { loadWindowState, placeWindow, saveWindowState } from './windowState'
 import { trustSystemCertificates } from './systemCerts'
 import { createSavedTranscriptions } from './savedTranscription'
 import { incomingTranscriptOpen, transcriptionBusy } from '../shared/transcription'
+import { localeTag } from '../shared/dates'
 import { hookAudioUploads } from './audioUploadIpc'
 import { uploadedAudio } from './audioUpload'
 import { hookRendererErrors } from './rendererErrors'
@@ -68,9 +69,9 @@ import { getCalendar } from './calendarLink/get'
 import { createSignals } from './detectSignals'
 import { createMicWatch, spawnHelperWatch } from './micWatch'
 import { Watcher } from '../escriba-work/audioScribe/conversationWatcher'
-import { hookRecordingContinuity } from './recordingContinuity'
+import { continueMeeting, hookRecordingContinuity } from './recordingContinuity'
 import { createPrompts } from './prompts'
-import { activeMeeting, bindMeetingApp, changeAttendee, getMeeting, initMeetings, onMeetingBound, onMeetingChange, onMeetingStart, onMeetingStop, onMeetingStopSaved, createFolderNote, publishMeetingChange, refreshEventSnapshots, linkEvent, unlinkEvent, prepareMeeting, startPreparedMeeting, resumeMeeting, pauseMeetingClock, renameMeeting, retryStopSave, setAttendees, startMeeting, stopMeeting, stopSavePending, withStopState } from './meeting'
+import { activeMeeting, bindMeetingApp, changeAttendee, getMeeting, initMeetings, onMeetingBound, onMeetingChange, onMeetingStart, onMeetingStop, onMeetingStopSaved, createFolderNote, publishMeetingChange, refreshEventSnapshots, linkEvent, unlinkEvent, prepareMeeting, startPreparedMeeting, pauseMeetingClock, renameMeeting, retryStopSave, setAttendees, startMeeting, stopMeeting, stopSavePending, withStopState } from './meeting'
 import { deleteMeeting } from './deleteMeeting'
 import { emptyTrash, moveToTrash, purgeTrash } from './trash'
 import { isId, text, rewriteNote } from './ipcArgs'
@@ -98,7 +99,7 @@ import { voiceModel } from './voices/model'
 import { hookPrecompute } from './voices/precompute'
 import { passedMeetings } from './voices/passed'
 import { embedProcess, voicesProcess } from './voices/process'
-import { hookReadAhead, readAheadAllowed } from './notes/readAhead'
+import { hookReadAhead } from './notes/readAhead'
 import { createQueue, isSmallMac, notesMemory } from './notes/queue'
 import type { ContextChip } from '../shared/askContext'
 import { Library } from './library/store'
@@ -560,7 +561,7 @@ function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeo
   powerMonitor.on('suspend', () => {
     suspended = true
     try { preCall.cancel() } catch { console.warn('CALL suspend-stop could not cancel a reminder') }
-    continuity.suspend(widget.callEnded)
+    continuity.suspend(widget.callEnded, m => prompts.stopped(m, true))
   })
   powerMonitor.on('lock-screen', () => { locked = true; preCall.cancel() })
   powerMonitor.on('resume', () => { suspended = false; signals.invalidateCalendar() })
@@ -1022,8 +1023,6 @@ app.whenReady().then(async () => {
     mic: () => loadSettings(settingsFile).mic ?? null,
     // recording that can't go on ends the meeting, with the notes kept
     stopMeeting: (id) => { stopMeeting(id, 'recorder') } })
-  // 32 GB and up: the notes model reads each meeting in as it happens (notes/readAhead.ts)
-  const readsAhead = !isFake() && readAheadAllowed(os.totalmem())
   // the notes model: one job at a time, recording first; loaded when needed, the best one downloaded
   // Linux: the shim that keeps the engine from crashing on the processor (#32); without it, the card is the only way
   const shim = engineShim(process.platform, [process.resourcesPath && join(process.resourcesPath, 'bin', SHIM), join(__dirname, '../../resources/bin', SHIM)].filter((x): x is string => !!x), existsSync)
@@ -1078,9 +1077,9 @@ app.whenReady().then(async () => {
   indexerRef = indexer
   setup.onEmbedModel(() => void indexer.schedule())
   onMeetingStop(() => queue.recordingChanged())
-  // the meeting is read into the model as it happens, so its notes start within seconds of stopping
+  // off in Medical: the 14 GB notes model competed with Qwen while recording, and the summary read it all again anyway
   const readAhead = hookReadAhead({
-    store, queue, model, live: readsAhead, backlogMs: transcriptionBacklogMs, language: meetingLanguage,
+    store, queue, model, live: false, backlogMs: transcriptionBacklogMs, language: meetingLanguage,
     transcribed: async (id) => { await recordingFinished(id); await transcriptFinished(id) }, onStart: onMeetingStart, onStop: onMeetingStop,
   })
   const folderSuggestions = createFolderSuggestions({ store, queue, model, changed: () => win?.webContents.send('folders:changed') })
@@ -1119,6 +1118,17 @@ app.whenReady().then(async () => {
     removed: id => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('audio:deleted', id) },
     ...(automatic ? { keep: endedAt => keepsRecording(loadSettings(settingsFile), endedAt) } : {}),
   })
+  // Quitting and locking the vault wait for the deletions already under way.
+  const pendingRemovals = new Set<ReturnType<typeof removeRecording>>()
+  const removeAfter = (id: string) => {
+    const removal = removeRecording(id, true)
+    pendingRemovals.add(removal)
+    void removal.finally(() => pendingRemovals.delete(removal))
+  }
+  // Summaries by hand: the audio goes once it is transcribed, unless the bigger Whisper is still to read it again.
+  const removeUnsummarized = (id: string) => {
+    if (store.meeting(id)?.summaryManual && !loadSettings(settingsFile).asrReread?.includes(id)) removeAfter(id)
+  }
   // Escriba no usa diarización acústica presencial (`voices`): se apoya en pistas separadas me/them + callNames.
   const speakersApart = () => false
   const voicesModel = voiceModel({
@@ -1160,7 +1170,7 @@ app.whenReady().then(async () => {
         () => liveSync?.transcriptSettled(m.id, true),
       ).catch(e => console.error('escriba live close failed', e))
     }
-    if (!m.transcriptionDeferred) void transcript.catch(() => undefined)
+    if (!m.transcriptionDeferred) void transcript.then(() => removeUnsummarized(m.id), () => undefined)
       .then(() => qwen3Asr.unloadIfIdle(transcribing)).catch(e => console.warn('ASR unload failed', e))
   })
   const notes = hookNotes({
@@ -1170,7 +1180,7 @@ app.whenReady().then(async () => {
       : undefined,
     voiced: (id) => voices.forSummary(id),
     titled: id => syncSharedMeetingUpdate(id),
-    summarized: id => { folderSuggestions.schedule(id); void removeRecording(id, true); syncSharedMeetingUpdate(id) },
+    summarized: id => { folderSuggestions.schedule(id); removeAfter(id); syncSharedMeetingUpdate(id) },
     // Windows and Linux: a note waiting while the model loads says so (a Mac shows what it always did)
     showLoading: platform !== 'darwin',
     summaryLanguage: () => summaryLanguageSetting(loadSettings(settingsFile)),
@@ -1216,6 +1226,8 @@ app.whenReady().then(async () => {
     transcribed: (id) => {
       // Deferred recordings finish here rather than in onMeetingStopSaved.
       liveSync?.transcriptSettled(id)
+      // The queue still owns the session during this call, and deleting would be refused.
+      queueMicrotask(() => removeUnsummarized(id))
     },
     titleOnly: notes.titleAfterTranscription,
     summarize: id => { void voices.forSummary(id).then(() => notes.writeAgain(id)); conversations.refresh() },
@@ -1268,13 +1280,14 @@ app.whenReady().then(async () => {
     // shortcut: imports keep one WAV; add a safe native-recording merge before offering Resume.
     if (existing && vaultGate.isVaultActive() && loadEscribaBridge().divisionInfo(id, true)?.mine === false) return { error: 'gone' }
     if (!existing || deleting.has(id) || existing.source === 'audio-file' || uploads.owns(id) || existing.trashedAt != null || (existing.state !== 'stopped' && existing.state !== 'done')) return { error: 'gone' }
-    if (transcriptionBusy(existing.transcriptionState) || resumingId || stopSavePending(id) || closingAudio() || !notes.retryDrafts(id)) return { error: 'failed' }
+    // Reading the saved recording makes way for more of it, except to transcribe it again: recording would drop that work.
+    if ((existing.transcriptionAgain && transcriptionBusy(existing.transcriptionState)) || resumingId || stopSavePending(id) || closingAudio() || !notes.retryDrafts(id)) return { error: 'failed' }
     resumingId = id
     const analysis = notes.suspendForResume(id)
     let started = false, timer: NodeJS.Timeout | undefined
     try {
       await Promise.race([
-        Promise.all([recordingFinished(id), transcriptFinished(id), callNames.finished(id), analysis.settled, audioWrites.get(id)]),
+        Promise.all([recordingFinished(id), transcriptFinished(id), callNames.finished(id), analysis.settled, audioWrites.get(id), savedTranscriptions.pause()]),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Previous recording is still finishing')), 30_000) }),
       ])
       clearTimeout(timer)
@@ -1287,7 +1300,7 @@ app.whenReady().then(async () => {
       const previous = store.meeting(id)
       if (!previous || previous.trashedAt != null) return { error: 'failed' }
       append.startMs = resumeOffset(append.startMs, previous, store.segments(id, { hidden: true }))
-      const m = resumeMeeting(id, append)
+      const m = continueMeeting(store, id, append)
       if (!m) return { error: 'failed' }
       started = true
       try { liveSync?.resumed(id, existing.endedAt) }
@@ -1301,6 +1314,7 @@ app.whenReady().then(async () => {
       clearTimeout(timer)
       preparingAudio = undefined
       resumingId = null; analysis.release(!started)
+      if (!started) void savedTranscriptions.pump()
     }
   })
   const waitsForMeeting = () => smallMac && !!activeMeeting()
@@ -1314,7 +1328,7 @@ app.whenReady().then(async () => {
   // Both Ask surfaces share saved conversations and the same recording-first model queue.
   const conversations = hookConversations({
     betaEnabled: () => true,
-    locale: () => app.getSystemLocale(),
+    locale: () => localeTag(app.getSystemLocale()) ?? new Intl.DateTimeFormat().resolvedOptions().locale,
     // test mode's stand-in model makes no tool calls: it answers the one-shot way
     agentEnabled: () => !isFake() && agentEnabled(true, bundledCatalog.models.find(m => m.builds.some(b => basename(setup.notesPath() ?? '') === b.url.split('/').pop()))?.id),
     store, library, indexer, embedder, queue, model,
@@ -1323,8 +1337,8 @@ app.whenReady().then(async () => {
       if (v.chips.length === 1 && v.chips[0].kind === 'meeting') win?.webContents.send('chat:changed', { ...v, meetingId: v.chips[0].id })
     }, sendList: (l) => win?.webContents.send('conversations:list', l),
     waitsForMeeting, waitsForModel: () => !setup.notesPath(),
-    // a meeting read in ahead during a recording only where reading ahead is allowed (32 GB and up; the fake Mac is big)
-    warmAllowed: () => !activeMeeting() || (isFake() ? !smallMac : readAheadAllowed(os.totalmem())),
+    // opening a meeting's questions loads the notes model too: not while recording
+    warmAllowed: () => !activeMeeting(),
   })
   const validChips = (value: unknown): value is ContextChip[] => Array.isArray(value) && value.length <= 40 && value.every(c =>
     c && (c.kind === 'meeting' || c.kind === 'folder') && isId(c.id)) && new Set(value.map(c => `${c.kind}:${c.id}`)).size === value.length
@@ -1590,6 +1604,7 @@ app.whenReady().then(async () => {
       const companionStopped = Promise.race([companion?.stop(), new Promise((r) => setTimeout(r, 500))])
       await Promise.all([savedDrained, media.resume(), settleRecording().then(() => settleTranscription()), companionStopped])
       await Promise.allSettled([drainAudio(), liveSync?.drainBeforeClose()])
+      await Promise.allSettled(pendingRemovals)
       allowQuit = true
       finishQuit()
     })().catch((err) => console.error('quit was cancelled because saving or shutdown failed', err)).finally(() => {
@@ -1883,6 +1898,7 @@ app.whenReady().then(async () => {
     if (rec) stopMeeting(rec.id, 'quit')
     await Promise.all([savedDrained, settleRecording().then(() => settleTranscription())])
     await Promise.allSettled([drainAudio(), escribaIpc.drainBeforeClose()])
+    await Promise.allSettled(pendingRemovals)
     escribaIpc.stop()
     await Promise.all([qwen3Asr.unload(), model.unload().catch(() => {}), embedder.unload().catch(() => {})])
     try { store.close() } catch { /* already closed */ }

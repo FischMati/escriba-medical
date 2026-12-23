@@ -20,7 +20,7 @@ const fake = <T = unknown>(app: ElectronApplication, fn: string, arg?: unknown) 
   app.evaluate((_e, [fn, arg]) => (globalThis as unknown as Record<string, Record<string, (a?: unknown) => unknown>>).__fake__[fn as string](arg), [fn, arg] as const) as Promise<T>
 const signals = (app: ElectronApplication, r: Reading) => fake(app, 'signals', r)
 const advance = (app: ElectronApplication, ms: number) => fake(app, 'advance', ms)
-const notice = (app: ElectronApplication) => fake<{ title: string; body: string } | null>(app, 'notice')
+const notice = (app: ElectronApplication) => fake<{ title: string } | null>(app, 'notice')
 const cards = (app: ElectronApplication) => app.windows().filter((w) => !w.isClosed() && w.url().includes('#prompt')).length
 const windowOf = async (app: ElectronApplication, hash: string): Promise<Page> => {
   for (let i = 0; i < 100; i++) {
@@ -56,7 +56,7 @@ test('the quiet call ends: after the grace the recording stops by itself, with n
     // nothing asked
     expect(cards(app)).toBe(0)
     // the window is away in test runs: the notification says it, and clicking it opens the note to resume
-    await expect.poll(() => notice(app)).toEqual({ title: 'Recording stopped when the call ended.', body: 'Design review' })
+    await expect.poll(() => notice(app)).toEqual({ title: 'Recording stopped when the call ended.' })
     await expect.poll(async () => (await fake<{ view: { kind: string; callEnded?: boolean } | null }>(app, 'widget')).view).toMatchObject({ kind: 'captured', callEnded: true })
     // Automatic stops use the existing system notice, never a finished recorder or a second notice.
     await expect.poll(() => fake(app, 'widget')).toMatchObject({ visible: false, bounds: null, notice: null })

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { AudioExt } from '../main/audio'
@@ -219,6 +220,13 @@ export function createCaptureStorage(o: StorageOptions) {
         const dest = join(temp, plain)
         const meta = await bridge().decryptAudioToFile(file, dest)
         if (meta.ext !== o.format || meta.plainSize !== regular(dest).size) throw new Error('Pista de audio incompleta.')
+        // A recorder killed before its first save (every 5 s) leaves no index: nothing can open that file, and the
+        // helper would refuse all the others with it. Set it apart, still encrypted.
+        if (!meta.plainSize || (o.format === 'm4a' && !(await readFile(dest)).includes('moov'))) {
+          rmSync(dest)
+          renameSync(file, archive(dir, name))
+          continue
+        }
         files.push(plain)
       }
       return await run(temp, files)
@@ -235,10 +243,10 @@ export function createCaptureStorage(o: StorageOptions) {
     if (existsSync(join(dir, ready))) throw new Error('Hay una unión pendiente de recuperar.')
     const stage = join(dir, writing)
     await withInputs(dir, async (temp, files) => {
+      // None if the new part ended before any sound: publishing then only clears its start time.
       const tracks = new Set(files.filter(file => piece.test(file)).map(file => file.split('.')[0]))
-      if (!tracks.size) throw new Error('Faltan los tramos de la grabación.')
-      await helper(temp)
-      if (names(temp).some(name => piece.test(name) || timing.test(name))) throw new Error('Quedaron tramos sin unir.')
+      if (tracks.size) await helper(temp)
+      if (names(temp).some(name => piece.test(name))) throw new Error('Quedaron tramos sin unir.')
       mkdirSync(stage, { mode: 0o700 })
       try {
         for (const track of tracks) {

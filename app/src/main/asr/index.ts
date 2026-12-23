@@ -12,12 +12,13 @@ type LocalOptions = Omit<OriginalOptions, 'send' | 'store'> & Pick<HookTranscrip
 // Only broadcast a final when its exact object was successfully committed.
 export function hookTranscription({ store, send, warn, ...options }: LocalOptions) {
   const committed = new WeakMap<object, number>()
-  // A retry resumes at the last committed line. Once a write fails, never
-  // advance that boundary across missing audio in this pass.
-  const failed = new Set<string>()
+  // Lines a write left out. A retry resumes at the last committed line, so never
+  // save past them: while recording they go first in the next write, and in a
+  // saved recording the rest of the pass is refused.
+  const unsaved = new Map<string, Parameters<LocalOptions['store']['addSegments']>[0]>()
   const storage: LocalOptions['store'] = {
     updateMeeting(id, changes) {
-      if (changes.transcriptionPending === true) failed.delete(id)
+      if (changes.transcriptionPending === true) unsaved.delete(id)
       return store.updateMeeting(id, changes)
     },
     meeting: store.meeting?.bind(store),
@@ -37,17 +38,21 @@ export function hookTranscription({ store, send, warn, ...options }: LocalOption
       }
     }),
     addSegments(lines) {
-      const id = lines[0]?.meetingId
-      if (id && failed.has(id)) throw new Error('Incomplete transcript write')
-      try {
-        const ids = store.addSegments(lines)
-        lines.forEach((line, i) => committed.set(line, ids[i]))
-        return ids
-      } catch (err) {
-        if (id) failed.add(id)
-        warn('transcribe-failed')
+      const id = lines[0]?.meetingId, late = unsaved.get(id) ?? []
+      if (late.length && store.meeting?.(id)?.state !== 'recording') throw new Error('Incomplete transcript write')
+      let ids: number[]
+      try { ids = store.addSegments([...late, ...lines]) }
+      catch (err) {
+        unsaved.set(id, [...late, ...lines])
+        if (!late.length) warn('transcribe-failed')
         throw err
       }
+      unsaved.delete(id)
+      ids = ids.slice(late.length)
+      lines.forEach((line, i) => committed.set(line, ids[i]))
+      // Core already tried to show the late ones: the screens read them from the store
+      if (late.length) options.refresh?.(id)
+      return ids
     },
   }
   return local.hookTranscription({ ...options, store: storage, warn, send(line) {

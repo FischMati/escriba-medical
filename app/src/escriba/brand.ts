@@ -10,6 +10,8 @@ const ES_OVERRIDES: Record<string, string> = {
   'You can add notes here to guide the summary.': 'Escribí tus notas para orientar el resumen.',
   "Let everyone know you're recording.": 'Avisá que estás grabando.',
   'Recording & notes': 'Grabación y notas',
+  "When off, new meetings' audio is deleted once the summary is saved.":
+    'Si lo apagás, el audio de las sesiones nuevas se borra al guardar el resumen. Si generás los resúmenes manualmente, se borra al terminar la transcripción.',
   'Like Yogurt? Sharing it or starring it on GitHub helps us keep building it.': 'Compartí el enlace a Escriba Medical o consultá su código en GitHub.',
   'What Yogurt can use': 'Permisos',
   'Star us on GitHub': 'Código en GitHub',

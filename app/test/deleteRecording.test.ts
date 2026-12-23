@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openStore, type Store } from '../src/main/store'
@@ -8,9 +8,11 @@ import { deleteRecording } from '../src/main/deleteRecording'
 import { trackFile, createAudioHandler } from '../src/main/audio'
 import { hookNotes } from '../src/main/notes'
 import { createQueue } from '../src/main/notes/queue'
+import { createSavedTranscriptions } from '../src/main/savedTranscription'
+import { setLanguage, t } from '../src/shared/i18n'
 
 const roots: string[] = [], stores: Store[] = []
-afterEach(() => { vi.useRealTimers(); stores.splice(0).forEach(s => s.close()); roots.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })) })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); stores.splice(0).forEach(s => s.close()); roots.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })) })
 function setup({ transcript = true, summary = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'yogurt-recording-')); roots.push(root)
   const store = openStore(join(root, 'yogurt.db')); stores.push(store)
@@ -74,6 +76,70 @@ describe('deleting only a recording', () => {
     s.store.setNotes(s.m.id, { enhanced: 'Summary saved' })
     expect(await s.remove(() => true)).toBe('kept')
     expect(await s.remove(() => false)).toBe('deleted')
+  })
+  it('with summaries by hand none may ever come: the audio goes once its transcript is whole, and never before', async () => {
+    const s = setup({ summary: false }), part = join(s.dir, 'part.1.json')
+    const stays = async (result: string, keep = false) => {
+      const files = readdirSync(s.dir)
+      expect(await s.remove(() => keep)).toBe(result)
+      expect(readdirSync(s.dir)).toEqual(files)
+    }
+    // its summary is on its way
+    await stays('kept')
+    s.store.updateMeeting(s.m.id, { summaryManual: true })
+    // recordings are kept
+    await stays('kept', true)
+    // some of it is still to be transcribed
+    s.store.updateMeeting(s.m.id, { transcriptionPending: true })
+    await stays('not-transcribed')
+    s.store.updateMeeting(s.m.id, { transcriptionPending: false })
+    // some of it is still to be joined
+    writeFileSync(part, '{}')
+    await stays('failed')
+    rmSync(part)
+    // recording goes on
+    s.store.updateMeeting(s.m.id, { state: 'recording' })
+    await stays('recording')
+    s.store.updateMeeting(s.m.id, { state: 'stopped' })
+    expect(await s.remove(() => false)).toBe('deleted')
+    expect(readdirSync(s.dir)).toEqual(['metadata.json'])
+    expect(s.store.segments(s.m.id).map(l => l.text)).toEqual(['Launch on Tuesday'])
+
+    const silent = setup({ transcript: false, summary: false })
+    silent.store.updateMeeting(silent.m.id, { summaryManual: true })
+    expect(await silent.remove(() => false)).toBe('not-transcribed')
+    expect(existsSync(join(silent.dir, 'me.m4a'))).toBe(true)
+  })
+  it.each([true, false])('a saved recording read to the end gives its audio up once the queue lets go of it (read whole: %s)', async whole => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const s = setup({ summary: false }), removals: Promise<string>[] = []
+    s.store.updateMeeting(s.m.id, { summaryManual: true })
+    const saved = createSavedTranscriptions({ store: s.store, ready: () => true, recording: () => false, changed: () => {}, summarize: () => {},
+      tracks: async () => ({ them: (async function* () { yield new Float32Array(16) })() }), transcribe: async () => whole,
+      transcribed: () => queueMicrotask(() => { removals.push(s.remove(() => false)) }) })
+    s.deps.busy = () => saved.owns(s.m.id)
+    await saved.start(s.m.id)
+    await vi.waitFor(() => expect(s.store.meeting(s.m.id)?.transcriptionState).toBe(whole ? 'done' : 'error'))
+    expect(await Promise.all(removals)).toEqual(whole ? ['deleted'] : [])
+    expect(existsSync(join(s.dir, 'me.m4a'))).toBe(!whole)
+  })
+  it('the app does so after a live and a saved transcript, not before a second reading, and quitting or locking waits for it', () => {
+    const main = readFileSync(new URL('../src/main/index.ts', import.meta.url), 'utf8')
+    expect(main).toContain('void transcript.then(() => removeUnsummarized(m.id), () => undefined)')
+    expect(main).toContain('queueMicrotask(() => removeUnsummarized(id))')
+    expect(main).toMatch(/removeUnsummarized = [^}]+\?\.summaryManual && [^}]+\.asrReread\?\.includes\(id\)\) removeAfter\(id\)/)
+    for (const [from, to] of [["app.on('before-quit'", 'finishQuit()\n'], ['setLockTeardown(', 'store.close()']]) {
+      const start = main.indexOf(from), closing = main.slice(start, main.indexOf(to, start))
+      expect(closing.indexOf('drainAudio()')).toBeGreaterThan(0)
+      expect(closing.indexOf('await Promise.allSettled(pendingRemovals)')).toBeGreaterThan(closing.indexOf('drainAudio()'))
+    }
+  })
+  it('Settings says when the audio goes with summaries by hand', () => {
+    const settings = readFileSync(new URL('../src/renderer/src/screens/Settings.tsx', import.meta.url), 'utf8')
+    setLanguage('es')
+    try {
+      expect(t(/t\("(When off, new meetings' audio[^"]+)"\)/.exec(settings)![1])).toContain('Si generás los resúmenes manualmente, se borra al terminar la transcripción.')
+    } finally { setLanguage('en') }
   })
   it('keeps older recordings when delayed summaries arrive, and deletes only after the current opt-out time', async () => {
     const s = setup({ summary: false }), file = join(s.root, 'settings.json')

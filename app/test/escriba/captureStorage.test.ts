@@ -336,6 +336,72 @@ it('fails closed on an incomplete input without stranding the unaffected track o
   checkBothTones()
 })
 
+it.each(['at Stop', 'at the next launch'])('a continued recording that ended before any sound leaves the session as it was (%s)', async when => {
+  parts(dir)
+  await storage().close(dir)
+  const before = tracks.map(track => readFileSync(join(dir, track + '.wav.enc')))
+  const audio = storage()
+  // the recorder notes when the part starts, and removes both tracks if nothing reached them
+  writeFileSync(join(audio.writerDir(dir), 'part.1.json'), JSON.stringify({ startMs: 1000 }))
+  if (when === 'at Stop') { await audio.join(dir); await audio.close(dir) }
+  else await audio.recover(() => true, () => false)
+  audio.assertComplete(dir)
+  expect(readdirSync(dir).sort()).toEqual(['me.wav.enc', 'them.wav.enc'])
+  tracks.forEach((track, i) => expect(readFileSync(join(dir, track + '.wav.enc')).equals(before[i])).toBe(true))
+  expect(await audio.prepareAppend(dir)).toEqual({ part: 1, startMs: 1000 })
+})
+
+// A recorder killed before its first save (every 5 s) leaves an m4a without its index (moov), or an empty one: nothing can open it.
+const m4a = (text: string) => Buffer.from('ftyp moov ' + text), cut = (text: string) => Buffer.from('ftyp mdat ' + text)
+it.each([
+  ['the second part', { 'me.m4a': m4a('A'), 'them.m4a': m4a('a'), 'me.1.m4a': cut('B'), 'them.1.m4a': cut('b'), 'me.2.m4a': m4a('C'), 'them.2.m4a': m4a('c') }, ['ftyp moov Aftyp moov C', 'ftyp moov aftyp moov c']],
+  ['the last part', { 'me.m4a': m4a('A'), 'them.m4a': m4a('a'), 'me.1.m4a': cut('B'), 'them.1.m4a': Buffer.alloc(0) }, ['ftyp moov A', 'ftyp moov a']],
+  ['the first part', { 'me.m4a': cut('A'), 'them.m4a': Buffer.alloc(0), 'me.1.m4a': m4a('B'), 'them.1.m4a': m4a('b') }, ['ftyp moov B', 'ftyp moov b']],
+  ['one side of the first part, with nothing after it', { 'me.m4a': cut('A'), 'them.m4a': m4a('a'), 'them.1.m4a': m4a('b') }, [null, 'ftyp moov aftyp moov b']],
+])('a part cut before its first save does not hold back the rest: %s', async (_which, files, joined) => {
+  // as the real helper: one file it cannot open and it does nothing
+  const read = (temp: string) => readdirSync(temp).filter(name => name.endsWith('.m4a')).map(name => {
+    if (!readFileSync(join(temp, name)).includes('moov')) throw new Error('unreadable ' + name)
+    return name
+  })
+  const audio = storage({ format: 'm4a',
+    join: async temp => {
+      read(temp)
+      for (const track of tracks) {
+        const main = join(temp, track + '.m4a'), rest = [1, 2].map(part => join(temp, `${track}.${part}.m4a`)).filter(file => existsSync(file))
+        if (!rest.length) continue
+        writeFileSync(main, Buffer.concat([main, ...rest].filter(file => existsSync(file)).map(file => readFileSync(file))))
+        rest.forEach(file => rmSync(file))
+      }
+    },
+    prepare: async temp => ({ part: 1, startMs: read(temp).length }) })
+  for (const [name, bytes] of Object.entries(files)) {
+    writeFileSync(join(dir, name), bytes)
+    const part = /\.(\d)\./.exec(name)?.[1]
+    if (part) writeFileSync(join(dir, `part.${part}.json`), JSON.stringify({ startMs: Number(part) * 1000 }))
+  }
+  await audio.join(dir)
+  await audio.close(dir)
+  audio.assertComplete(dir)
+  tracks.forEach((track, i) => {
+    const file = join(dir, track + '.m4a.enc')
+    expect(existsSync(file) ? plain(file).toString() : null).toBe(joined[i])
+  })
+  expect(await audio.prepareAppend(dir)).toEqual({ part: 1, startMs: joined.filter(Boolean).length })
+  // every file the recorder wrote is still there, encrypted and byte for byte
+  const kept = readdirSync(join(dir, 'original')).map(name => join(dir, 'original', name)).map(file => bridge.audioEncMeta(file).plainSize ? plain(file).toString() : '')
+  for (const bytes of Object.values(files)) expect([...kept, ...joined]).toContain(bytes.toString())
+})
+
+it('a session whose only recording was cut before its first save can be recorded into again', async () => {
+  const prepare = vi.fn(async (temp: string) => ({ part: 1, startMs: readdirSync(temp).length }))
+  const audio = storage({ format: 'm4a', prepare })
+  writeFileSync(join(dir, 'me.m4a'), cut('A'))
+  writeFileSync(join(dir, 'them.m4a'), cut('a'))
+  expect(await audio.prepareAppend(dir)).toEqual({ part: 1, startMs: 0 })
+  expect(readdirSync(join(dir, 'original'))).toHaveLength(2)
+})
+
 it('does not commit or delete on a successful helper exit with leftover numbered tracks', async () => {
   const audio = storage({ join: async () => {} })
   parts(dir)

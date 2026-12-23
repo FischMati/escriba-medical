@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { localeTag } from '../src/shared/dates'
 import { oneEdit, parseSearchQuery } from '../src/shared/searchQuery'
 
 const now = new Date(2026, 10, 12, 14)
@@ -8,6 +10,16 @@ it.each(['', '   ', '\n\t'])('leaves a blank query unfiltered: %j', query => {
   expect(parse(query)).toEqual({ text: query, words: [], date: undefined, jumpAt: undefined })
 })
 const at = (month: number, day: number, year = 2026) => new Date(year, month - 1, day).getTime()
+
+it('Ask works on a Mac whose region is set apart from its language', () => {
+  // Latin American Spanish with Argentina's formats, as macOS says it: Intl refuses that tag
+  const app = { getSystemLocale: () => 'es-419@rg=arzzzz' }
+  expect(() => parse('qué dijimos last week', app.getSystemLocale())).toThrow(RangeError)
+  const main = readFileSync(new URL('../src/main/index.ts', import.meta.url), 'utf8')
+  const locale = new Function('app', 'localeTag', `return (${/hookConversations\(\{[^]+?\blocale: (.+),\r?\n/.exec(main)![1]})()`)
+  expect(parse('qué dijimos last week', locale(app, localeTag)).date).toBeDefined()
+  expect(parse('qué dijimos last week', locale({ getSystemLocale: () => '' }, localeTag)).date).toBeDefined()
+})
 
 describe('search dates', () => {
   it.each(['nov 10', 'november 10', '11/10', 'Nov. 10th', 'nov 10 2026'])('extracts %s from the words', date => {

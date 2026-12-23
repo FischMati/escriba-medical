@@ -15,6 +15,12 @@ export function medicalAsr({ savedNames, ...device }: MedicalOptions): AsrBacken
     hookTranscription({ server: _server, speech: _speech, transcriber: _transcriber, ...options }) {
       local.hookTranscription({ ...options, ...device })
     },
+    // Quitting and locking seal the audio next, which waits for its transcript. Past the limit, what is still
+    // unread is let go: the next launch reads it from the saved recording.
+    async settleTranscription(capMs) {
+      await local.settleTranscription(capMs)
+      for (const { meetingId } of local.transcriptPartials()) void local.cancelTranscript(meetingId)
+    },
     async transcribeRecorded(id, tracks, stopped, options) {
       // A decoder may own a temporary decrypted file. Close even if another
       // track fails before Yogurt reaches the normal end of feedRecording.

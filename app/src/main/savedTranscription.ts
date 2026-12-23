@@ -119,7 +119,8 @@ export function createSavedTranscriptions(d: {
     // A failed chunk can be followed by successful chunks before the lock.
     // Don't let a cancellation hide that failure and bless a partial draft.
     recognitionFailed(){if(running?.id && d.store.meeting(running.id)?.transcriptionAgain)running.recognitionFailed=true},
-    pause(){running?.abort.abort()},
+    /** Resolves once the reading under way has let go of its audio. */
+    pause(){running?.abort.abort();return drained},
     shutdown(){quitting=true;running?.abort.abort();return drained},
     resume(){quitting=false;void pump()},
     pump,

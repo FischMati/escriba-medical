@@ -303,7 +303,12 @@ export function hookNotes(p: {
   const queueWrite = (id: string, note?: string, allowPartial = false) => {
     const meeting = p.store.meeting(id)
     if (incomingTranscriptOpen(meeting?.source)) return Promise.resolve()
-    if (meeting?.transcriptionPending && (meeting.transcriptionDeferred || meeting.transcriptionState || meeting.source==='audio-file') && !allowPartial) return Promise.resolve()
+    if (meeting?.transcriptionPending && (meeting.transcriptionDeferred || meeting.transcriptionState || meeting.source==='audio-file') && !allowPartial) {
+      // The saved recording finishes this transcript and asks for the notes then (Yogurt 648f7e3b): the placeholder of
+      // Stop goes now, or writeAgain takes it for a summary under way.
+      if (live.get(id)?.status === 'waiting') { live.delete(id); p.send(view(id)) }
+      return Promise.resolve()
+    }
     console.info('NOTES', `queued the notes of ${id}`)
     stopped.delete(id)
     set(id, 'waiting')
