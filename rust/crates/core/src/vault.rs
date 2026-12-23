@@ -451,18 +451,16 @@ impl UnlockedVault {
     /// Elimina el contacto, lo quita de las sesiones propias y descarta lo que tenía pendiente de envío.
     pub fn delete_contact(&self, id: &Uuid) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
-        let mailbox = self.contact(id).ok().map(|c| c.identity.mailbox_id());
         for mut m in self.meetings()? {
             if self.is_mine(&m) && m.shared_with.contains(id) {
                 m.shared_with.retain(|x| x != id);
                 self.save_meeting(&m)?;
             }
         }
-        if let Some(mb) = mailbox {
-            for item in self.outbox()? {
-                if item.mailbox == mb {
-                    self.outbox_done(&item.id)?;
-                }
+        if let Ok(contact) = self.contact(id) {
+            let mailbox = contact.identity.mailbox_id();
+            for item in self.outbox()?.iter().filter(|item| item.mailbox == mailbox) {
+                self.outbox_done(&item.id)?;
             }
         }
         for kind in ["sent-name", "pending-name", "received-name", "pair-name", "contact-alias"] {
@@ -521,12 +519,9 @@ impl UnlockedVault {
 
     /// Cancela una invitación. Devuelve el token para borrar la oferta del relay.
     pub fn cancel_invite(&self, invite_id: &str) -> Result<Option<String>> {
-        let rec: Option<InviteRecord> = self.get("invite", invite_id)?;
+        let Some(rec) = self.get::<InviteRecord>("invite", invite_id)? else { return Ok(None) };
         self.delete("invite", invite_id)?;
-        Ok(match rec {
-            Some(r) => Some(InviteSecrets::from_code(&r.code)?.delete_token.clone()),
-            None => None,
-        })
+        Ok(Some(InviteSecrets::from_code(&rec.code)?.delete_token))
     }
 
     /// Lado de quien recibe el código: con la oferta ya descifrada, agrega el contacto
