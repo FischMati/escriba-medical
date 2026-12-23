@@ -3,7 +3,6 @@ import { createWhisperServer, type WhisperServer } from '../main/yogurt/server'
 import { clipStart, hearsClip } from '../main/yogurt/speedCheck'
 import { workerBinaryPath } from './bridge'
 import type { EscribaSetup } from './qwen3Setup'
-import type { Qwen3AsrController } from './qwen3Asr'
 
 export function whisperFiles() {
   const dir = dirname(workerBinaryPath())
@@ -18,7 +17,7 @@ export function whisperFiles() {
 // single-engine protocol, so an offline upgrade keeps working.
 export function medicalSpeech(
   setup: Pick<EscribaSetup, 'qwen3Paths' | 'backup' | 'wantWhisper'>,
-  qwen: Pick<Qwen3AsrController, 'server'>,
+  qwen: { server(): WhisperServer },
   off: () => string | null = () => null,
   onGpuOff?: () => void,
 ) {

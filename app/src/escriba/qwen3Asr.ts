@@ -14,15 +14,7 @@ export type Qwen3AsrOptions = {
   detect?: Parameters<typeof qwenServer>[1]
 }
 
-export type Qwen3AsrController = {
-  server: () => ReturnType<typeof qwenServer>
-  /** Cierra el sidecar `escriba-llm-worker` para liberar ~2,5 GB antes del resumen en PCs de 16 GB. */
-  unload: () => Promise<boolean>
-  /** Descarga el sidecar solo si no hay sesiones activas ni transcripciones en curso. */
-  unloadIfIdle: (busy: () => boolean) => Promise<boolean>
-}
-
-export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
+export function createQwen3Asr(opts: Qwen3AsrOptions) {
   let bridge = opts.bridge
   const native = (): Qwen3Bridge => bridge ??= loadEscribaBridge()
 
@@ -89,6 +81,7 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
     }
   }
 
+  /** Cierra el sidecar `escriba-llm-worker` para liberar ~2,5 GB antes del resumen en PCs de 16 GB. */
   async function unload(): Promise<boolean> {
     generation++
     loaded = false
@@ -99,6 +92,7 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
     return unloaded
   }
 
+  /** Descarga el sidecar solo si no hay sesiones activas ni transcripciones en curso. */
   async function unloadIfIdle(busy: () => boolean): Promise<boolean> {
     if (busy()) return false
     if (inFlight > 0) { pendingRelease = busy; return false }
