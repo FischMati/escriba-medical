@@ -227,7 +227,8 @@ it.each(['Control anual.', 'Se mantiene afebril.', 'Se observaron lesiones.'])(
       core.hookTranscription({ modelPath: () => 'local.gguf', send, warn: vi.fn(), spoken: () => 'es', store })
       async function* track() { yield empty; yield samples; yield empty }
       expect(await core.transcribeRecorded(meeting.id, { them: track() })).toBe(true)
-      expect(infer.mock.calls[0][0].prompt).toBe('With Lucas.')
+      expect(infer.mock.calls[0][0].prompt).toBeUndefined()
+      expect(meetingWords(store.meeting(meeting.id)!).names).toContain('Lucas')
       expect(store.segments(meeting.id).map(row => row.text)).toEqual([text])
       expect(send).toHaveBeenCalledWith(expect.objectContaining({ text }))
       expect(meetingWords(store.meeting(meeting.id)!)).toMatchObject({ title: 'Control anual', jargon: words })

@@ -45,6 +45,7 @@ pub struct Qwen3LoadOpts {
 
 #[napi(object)]
 pub struct Qwen3ReadyInfo {
+    pub gpu: bool,
     pub model: String,
     pub n_ctx: u32,
     pub info: String,
@@ -64,6 +65,8 @@ pub struct Qwen3TranscribeOpts {
 #[napi(object)]
 pub struct Qwen3TranscriptResult {
     pub text: String,
+    pub pieces: Vec<String>,
+    pub logprobs: Vec<f64>,
     pub elapsed_ms: f64,
     pub audio_ms: f64,
 }
@@ -108,6 +111,7 @@ pub async fn qwen3_asr_load(opts: Qwen3LoadOpts) -> Result<Qwen3ReadyInfo> {
     .map_err(err)?;
 
     Ok(Qwen3ReadyInfo {
+        gpu: ready.gpu,
         model: ready.model,
         n_ctx: ready.n_ctx,
         info: ready.info,
@@ -129,6 +133,8 @@ pub async fn qwen3_asr_transcribe(opts: Qwen3TranscribeOpts) -> Result<Qwen3Tran
 
     Ok(Qwen3TranscriptResult {
         text: res.text,
+        pieces: res.pieces,
+        logprobs: res.logprobs,
         elapsed_ms: res.elapsed_ms as f64,
         audio_ms: res.audio_ms as f64,
     })

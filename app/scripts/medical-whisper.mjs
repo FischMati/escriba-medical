@@ -56,6 +56,7 @@ export function buildWhisperServer({ yogurt, archive, cmake, bin, utf8Manifest }
   const vulkan = win && !!process.env.VULKAN_SDK
   const { patches, flags } = serverOptions(process.platform, vulkan)
   const files = patches.map(file => join(yogurt, 'native', file))
+  files.push(join(root, 'app/native/medical-whisper-loopback.patch'))
   const stamp = join(dir, 'inputs')
   const inputs = createHash('sha256').update(JSON.stringify([whisperCommit, process.arch, flags]))
   for (const file of files) inputs.update(readFileSync(file))

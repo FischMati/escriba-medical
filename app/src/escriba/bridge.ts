@@ -16,6 +16,7 @@ export type Qwen3LoadOpts = {
 }
 
 export type Qwen3ReadyInfo = {
+  gpu?: boolean
   model: string
   nCtx: number
   info: string
@@ -33,6 +34,8 @@ export type Qwen3TranscribeOpts = {
 
 export type Qwen3TranscriptResult = {
   text: string
+  pieces?: string[]
+  logprobs?: number[]
   elapsedMs: number
   audioMs: number
 }

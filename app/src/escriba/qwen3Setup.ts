@@ -1,3 +1,4 @@
+import type { whisperBackup } from './whisperBackup'
 import type { Catalog, CatalogAsr } from '@yogurt/picker'
 import { copyFileSync, existsSync, linkSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -89,6 +90,7 @@ export type EscribaSetup = {
   start(): Promise<void>
   retry(): Promise<void>
   installed(): Installed | undefined
+  backup(): ReturnType<ReturnType<typeof whisperBackup>['current']>
   qwen3Paths(): Qwen3Paths | undefined
   modelActivity(): ReturnType<SetupController['modelActivity']>
   notesPath(): string | undefined
@@ -103,11 +105,11 @@ export type EscribaSetup = {
   idle(): Promise<void>
 }
 
-export type EscribaSetupDeps = Omit<SetupDeps, 'speed' | 'parakeet'>
+export type EscribaSetupDeps = Omit<SetupDeps, 'speed' | 'parakeet'> & { backup?: ReturnType<typeof whisperBackup> }
 
 /**
  * Envuelve `SetupController` de Yogurt garantizando:
- * - Cero descarga/ejecución de Whisper, Parakeet ni `speedCheck` en Windows/Linux.
+ * - El respaldo de Whisper se prepara aparte, sin bloquear la grabación.
  * - Descarga verificada por SHA-256 de ambos archivos de Qwen3-ASR (`Q8_0` + `mmproj`) en `<modelsDir>/asr/`.
  * - Progreso unificado y compatibilidad total con la gestión de modelos LLM/embeddings de Yogurt.
  */
@@ -145,7 +147,8 @@ export function createEscribaSetup(deps: EscribaSetupDeps): EscribaSetup {
     for (const l of listeners) l(st)
   }
 
-  inner.onState(() => {
+  inner.onState(s => {
+    if (s.phase === 'ready') deps.backup?.start()
     if (!phaseOverride) emit()
   })
 
@@ -212,6 +215,7 @@ export function createEscribaSetup(deps: EscribaSetupDeps): EscribaSetup {
       phaseOverride = undefined
       return start()
     }
+    deps.backup?.start()
     return inner.retry()
   }
 
@@ -226,6 +230,7 @@ export function createEscribaSetup(deps: EscribaSetupDeps): EscribaSetup {
     start,
     retry,
     installed: () => inner.installed(),
+    backup: () => deps.backup?.current(),
     qwen3Paths: () => {
       const model = inner.installed()?.asr
       if (!model || !mmprojPath) return undefined
@@ -235,6 +240,7 @@ export function createEscribaSetup(deps: EscribaSetupDeps): EscribaSetup {
       const base = inner.modelActivity()
       const downloads = new Map(base.downloads)
       if (mmprojDownloadFraction !== undefined) downloads.set(mmprojFull, mmprojDownloadFraction)
+      for (const [file, progress] of deps.backup?.downloads ?? []) downloads.set(file, progress)
       return { downloads, busy: base.busy || busy }
     },
     notesPath: () => inner.notesPath(),
@@ -244,8 +250,8 @@ export function createEscribaSetup(deps: EscribaSetupDeps): EscribaSetup {
     removeUpgrade: (retire) => inner.removeUpgrade(retire),
     onNotesModel: (cb) => inner.onNotesModel(cb),
     onEmbedModel: (cb) => inner.onEmbedModel(cb),
-    onWhisper: (cb) => inner.onWhisper(cb),
-    wantWhisper: () => {},
-    idle: () => inner.idle(),
+    onWhisper: (cb) => deps.backup?.onReady(cb) ?? inner.onWhisper(cb),
+    wantWhisper: () => deps.backup?.start(),
+    idle: async () => { await inner.idle(); await deps.backup?.idle() },
   }
 }

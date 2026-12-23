@@ -43,6 +43,7 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
   let loadingKey: string | undefined
   let generation = 0
   let inFlight = 0
+  let cpuOnly = false
   let pendingRelease: (() => boolean) | undefined
 
   const ensureLoaded = async (): Promise<Qwen3Bridge> => {
@@ -76,6 +77,7 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
           await bridge.qwen3AsrUnload()
           throw new Error('Qwen load cancelled')
         }
+        cpuOnly = !(ready.gpu ?? gpu)
         loadedKey = key
         console.info(
           'ESCRIBA ASR',
@@ -98,7 +100,7 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
       const bridge = await ensureLoaded()
       if (version !== generation) throw new Error('Qwen load cancelled')
       signal.throwIfAborted()
-      return (await bridge.qwen3AsrTranscribe(input)).text
+      return await bridge.qwen3AsrTranscribe(input)
     } catch (err) {
       if (!signal.aborted) loadedKey = undefined
       throw err
@@ -135,5 +137,5 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
     return native.qwen3AsrStatus()
   }
 
-  return { server: () => qwenServer(infer, opts.detect), unload, unloadIfIdle, status }
+  return { server: () => qwenServer(infer, opts.detect, () => cpuOnly), unload, unloadIfIdle, status }
 }

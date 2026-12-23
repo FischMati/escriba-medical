@@ -15,6 +15,52 @@ use zeroize::Zeroize;
 
 const N_BATCH: usize = 512;
 
+#[derive(Debug, Default)]
+pub struct Reading {
+    pub text: String,
+    pub pieces: Vec<String>,
+    pub logprobs: Vec<f64>,
+}
+
+// Greedy decoding chooses the largest logit. Subtract it before the
+// exponentials and read the distribution before the next decode.
+fn selected_logprob(logits: &[f32], index: usize) -> Result<f64, String> {
+    let best = f64::from(*logits.get(index).ok_or("Token Qwen inválido")?);
+    let score = -logits.iter().map(|&v| (f64::from(v) - best).exp()).sum::<f64>().ln();
+    if score.is_finite() && score <= 0.0 {
+        Ok(score)
+    } else {
+        Err("Distribución de Qwen inválida".into())
+    }
+}
+
+// Token boundaries can split a UTF-8 character. Decode it once, retaining
+// one confidence observation per token. The language header isn't speech.
+fn reading(bytes: &[u8], scores: Vec<(usize, f64)>) -> Reading {
+    let raw = String::from_utf8_lossy(bytes);
+    let mut result = Reading { text: parse_qwen3_asr_output(&raw), ..Reading::default() };
+    if result.text.is_empty() {
+        return result;
+    }
+    let marker = b"<asr_text>";
+    let mut start = bytes.windows(marker.len()).position(|s| s == marker)
+        .map_or(0, |p| p + marker.len());
+    for (end, score) in scores {
+        if end <= start || end > bytes.len() {
+            continue;
+        }
+        let slice = &bytes[start..end];
+        let used = match std::str::from_utf8(slice) {
+            Err(e) if e.error_len().is_none() && end < bytes.len() => e.valid_up_to(),
+            _ => slice.len(),
+        };
+        result.pieces.push(String::from_utf8_lossy(&slice[..used]).into_owned());
+        result.logprobs.push(score);
+        start += used;
+    }
+    result
+}
+
 pub struct Qwen3AsrEngine {
     model: LlamaModel,
     mtmd: MtmdContext,
@@ -60,9 +106,9 @@ impl Qwen3AsrEngine {
         language: Option<&str>,
         prompt: Option<&str>,
         max_tokens: u32,
-    ) -> Result<String, String> {
+    ) -> Result<Reading, String> {
         if pcm_16k.is_empty() {
-            return Ok(String::new());
+            return Ok(Reading::default());
         }
 
         let mut prompt_text = build_qwen3_asr_prompt(language, prompt);
@@ -110,6 +156,7 @@ impl Qwen3AsrEngine {
         let mut batch = LlamaBatch::new(1, 1);
         let mut out_bytes: Vec<u8> = Vec::new();
 
+        let mut scores = Vec::new();
         for step in 0..max_gen {
             let idx = if step == 0 { -1 } else { 0 };
             let token = sampler.sample(&ctx, idx);
@@ -124,15 +171,16 @@ impl Qwen3AsrEngine {
                 out_bytes.truncate(keep);
                 break;
             }
+            scores.push((out_bytes.len(), selected_logprob(ctx.get_logits_ith(idx), token.0 as usize)?));
             batch.clear();
             batch.add(token, pos, &[0], true).map_err(|e| e.to_string())?;
             pos += 1;
             ctx.decode(&mut batch).map_err(|e| format!("decode Qwen3-ASR: {e}"))?;
         }
 
-        let raw = String::from_utf8_lossy(&out_bytes).into_owned();
+        let output = reading(&out_bytes, scores);
         out_bytes.zeroize();
-        Ok(parse_qwen3_asr_output(&raw))
+        Ok(output)
     }
 }
 
@@ -184,6 +232,19 @@ pub fn parse_qwen3_asr_output(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn confidence_uses_the_chosen_token_without_header_or_utf8_loss() {
+        let lp = super::selected_logprob(&[1000.0, 1000.0], 1).unwrap();
+        assert!((lp + 2.0_f64.ln()).abs() < 1e-10);
+        assert!(super::selected_logprob(&[f32::NAN], 0).is_err());
+        let s = "language Spanish<asr_text>sí";
+        let n = s.len();
+        let r = super::reading(s.as_bytes(), vec![(n - 3, -4.0), (n - 1, -0.1), (n, -0.2)]);
+        assert_eq!(r.pieces.concat(), "sí");
+        assert_eq!(r.logprobs, vec![-0.1, -0.2]);
+        assert_eq!(super::reading(b"", vec![]).logprobs.len(), 0);
+    }
+
     use super::*;
 
     #[test]

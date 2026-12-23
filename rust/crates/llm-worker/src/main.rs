@@ -244,9 +244,11 @@ fn main() {
                     p.zeroize();
                 }
                 let resp = match result {
-                    Ok(text) => Response::Transcript {
+                    Ok(reading) => Response::Transcript {
                         id,
-                        text,
+                        text: reading.text,
+                        pieces: reading.pieces,
+                        logprobs: reading.logprobs,
                         elapsed_ms: started.elapsed().as_millis() as u64,
                     },
                     Err(message) => Response::Error { id: Some(id), message },

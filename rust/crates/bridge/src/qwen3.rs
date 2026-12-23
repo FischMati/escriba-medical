@@ -31,6 +31,7 @@ struct LoadedQwen3 {
 
 #[derive(Debug, Clone)]
 pub struct Qwen3Ready {
+    pub gpu: bool,
     pub model: String,
     pub n_ctx: u32,
     pub info: String,
@@ -49,6 +50,8 @@ pub struct Qwen3StatusSnapshot {
 #[derive(Debug, Clone)]
 pub struct Qwen3Transcript {
     pub text: String,
+    pub pieces: Vec<String>,
+    pub logprobs: Vec<f64>,
     pub elapsed_ms: u64,
     pub audio_ms: u64,
 }
@@ -188,6 +191,7 @@ fn spawn_and_load(
     };
 
     let ready = Qwen3Ready {
+        gpu,
         model,
         n_ctx,
         info,
@@ -257,6 +261,8 @@ pub fn transcribe_blocking(
         }
         return Ok(Qwen3Transcript {
             text: String::new(),
+            pieces: vec![],
+            logprobs: vec![],
             elapsed_ms: 0,
             audio_ms,
         });
@@ -283,8 +289,10 @@ pub fn transcribe_blocking(
         match send_res {
             Err(e) => Err(format!("Error enviando audio al worker Qwen3-ASR: {e}")),
             Ok(()) => match loaded.worker.recv::<llm::Response>() {
-                Ok(llm::Response::Transcript { text, elapsed_ms, .. }) => Ok(Qwen3Transcript {
+                Ok(llm::Response::Transcript { text, pieces, logprobs, elapsed_ms, .. }) => Ok(Qwen3Transcript {
                     text: text.trim().to_string(),
+                    pieces,
+                    logprobs,
                     elapsed_ms,
                     audio_ms,
                 }),

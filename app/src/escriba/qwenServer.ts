@@ -5,11 +5,12 @@ import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { requestTimeoutMs } from '../main/yogurt/transcribe'
-import type { WhisperServer } from '../main/yogurt/server'
-import type { Qwen3TranscribeOpts } from './bridge'
+import { LIVE_CPU_RTF, type WhisperServer } from '../main/yogurt/server'
+import type { ParakeetToken } from '../main/yogurt/parakeet'
+import type { Qwen3TranscriptResult, Qwen3TranscribeOpts } from './bridge'
 import { workerBinaryPath } from './bridge'
 
-type Infer = (input: Qwen3TranscribeOpts, signal: AbortSignal) => Promise<string>
+type Infer = (input: Qwen3TranscribeOpts, signal: AbortSignal) => Promise<Qwen3TranscriptResult | string>
 type Speech = false | { start: number; end: number }
 type Detect = (wav: Buffer, signal: AbortSignal) => Promise<Speech>
 const maxBody = 2 * 1024 * 1024
@@ -47,7 +48,30 @@ export const containsSpeech: Detect = (wav, signal) => new Promise((resolve, rej
   child.stdin.end(framed)
 })
 
-export function qwenServer(infer: Infer, detect: Detect = containsSpeech): WhisperServer {
+// Yogurt uses the number and mean log probability of emitted pieces. Never
+// substitute a mean for all tokens, count the language header or guess a score.
+export function qwenTokens(result: Qwen3TranscriptResult, start: number, end: number): ParakeetToken[] {
+  const { text, pieces, logprobs } = result
+  if (!text.trim()) return []
+  if (!pieces?.length || pieces.length !== logprobs?.length ||
+      logprobs.some(p => !Number.isFinite(p) || p > 0) ||
+      pieces.join('').replace(/\s+/gu, ' ').trim() !== text) {
+    throw new Error('Missing or invalid Qwen confidence')
+  }
+  let space = false
+  return pieces.map((piece, i) => {
+    const value = ((space ? ' ' : '') + piece).replace(/\s+/gu, ' ')
+    space = value.endsWith(' ')
+    return { text: value.trimEnd(), logprob: logprobs[i], start, end }
+  })
+}
+
+export function qwenServer(infer: Infer, detect: Detect = containsSpeech, cpu = () => false): WhisperServer {
+  // The bridge may have fallen back to the CPU even when GPU was requested.
+  // Report real elapsed/audio ratios to Yogurt. It owns the handoff.
+  let ratios: number[] = []
+  let timedOut = false
+  const average = () => ratios.reduce((n, value) => n + value, 0) / ratios.length
   let address: string | undefined
   let opening: Promise<string> | undefined
   let launches = 0
@@ -86,7 +110,10 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech): Whisp
             wav.readUInt16LE(32) !== 2 || wav.readUInt16LE(34) !== 16 || wav.toString('latin1', 36, 40) !== 'data' ||
             wav.readUInt32LE(40) !== wav.length - 44 || wav.length % 2) throw new Error('Invalid audio')
         const samples = (wav.length - 44) / 2
+        const primary = !data.has('response_format')
         const segments = []
+        let tokens: ParakeetToken[] = []
+        let text = ''
         const speech = samples && await detect(wav, stop.signal)
         if (speech) {
           const { start, end } = speech
@@ -97,12 +124,17 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech): Whisp
           const partial = data.get('beam_size') === '1'
           const language = String(data.get('language') ?? 'auto')
           const prompt = String(data.get('prompt') ?? '') || undefined
-          const text = await infer({ pcm, language, prompt, partial, maxTokens: partial ? 192 : 384 }, stop.signal)
-          // Qwen reports one string, no word timestamps, language probabilities or logprobs.
-          if (text) segments.push({ start: start / 16000, end: end / 16000, text })
+          const result = await infer({ pcm, language, prompt, partial, maxTokens: partial ? 192 : 384 }, stop.signal)
+          text = typeof result === 'string' ? result : result.text
+          if (primary) {
+            if (typeof result === 'string') throw new Error('Missing Qwen confidence')
+            tokens = qwenTokens(result, start / 16000, end / 16000)
+          } else if (text) {
+            segments.push({ start: start / 16000, end: end / 16000, text })
+          }
         }
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-        res.end(JSON.stringify({ segments }))
+        res.end(JSON.stringify(primary ? { text, tokens } : { segments }))
       } catch {
         if (!res.destroyed) res.writeHead(500).end()
       } finally { active.delete(stop) }
@@ -144,8 +176,19 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech): Whisp
       if (at === address) kill()
       return url()
     },
-    // Hardware selection and the life of the native worker belong to its bridge.
-    cpuOnly: false, cpuRtf: null, tooSlow: false, timeoutMs: requestTimeoutMs,
-    gpuAgain: () => false, resetBudget() {}, timed() {}, slow() {},
+    get cpuOnly() { return cpu() },
+    get cpuRtf() { return cpu() && ratios.length ? average() : null },
+    get tooSlow() { return cpu() && (timedOut || (ratios.length >= 2 && average() > LIVE_CPU_RTF)) },
+    timeoutMs(samples) {
+      const base = requestTimeoutMs(samples)
+      return cpu() && ratios.length ? Math.max(base, Math.round(samples / 16 * Math.max(...ratios) * 4)) : base
+    },
+    gpuAgain: () => false,
+    resetBudget() { ratios = []; timedOut = false },
+    timed(samples, ms, at) {
+      if (!cpu() || samples <= 0 || (at && at !== address)) return
+      ratios = [...ratios, ms / (samples / 16)].slice(-5)
+    },
+    slow() { if (cpu()) timedOut = true },
   }
 }

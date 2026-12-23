@@ -130,7 +130,15 @@ pub mod llm {
         Done { id: u64, prompt_tokens: u32, completion_tokens: u32, elapsed_ms: u64 },
         Error { id: Option<u64>, message: String },
         Count { tokens: usize, context: u32 },
-        Transcript { id: u64, text: String, elapsed_ms: u64 },
+        Transcript {
+            id: u64,
+            text: String,
+            elapsed_ms: u64,
+            #[serde(default)]
+            pieces: Vec<String>,
+            #[serde(default)]
+            logprobs: Vec<f64>,
+        },
         Prefilled { id: u64, cached_tokens: u32, decoded_tokens: u32, elapsed_ms: u64 },
     }
 }

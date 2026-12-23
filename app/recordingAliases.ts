@@ -12,6 +12,9 @@ export const medicalSpeechVocabulary = {
   name: 'medical-speech-vocabulary',
   enforce: 'pre' as const,
   resolveId(source: string, importer?: string) {
+    if (source === './transcribe' && importer?.replaceAll('\\', '/').endsWith('/src/main/yogurt/index.ts')) {
+      return fileURLToPath(new URL('./src/escriba/medicalReader.ts', import.meta.url))
+    }
     if (source === '../vocab' && importer?.replaceAll('\\', '/').endsWith('/src/main/yogurt/index.ts')) {
       return fileURLToPath(new URL('./src/escriba/speechVocabulary.ts', import.meta.url))
     }

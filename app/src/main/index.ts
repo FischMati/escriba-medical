@@ -56,9 +56,9 @@ import { createMedia } from './media'
 import { createTray, linuxTrayHost } from './tray'
 import { trayWindowEnd } from './trayMenu'
 import { createRecordingMenu } from '../escriba/recordingMenu'
-import { asrFor, SetupController } from './setup'
+import { SetupController } from './setup'
 import { fakeMeasure, fakeParakeetMeasure, fakeParakeetTry, measureParakeet, measureSpeed, speedClipPath, speedStore, stopTiming } from './yogurt/speedCheck'
-import { killStale, parakeetServerPath, vadModelPath, whisperServerPath } from './yogurt/server'
+import { killStale, vadModelPath, whisperServerPath } from './yogurt/server'
 import { asrKillSwitch, needsWhisper } from './yogurt/parakeet'
 import { createRereads } from './yogurt/reread'
 import { openStore, type Store } from './store'
@@ -129,6 +129,8 @@ import { askSources } from './companion/handlers'
 import { hookCompanion } from './companion/ipc'
 import { companionWanted } from './companion/gate'
 import { createEscribaSetup, escribaCatalog, type EscribaSetup } from '../escriba/qwen3Setup'
+import { medicalSpeech, whisperFiles } from '../escriba/medicalSpeech'
+import { backupCatalog, whisperBackup } from '../escriba/whisperBackup'
 import { createQwen3Asr } from '../escriba/qwen3Asr'
 import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaGranolaEnabled, escribaMcpEnabled, registerDisabledAutoExportIpc, registerDisabledGranolaIpc, registerDisabledMcpIpc } from '../escriba/disabledSurfaces'
 import { loadEscribaBridge } from '../escriba/bridge'
@@ -279,8 +281,14 @@ function createSetup(): EscribaSetup {
   const modelsDir = modelsFolder()
   // the Windows installer may have put them on another drive: the log says where they are looked for
   console.info(`MODELS dir=${modelsDir}`)
+  const catalog = loadCatalog({ bundled: bundledCatalog, licenses })
+  const files = whisperFiles()
+  const download = isFake() ? fakeDownloadDeps({ stepMs: Number(process.env.YOGURT_FAKE_STEP_MS ?? 5), notesMs: Number(process.env.YOGURT_FAKE_NOTES_MODEL_MS ?? 0), notesFailOnce: process.env.YOGURT_FAKE_NOTES_MODEL_FAIL_ONCE === '1' }) : modelDownloads()
+  const available = existsSync(files.binary) && existsSync(files.vadModel)
+  if (!isFake() && !available) console.warn('ASR: falta el servidor de respaldo o el detector de voz')
   return createEscribaSetup({
-    modelsDir,
+    modelsDir, download,
+    backup: !isFake() && available ? whisperBackup(join(modelsDir, 'asr'), catalog, download) : undefined,
     upgradePreference: {
       load: () => loadSettings(join(userDataDir(), 'settings.json')).notesUpgradeSkipped === true,
       save: (skipped) => { updateSettings(join(userDataDir(), 'settings.json'), { notesUpgradeSkipped: skipped }) },
@@ -288,14 +296,12 @@ function createSetup(): EscribaSetup {
     // Windows and Linux: the notes engine checks the graphics first (a Mac shares its memory with them, no check)
     getHardware: isFake() ? () => fakeHardware(platform) : async () => toHardware(await readSysInfo(userDataDir()), process.platform === 'darwin' ? undefined : await probeGpu()),
     // the one in this build: new models come with app updates
-    getCatalog: async () => loadCatalog({ bundled: bundledCatalog, licenses }),
-    download: isFake() ? fakeDownloadDeps({ stepMs: Number(process.env.YOGURT_FAKE_STEP_MS ?? 5), notesMs: Number(process.env.YOGURT_FAKE_NOTES_MODEL_MS ?? 0), notesFailOnce: process.env.YOGURT_FAKE_NOTES_MODEL_FAIL_ONCE === '1' }) : modelDownloads(),
+    getCatalog: async () => catalog,
     ...(isFake() ? { sha256Override: 'FAKE' } : {}),
   })
 }
-/** why Parakeet is not used: the kill switch (YOGURT_ASR=whisper, or "asr": "whisper" in settings.json), or a build without parakeet-server */
+/** Honor the original Whisper-only setting when a verified backup is available. */
 const parakeetOff = (): string | null => asrKillSwitch(process.env, loadSettings(join(userDataDir(), 'settings.json')))
-  ?? (isFake() || existsSync(parakeetServerPath()) ? null : 'parakeet-server is not in this build')
 /**
  * The bigger whisper is wanted next to Parakeet: a meeting was in a language Parakeet doesn't cover, or the spoken
  * language picked needs it (needsWhisper).
@@ -924,7 +930,6 @@ app.whenReady().then(async () => {
   // the speech model for the spoken language: where base keeps up live but is poor outside English, Multi-language
   // meetings are read with a better one from the recording after they end (#107)
   let rereads: ReturnType<typeof createRereads> | undefined
-  const asrNow = () => { const i = setup.installed(); return i && asrFor(i, spokenSetting(loadSettings(settingsFile))) }
   const qwen3Asr = createQwen3Asr({
     paths: () => setup.qwen3Paths(),
     beforeLoad: () => queue.beforeSpeech(),
@@ -937,23 +942,21 @@ app.whenReady().then(async () => {
   let finishing = false, discardUnsaved = false, lockingVault = false
   const closingAudio = () => finishing || lockingVault
   const captureStorage = createCaptureStorage({ meetingsDir, encrypted: vaultGate.isVaultActive(), format: audioKinds[0] })
+  const speech = medicalSpeech(setup, qwen3Asr, parakeetOff, () => speedStore(speedFile()).forget())
   registerAsrBackend(medicalAsr({
-    server: isFake() ? undefined : qwen3Asr.server,
+    server: isFake() ? undefined : speech.server,
     nameOf: (id, a, b) => callNames.nameFor(id, a, b),
     savedNames: id => callNames.savedNames(id),
-    speech: isFake() && process.env.YOGURT_FAKE_SPEECH === '1' ? {
-      host: { platform: process.platform, arch: process.arch, osRelease: '25.4.0' }, binary: audioHelperPath(),
+    // Apple's on-device speech for the live words (macOS 26, Apple Silicon); fake mode has a stand-in when a test asks
+    speech: {
+      host: { platform: process.platform, arch: process.arch, osRelease: isFake() ? (process.env.YOGURT_FAKE_SPEECH === '1' ? '25.4.0' : '24.0.0') : os.release() }, binary: audioHelperPath(),
       ui: () => localeOf(loadSettings(join(userDataDir(), 'settings.json')), systemLocale()), last: () => store.lastLanguage(),
-      locales: async () => ({ available: true, supported: ['en-US', 'es-ES'], installed: ['en-US'] }), install: async () => true,
-    } : undefined,
+      ...(isFake() ? { locales: async () => ({ available: true, supported: ['en-US', 'es-ES'], installed: ['en-US'] }), install: async () => true } : {}),
+    },
   }))
-  hookTranscription({ store, modelPath: () => asrNow()?.path, smallerModels: () => setup.installed()?.smallerAsr ?? [],
+  hookTranscription({ store, ...speech.routes,
     beforeLoad: () => queue.beforeSpeech(),
-    parakeet: () => undefined,
-    parakeetOff: () => 'Qwen3-ASR (Escriba Medical)',
-    wantWhisper: () => {},
-    weakWhisper: (id) => rereads?.note(id),
-    uncovered: () => {},
+    weakWhisper: id => { if (!setup.backup()?.full) rereads?.note(id) },
     cpuOnly: () => false, afterMeeting: () => false, send: (seg) => {
     continuity.transcript(seg)
     liveSync?.transcriptSaved(seg.meetingId)
@@ -1046,12 +1049,17 @@ app.whenReady().then(async () => {
   const queue = createQueue({ recording: () => !!activeMeeting(), smallMac, idleMs: memory.idleMs, backlogMs: transcriptionBacklogMs, onIdle: async () => { await Promise.all([model.unload().catch(e => console.error('letting the notes model go failed', e)), embedder.unload()]) }, modelReady: () => !!setup.notesPath() })
   // set once the voice model exists, further down
   let voiceActivity: (() => { file: string; inUse: boolean; fraction?: number } | undefined) | undefined
-  const modelStorage = createModelStorage({ dir: modelsFolder(), catalog: escribaCatalog(loadCatalog({ bundled: bundledCatalog, licenses })),
+  const catalogForStorage = loadCatalog({ bundled: bundledCatalog, licenses })
+  const models = escribaCatalog(catalogForStorage)
+  const modelStorage = createModelStorage({ dir: modelsFolder(), catalog: { ...models, asr: [...models.asr, ...backupCatalog(catalogForStorage)] },
     activity: () => {
       const activity = setup.modelActivity(), voice = voiceActivity?.()
       // the voice model counts as in use while Tell speakers apart is on, and as downloading while it is fetched
+      const backup = setup.backup()
+      const activeSpeech = backup ? [backup.model, backup.lid] : []
+      const paths = setup.qwen3Paths()
       return { ...activity, downloads: voice?.fraction === undefined ? activity.downloads : new Map([...activity.downloads, [voice.file, voice.fraction]]),
-        inUse: [...modelsInUse(setup.installed(), model.loaded()), ...(voice?.inUse ? [voice.file] : [])], installed: setup.installed(), parakeetOff: !!parakeetOff() }
+        inUse: [...modelsInUse(setup.installed(), model.loaded()), ...activeSpeech, ...(paths ? [paths.mmproj] : []), ...(voice?.inUse ? [voice.file] : [])], installed: setup.installed(), parakeetOff: !!parakeetOff() }
     },
     ...(isFake() ? { sha256Override: 'FAKE' } : {}),
   })
@@ -1223,7 +1231,7 @@ app.whenReady().then(async () => {
   // meetings the small whisper read while the bigger one downloaded (a language Parakeet doesn't cover on a new install)
   rereads = createRereads({
     load: () => loadSettings(settingsFile).asrReread ?? [], save: (ids) => { updateSettings(settingsFile, { asrReread: ids }) },
-    ready: () => { const i = setup.installed(); return !!i?.lid && i.asr !== i.lid },
+    ready: () => !!setup.backup()?.full,
     meeting: (id) => {
       const m = store.meeting(id)
       if (!m || m.trashedAt != null) return null
