@@ -104,23 +104,12 @@ fn open_connection(
     key_hex: Option<&str>,
     read_only: bool,
 ) -> std::result::Result<Connection, String> {
-    if path == ":memory:" {
-        let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
-        if let Some(hex) = key_hex {
-            apply_key(&conn, hex)?;
-        }
-        return Ok(conn);
-    }
-
     let p = Path::new(path);
     if !read_only {
-        if let Some(parent) = p.parent()
-            && !parent.as_os_str().is_empty()
-        {
+        if let Some(parent) = p.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         if let Some(hex) = key_hex
-            && p.is_file()
             && is_plaintext_sqlite(p)
         {
             migrate_plaintext_to_sqlcipher(p, hex)?;
