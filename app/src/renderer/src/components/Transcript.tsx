@@ -9,7 +9,6 @@ import { Loading } from './Loading'
 import { useLoadingState } from '../useLoadingState'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
 import { AudioLines, ArrowDown } from './Icons'
-import type { Segment, TranscriptPartial } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 import { useLanguage } from '../i18n'
 import { transcriptRowKey, transcriptSpeaker, bubbles, clock, echoRuns, lineAt, recentRuns, stableKeys, turns, withLive, type LiveSaid } from '../../../shared/transcript'
@@ -19,12 +18,12 @@ import { copyAsShown } from '../transcriptCopy'
 import { Player, type PlayerHandle } from './Player'
 import { attachPlayerVisibility } from '../playerVisibility'
 import { rememberedScroll, useScrollMemory } from '../useScrollMemory'
+import { useTranscriptLines, type Line } from '../useTranscriptLines'
 import { followGlide, scrollBehavior } from '../motion'
 import { followTarget, inView } from '../../../shared/follow'
 import { afterFinal, joinWords } from '../../../shared/liveWords'
 import { isMine } from '../../../shared/micVoice'
 
-type Line = Omit<Segment, 'id'> & { id?: number; previous?:boolean }
 /** this close to the bottom still counts as reading the latest lines */
 const STICK_PX = 24
 /** after their own scroll, playing waits this long before it moves the list, so it never takes over mid-gesture */
@@ -32,71 +31,6 @@ const HANDS_OFF_MS = 400
 
 /** You on the mic; on the other side the name the call app showed talking, Them when it showed none */
 const who = transcriptSpeaker
-
-/** The lines of a meeting, live while it records; `live` holds the lines that arrived while watching */
-function useLines(id: string,replacing:boolean) {
-  const [draft,setDraft]=useState<Line[]>([])
-  const draftRef=useRef<Line[]>([])
-  draftRef.current=draft
-  useEffect(()=>{
-    let active=true,revision=0
-    setDraft([])
-    if(!replacing)return
-    const load=()=>{const request=++revision;void window.yogurt.transcript.draft(id).then(lines=>{
-      if(!active||request!==revision)return
-      for(const line of lines)live.current.add(key(line))
-      setDraft(lines)
-    }).catch(console.error)}
-    const off=window.yogurt.transcript.onDraft(changed=>{if(changed===id)load()})
-    load();return()=>{active=false;off()}
-  },[id,replacing])
-  const [lines, setLines] = useState<Line[]>([])
-  const [failed, setFailed] = useState(false)
-  const retry = useRef<() => void>(() => {})
-  const [loaded, setLoaded] = useState(false)
-  const live = useRef(new Set<string>())
-  useEffect(() => {
-    let active = true, loading = false, queued = false
-    let arrivals: Line[] = []
-    setFailed(false); setLoaded(false); setLines([]); live.current = new Set()
-    const append = (cur: Line[], more: Line[]) => {
-      const seen = new Set(cur.map(key))
-      const fresh = more.filter(l => !seen.has(key(l)))
-      return fresh.length ? [...cur, ...fresh].sort((a, b) => a.startMs - b.startMs) : cur
-    }
-    const off = window.yogurt.transcript.onSegment(l => {
-      if (l.meetingId !== id) return
-      live.current.add(key(l))
-      if (loading) arrivals.push(l)
-      setLines(cur => append(cur, [l]))
-    })
-    // Una corrección de hablantes puede llegar durante la división de una
-    // frase. Usar la misma instantánea para ambos avisos, sin revivir el padre.
-    const load = () => {
-      if (loading) { queued = true; return }
-      loading = true
-      arrivals = []
-      void window.yogurt.transcript.get(id, { hidden: true }).then(saved => {
-        if (!active || queued) return
-        setFailed(false); setLoaded(true)
-        setLines(append(saved, arrivals))
-      }, () => { if (active && !queued) setFailed(true) }).finally(() => {
-        loading = false
-        if (active && queued) { queued = false; load() }
-      })
-    }
-    retry.current = load
-    load()
-    const offSpeakers = window.yogurt.transcript.onSpeakers(m => { if (m === id) load() })
-    const offReplaced = window.yogurt.transcript.onReplaced?.(changed => {
-      if (changed !== id) return
-      if (draftRef.current.length) setLines(draftRef.current)
-      load()
-    })
-    return () => { active = false; off(); offSpeakers();offReplaced?.() }
-  }, [id])
-  return { lines, draft, live, loaded, failed, retry }
-}
 
 /**
  * What each side is saying right now, not final yet: one reading per track, replaced as it grows. A final line that
@@ -195,7 +129,7 @@ export function Transcript({ id, notice, receiving=false, processing=false, repl
   /** a line to show and mark (an answer's source): ms into the meeting; seq: each time it is asked for */
   focus?: { ms: number; match?: string; seq: number }
 }) {
-  const { lines:savedLines, draft, live, loaded, failed, retry } = useLines(id,replacing)
+  const { lines:savedLines, draft, live, loaded, failed, retry } = useTranscriptLines(id,replacing)
   const allLines=useMemo(()=>replacing?transcriptReplacement(savedLines,draft):savedLines,[savedLines,draft,replacing])
   const loadingPhase = useLoadingState(!loaded && !failed)
   const { live: liveSaid, previewed } = useLive(id, recording)

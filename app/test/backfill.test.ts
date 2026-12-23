@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { feedRecording } from '../src/main/asr/backfill'
+import { feedRecording } from '../src/main/yogurt/backfill'
 
 async function* from(...parts: number[][]): AsyncGenerator<Float32Array> { for (const p of parts) yield Float32Array.from(p) }
 const ones = (n: number) => new Array(n).fill(1)
