@@ -3,17 +3,8 @@
 :root,
 :root:not(.widget) {
   color-scheme: light;
-  --escriba-papel: #f4f4f1;
   --escriba-hoja: #fdfdfb;
-  --escriba-tinta: #222923;
-  --escriba-grafito: #535e56;
-  --escriba-linea: #d5dbd5;
   --escriba-linea-fuerte: #bac4bc;
-  --escriba-sello: #325f7b;
-  --escriba-sello-hover: #284d65;
-  --escriba-sello-tenue: #e0ebf2;
-  --escriba-lacre: #a43630;
-  --escriba-lacre-tenue: #faebe8;
   --escriba-ambar: #805c1e;
   --escriba-ambar-tenue: #f8efd9;
 
@@ -53,17 +44,8 @@
 :root[data-theme="dark"],
 :root[data-theme="dark"]:not(.widget) {
   color-scheme: dark;
-  --escriba-papel: #15191d;
   --escriba-hoja: #1d2227;
-  --escriba-tinta: #eaf1f4;
-  --escriba-grafito: #acbac4;
-  --escriba-linea: #39434a;
   --escriba-linea-fuerte: #4b5863;
-  --escriba-sello: #b1cfe3;
-  --escriba-sello-hover: #c5ddf0;
-  --escriba-sello-tenue: #2a3b46;
-  --escriba-lacre: #f2a79c;
-  --escriba-lacre-tenue: #442f2d;
   --escriba-ambar: #e0c184;
   --escriba-ambar-tenue: #413826;
 
@@ -135,8 +117,8 @@ html.widget,
   height: 100dvh;
   overflow: auto;
   padding: 38px 20px 18px;
-  background: var(--escriba-papel);
-  color: var(--escriba-tinta);
+  background: var(--bg);
+  color: var(--ink);
 }
 
 .escriba-gate-card {
@@ -144,8 +126,8 @@ html.widget,
   max-width: 420px;
   padding: 28px;
   border-radius: 12px;
-  background: var(--escriba-hoja);
-  border: 1px solid var(--escriba-linea);
+  background: var(--card);
+  border: 1px solid var(--line);
 }
 
 .escriba-gate-brand {
@@ -181,7 +163,7 @@ html.widget,
 }
 
 .escriba-muted {
-  color: var(--escriba-grafito);
+  color: var(--muted);
   font-size: 13px;
   line-height: 1.5;
   margin: 0;
@@ -201,16 +183,16 @@ html.widget,
   padding: 9px 11px;
   border-radius: 7px;
   border: 1px solid var(--escriba-linea-fuerte);
-  background: var(--escriba-papel);
-  color: var(--escriba-tinta);
+  background: var(--bg);
+  color: var(--ink);
   font-size: 14px;
   outline: none;
 }
 
 .medical-inputs input:focus,
 .escriba-field input:focus {
-  border-color: var(--escriba-sello);
-  box-shadow: 0 0 0 2px var(--escriba-sello-tenue);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .escriba-mono {
@@ -227,7 +209,7 @@ html.widget,
   gap: 3px;
   font-size: 12px;
   font-weight: 400;
-  color: var(--escriba-grafito);
+  color: var(--muted);
 }
 
 .escriba-reqs li::before {
@@ -235,7 +217,7 @@ html.widget,
 }
 
 .escriba-reqs li.met {
-  color: var(--escriba-sello);
+  color: var(--accent);
 }
 
 .escriba-reqs li.met::before {
@@ -245,7 +227,7 @@ html.widget,
 .escriba-recovery-code {
   padding: 14px;
   border-radius: 8px;
-  background: var(--escriba-papel);
+  background: var(--bg);
   border: 1px dashed var(--escriba-linea-fuerte);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 14px;
@@ -283,28 +265,28 @@ html.widget,
 }
 
 .escriba-btn-primary {
-  background: var(--escriba-sello);
+  background: var(--accent);
   color: var(--primary-ink);
 }
 
 .escriba-btn-primary:hover:not(:disabled) {
-  background: var(--escriba-sello-hover);
+  background: var(--primary-hover);
 }
 
 .escriba-btn-ghost {
   background: transparent;
   border-color: var(--escriba-linea-fuerte);
-  color: var(--escriba-tinta);
+  color: var(--ink);
 }
 
 .escriba-btn-ghost:hover:not(:disabled) {
-  background: var(--escriba-papel);
+  background: var(--bg);
 }
 
 .escriba-btn-danger {
   background: transparent;
-  border-color: var(--escriba-lacre);
-  color: var(--escriba-lacre);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .escriba-btn-sm {
@@ -315,7 +297,7 @@ html.widget,
 .escriba-link {
   background: none;
   border: none;
-  color: var(--escriba-sello);
+  color: var(--accent);
   font-size: 13px;
   text-align: center;
   cursor: pointer;
@@ -329,22 +311,22 @@ html.widget,
 .escriba-alert {
   padding: 9px 12px;
   border-radius: 7px;
-  background: var(--escriba-lacre-tenue);
-  color: var(--escriba-lacre);
+  background: var(--danger-soft);
+  color: var(--danger);
   font-size: 13px;
 }
 
 .escriba-notice {
   padding: 10px 12px;
   border-radius: 7px;
-  background: var(--escriba-sello-tenue);
-  color: var(--escriba-tinta);
+  background: var(--accent-soft);
+  color: var(--ink);
   font-size: 13px;
   line-height: 1.45;
 }
 
 .escriba-error-inline {
-  color: var(--escriba-lacre);
+  color: var(--danger);
   font-size: 12px;
 }
 
@@ -359,8 +341,8 @@ html.widget,
 }
 
 .escriba-chip.ok {
-  background: var(--escriba-sello-tenue);
-  color: var(--escriba-sello);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .escriba-chip.warn {
@@ -369,8 +351,8 @@ html.widget,
 }
 
 .escriba-chip.err {
-  background: var(--escriba-lacre-tenue);
-  color: var(--escriba-lacre);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .escriba-safety {
@@ -379,7 +361,7 @@ html.widget,
   gap: 6px;
   padding: 10px;
   border-radius: 8px;
-  background: var(--escriba-papel);
+  background: var(--bg);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 12px;
   text-align: center;
@@ -441,7 +423,7 @@ html.widget,
   overflow: auto;
   user-select: text;
   line-height: 1.55;
-  background: var(--escriba-papel);
+  background: var(--bg);
   border: 1px solid var(--escriba-linea-fuerte);
   border-radius: 8px;
 }

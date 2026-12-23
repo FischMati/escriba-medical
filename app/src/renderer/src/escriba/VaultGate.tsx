@@ -1,25 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { Logo } from '../components/Logo'
 import type { EscribaApi, EscribaVaultStatus } from '../../../escriba/preload'
 import { Messages, useAction } from './MedicalTools'
 
 function hardToGuess(value: string): boolean {
   const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9]/].filter((re) => re.test(value)).length
   return value.length >= 16 || (value.length >= 12 && classes >= 3)
-}
-
-function LogoMark() {
-  return (
-    <svg width="28" height="28" viewBox="0 0 1024 1024" aria-hidden="true">
-      <rect x="64" y="64" width="896" height="896" rx="200" fill="var(--escriba-sello)" />
-      <g fill="var(--escriba-hoja)">
-        <rect x="262" y="430" width="64" height="164" rx="32" />
-        <rect x="362" y="340" width="64" height="344" rx="32" />
-        <rect x="462" y="262" width="64" height="500" rx="32" />
-        <rect x="562" y="370" width="64" height="284" rx="32" />
-        <rect x="662" y="452" width="64" height="120" rx="32" />
-      </g>
-    </svg>
-  )
 }
 
 export function VaultGate({
@@ -143,7 +129,7 @@ export function VaultGate({
       <div className="drag fixed inset-x-0 top-0 h-10" />
       <div className="escriba-gate-card">
         <div className="escriba-gate-brand">
-          <LogoMark />
+          <span aria-hidden="true"><Logo size={28} /></span>
           <span>Escriba Medical</span>
         </div>
 

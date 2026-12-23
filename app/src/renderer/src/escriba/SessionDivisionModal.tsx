@@ -123,7 +123,7 @@ export function SessionDivisionModal({
                   className="escriba-list-item escriba-row between"
                   style={
                     isSelected
-                      ? { borderColor: 'var(--escriba-sello)', background: 'var(--escriba-sello-tenue)' }
+                      ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' }
                       : undefined
                   }
                 >
