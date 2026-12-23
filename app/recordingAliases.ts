@@ -6,17 +6,16 @@ export const recordingAliases = {
   '@vendor-natively/electron/audio/sttGapRecovery': fileURLToPath(new URL('./src/escriba/activityThreshold.ts', import.meta.url)),
 }
 
-// Scope the Medical speech adapter to the one import in the upstream ASR.
-// Notes, chat, settings and calendar continue using the complete vocabulary.
+const local = (file: string) => fileURLToPath(new URL('./src/escriba/' + file, import.meta.url))
+
+// The Medical reader stands in only where the upstream ASR creates its own.
+// The Medical spelling rule stands in everywhere: transcript, notes, chat and library.
 export const medicalSpeechVocabulary = {
   name: 'medical-speech-vocabulary',
   enforce: 'pre' as const,
-  resolveId(source: string, importer?: string) {
-    if (source === './transcribe' && importer?.replaceAll('\\', '/').endsWith('/src/main/yogurt/index.ts')) {
-      return fileURLToPath(new URL('./src/escriba/medicalReader.ts', import.meta.url))
-    }
-    if (source === '../vocab' && importer?.replaceAll('\\', '/').endsWith('/src/main/yogurt/index.ts')) {
-      return fileURLToPath(new URL('./src/escriba/speechVocabulary.ts', import.meta.url))
-    }
+  resolveId(source: string, importer = '') {
+    const from = importer.replaceAll('\\', '/')
+    if (source === './transcribe' && from.endsWith('/src/main/yogurt/index.ts')) return local('medicalReader.ts')
+    if (/^\.\.?\/vocab$/.test(source) && from.includes('/src/main/')) return local('speechVocabulary.ts')
   },
 }

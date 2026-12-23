@@ -310,11 +310,19 @@ describe('enhance', () => {
   it("writes the transcript with the meeting's spellings, and tells the model how to spell them", async () => {
     const prompts: string[] = []
     const spell = { title: '', names: ['Tarun Shah'], companies: ['Zentrik'] }
-    await enhance({ meeting, mine: '', segments: [seg('them', 0, 'Taran likes the Zentric checklist', 'Tarun Shah')], language: 'en', words: spell }, {
+    await enhance({ meeting, mine: '', segments: [seg('them', 0, 'Tharun likes the Zentric checklist', 'Tarun Shah')], language: 'en', words: spell }, {
       contextSize: 100_000, count: async (xs) => xs.map(words), chat: async (prompt) => { prompts.push(prompt); return '## A\n- **You:** b' },
     }, () => {})
-    expect(prompts[0]).toContain('Tarun likes the Zentrik checklist')
+    expect(prompts[0]).toContain('Tarun likes the Zentric checklist')
     expect(prompts[0]).toContain('These are spelled right: Zentrik, Tarun Shah')
+  })
+  it('gives the model the clinical words as they were said', async () => {
+    const said = 'Afebril y asintomático. Refiere disfasia, toma clonacepam.'
+    const chat = vi.fn(async (_: string) => '## A\n- **You:** b')
+    await enhance({ meeting, mine: '', segments: [seg('me', 0, said)], language: 'es',
+      words: { title: 'Síndrome Febril', names: [], companies: [], jargon: ['febril', 'sintomático', 'disfagia', 'clonazepam'] } },
+    { contextSize: 100_000, count: async xs => xs.map(words), chat }, () => {})
+    expect(chat.mock.calls[0][0]).toContain('Afebril y asintomático. Refiere disfasia, toma clonazepam.')
   })
   it('tells the model when only the mic heard anyone: a meeting in a room', async () => {
     const prompts: string[] = []

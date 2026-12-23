@@ -38,14 +38,14 @@ export function createTranscriber(options: Parameters<typeof original>[0]) {
   let spoken: Spoken = {}
   const read = original({
     ...options,
+    // Do not plant the names of attendees in the acoustic model, nor drop a line that only says one as if it were an
+    // echo of the prompt. Attribution and spelling still have the participant list after recognition.
+    prompt: undefined,
     fetchFn: async (url, init) => {
       const chunk = current.getStore()
       const body = init?.body
       if (chunk && body instanceof FormData) {
         const picked = options.language?.()
-        // Do not plant the names of attendees in the acoustic model. Attribution
-        // and spelling still have the participant list after recognition.
-        body.delete('prompt')
         if (!body.has('response_format') && !body.has('language')) body.set('language', picked ?? 'auto')
         // Whisper reads what Qwen doubted in the language it was said in, not always the one picked.
         if (picked && chunk.languages?.length) body.set('language', chunk.languages.length === 1 ? chunk.languages[0] : 'auto')

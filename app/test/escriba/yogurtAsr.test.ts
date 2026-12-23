@@ -208,7 +208,7 @@ it('does not ask for another native inference after losing an active connection'
   } finally { finish?.('A test sentence.'); await first }
 })
 
-it.each(['Control anual.', 'Se mantiene afebril.', 'Se observaron lesiones.'])(
+it.each(['Control anual.', 'Se mantiene afebril.', 'Se observaron lesiones.', 'Lucas.', 'Ayer hablé con Lucía.'])(
   'keeps the actual words when the title and custom vocabulary overlap with %s',
   async text => {
     const { openStore } = await import('../../src/main/store')
@@ -238,3 +238,12 @@ it.each(['Control anual.', 'Se mantiene afebril.', 'Se observaron lesiones.'])(
       store.close()
     }
   })
+
+it('respells a name only when it sounds the same', async () => {
+  const { respell } = await import('../../src/escriba/speechVocabulary')
+  const words = { title: '', names: ['María González', 'Marco Paz', 'Daniela Hernández'], companies: ['Clinica'] }
+  for (const text of ['Ayer hablé con Mario.', 'Marca el horario.', 'Yesterday I talked to Daniel.', 'Ontem falei com o Daniel.', 'Fue a la clínica.']) {
+    expect(respell(text, words)).toBe(text)
+  }
+  expect(respell('Vino Maria Gonzales con Hernandes.', words)).toBe('Vino María González con Hernández.')
+})
