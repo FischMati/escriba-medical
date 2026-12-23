@@ -15,13 +15,12 @@ use std::{
 use escriba_core::{
     Error,
     crypto::{KdfParams, SecretKey},
-    division::Cut,
     model::{Meeting, MeetingStatus, Profile, Segment},
     now_ms,
     speakers::{SpeakerNotes, voice_aliases},
     vault::{UnlockedVault, Vault},
 };
-use serde::Serialize;
+use serde_json::{Value, json};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -116,29 +115,19 @@ fn adopt_legacy_vault_if_needed(data_dir: &Path, legacy_dir: Option<&Path>) -> R
     Ok(Some(legacy_vault))
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VaultStatusInfo {
-    pub exists: bool,
-    pub unlocked: bool,
-    pub has_legacy: bool,
-    pub display_name: Option<String>,
-    pub identity_fingerprint: Option<String>,
-}
-
-pub fn status(data_dir: &Path, legacy_dir: Option<&Path>) -> VaultStatusInfo {
+pub fn status(data_dir: &Path, legacy_dir: Option<&Path>) -> Value {
     let created = vault_file(data_dir).exists();
     let has_legacy = !created && legacy_dir.is_some_and(|d| vault_file(d).is_file());
 
     let guard = session().ok();
     let active = guard.as_ref().and_then(|g| g.as_ref());
-    VaultStatusInfo {
-        exists: created || has_legacy,
-        unlocked: active.is_some(),
-        has_legacy,
-        display_name: active.map(|s| s.vault.profile().display_name.clone()),
-        identity_fingerprint: active.map(|s| data_encoding::HEXLOWER.encode(&s.vault.identity().public().fingerprint())),
-    }
+    json!({
+        "exists": created || has_legacy,
+        "unlocked": active.is_some(),
+        "hasLegacy": has_legacy,
+        "displayName": active.map(|s| &s.vault.profile().display_name),
+        "identityFingerprint": active.map(|s| data_encoding::HEXLOWER.encode(&s.vault.identity().public().fingerprint())),
+    })
 }
 
 pub fn create(
@@ -228,42 +217,9 @@ pub fn open_vault_store_db(db_path: &str) -> Result<SqlCipherDb, String> {
     SqlCipherDb::open_internal(db_path, Some(key_hex), false)
 }
 
-/// Representación plana (en memoria durante la migración) de una sesión guardada en `vault.db`
-/// para poblar idempotentemente `yogurt.db` cifrado sin perder ninguna sesión previa.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LegacySegmentExport {
-    pub corrected: bool,
-    pub turns: Vec<(usize, String)>,
-    pub seq: u32,
-    pub track: &'static str,
-    pub start_ms: u64,
-    pub end_ms: u64,
-    pub text: String,
-    pub speaker: Option<String>,
-    pub hidden: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LegacyMeetingExport {
-    pub speaker_revision: u64,
-    pub cuts: Vec<Cut>,
-    pub id: Uuid,
-    pub title: String,
-    pub started_at: i64,
-    pub ended_at: Option<i64>,
-    pub language: String,
-    pub summary: Option<String>,
-    pub summary_edited: bool,
-    pub has_audio: bool,
-    pub is_mine: bool,
-    pub recording: bool,
-    pub partial: bool,
-    pub segments: Vec<LegacySegmentExport>,
-}
-
-pub fn export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: bool) -> Result<Vec<LegacyMeetingExport>, String> {
+/// Las sesiones guardadas en `vault.db`, como las lee la app para poblar `yogurt.db` cifrado
+/// sin perder ninguna sesión previa.
+pub fn export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: bool) -> Result<Vec<Value>, String> {
     with_vault(|s| {
         let v = &s.vault;
         let meetings = match ids {
@@ -285,7 +241,7 @@ pub fn export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: bool) -
     })
 }
 
-fn export_meeting(v: &UnlockedVault, m: Meeting, transcript_only: bool) -> Result<LegacyMeetingExport, String> {
+fn export_meeting(v: &UnlockedVault, m: Meeting, transcript_only: bool) -> Result<Value, String> {
     let is_mine = v.is_mine(&m);
     let recorder = if is_mine {
         "me".to_owned()
@@ -302,28 +258,30 @@ fn export_meeting(v: &UnlockedVault, m: Meeting, transcript_only: bool) -> Resul
     // Incremental transcript events for an existing receiver must not
     // decrypt the summary archive or scan audio clips on every line.
     let summary = if transcript_only { None } else { v.current_summary(&m.id).unwrap_or_default() };
-    Ok(LegacyMeetingExport {
-        segments: signed.into_iter().map(|seg| export_segment(seg, &notes, &aliases, &recorder, is_mine)).collect(),
-        speaker_revision: notes.revision,
-        summary_edited: summary.as_ref().is_some_and(|x| x.edited),
-        summary: summary.map(|x| x.text),
-        has_audio: !transcript_only && v.has_audio(&m.id).unwrap_or(false),
-        is_mine,
-        recording: m.status == MeetingStatus::Recording,
-        partial: m.partial_transcript,
-        started_at: m.started_at.unwrap_or(m.created_at),
-        ended_at: m.ended_at,
-        cuts: m.division.cuts,
-        id: m.id,
-        title: m.title,
-        language: m.language,
-    })
+    let segments: Vec<Value> =
+        signed.into_iter().map(|seg| export_segment(seg, &notes, &aliases, &recorder, is_mine)).collect();
+    Ok(json!({
+        "id": m.id,
+        "title": m.title,
+        "language": m.language,
+        "startedAt": m.started_at.unwrap_or(m.created_at),
+        "endedAt": m.ended_at,
+        "recording": m.status == MeetingStatus::Recording,
+        "partial": m.partial_transcript,
+        "isMine": is_mine,
+        "hasAudio": !transcript_only && v.has_audio(&m.id).unwrap_or(false),
+        "cuts": m.division.cuts,
+        "summary": summary.as_ref().map(|x| &x.text),
+        "summaryEdited": summary.as_ref().is_some_and(|x| x.edited),
+        "speakerRevision": notes.revision,
+        "segments": segments,
+    }))
 }
 
 /// Las correcciones viajan separadas del texto firmado y de la pista de audio.
 fn export_segment(
     seg: Segment, notes: &SpeakerNotes, aliases: &BTreeMap<String, String>, recorder: &str, is_mine: bool,
-) -> LegacySegmentExport {
+) -> Value {
     let is_me = seg.speaker.as_deref()
         .is_some_and(|voice| ["me", "yo", "mic"].iter().any(|me| voice.eq_ignore_ascii_case(me)));
     let reading = notes.reading(&seg, aliases);
@@ -343,21 +301,21 @@ fn export_segment(
         })
     };
     let turns = if reading.len() > 1 {
-        reading.iter().map(|t| (t.at, t.label.to_owned())).collect()
+        reading.iter().map(|t| (t.at, t.label)).collect()
     } else {
         Vec::new()
     };
-    LegacySegmentExport {
-        corrected,
-        turns,
-        seq: seg.seq,
-        track: if is_mine && is_me { "me" } else { "them" },
-        start_ms: seg.start_ms,
-        end_ms: seg.end_ms,
-        text: seg.text,
-        speaker,
-        hidden: notes.hidden.contains(&seg.seq),
-    }
+    json!({
+        "seq": seg.seq,
+        "track": if is_mine && is_me { "me" } else { "them" },
+        "startMs": seg.start_ms,
+        "endMs": seg.end_ms,
+        "text": seg.text,
+        "speaker": speaker,
+        "corrected": corrected,
+        "turns": turns,
+        "hidden": notes.hidden.contains(&seg.seq),
+    })
 }
 
 /// Exporta el audio cifrado de una sesión legacy en `vault.db` directamente a un archivo `.wav.enc` cifrado por bloques.

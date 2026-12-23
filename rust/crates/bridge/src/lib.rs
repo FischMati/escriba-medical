@@ -112,8 +112,8 @@ pub fn qwen3_asr_status() -> Qwen3Status {
 // ---------- bóveda, base cifrada y audio ----------
 
 #[napi]
-pub fn vault_status(data_dir: String, legacy_dir: Option<String>) -> Result<Value> {
-    to_json(Ok(vault_state::status(Path::new(&data_dir), legacy_dir.as_deref().map(Path::new))))
+pub fn vault_status(data_dir: String, legacy_dir: Option<String>) -> Value {
+    vault_state::status(Path::new(&data_dir), legacy_dir.as_deref().map(Path::new))
 }
 
 #[napi]
@@ -187,8 +187,8 @@ pub fn open_vault_store_db(db_path: String) -> Result<SqlCipherDb> {
 
 /// Exporta sesiones de `vault.db` (bóveda legacy o compartidas) para poblar `yogurt.db` sin perder ninguna.
 #[napi]
-pub fn vault_export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: Option<bool>) -> Result<Value> {
-    to_json(vault_state::export_legacy_sessions(ids, transcript_only.unwrap_or(false)))
+pub fn vault_export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: Option<bool>) -> Result<Vec<Value>> {
+    vault_state::export_legacy_sessions(ids, transcript_only.unwrap_or(false)).map_err(err)
 }
 
 #[napi]
