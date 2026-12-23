@@ -86,24 +86,10 @@ pub struct SyncStatusDto {
 }
 
 #[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
-pub enum SyncEventDto {
-    Paired,
-    PairConfirmed,
-    ContactNameChanged,
-    MeetingShared { meeting_id: Uuid },
-    MeetingUpdated { meeting_id: Uuid },
-    SpeakersUpdated { meeting_id: Uuid },
-    TitleUpdated { meeting_id: Uuid, previous: String },
-    Segments { meeting_id: Uuid },
-    SummaryShared { meeting_id: Uuid },
-}
-
-#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncTickResult {
     pub status: SyncStatusDto,
-    pub events: Vec<SyncEventDto>,
+    pub events: Vec<Value>,
 }
 
 pub fn get_settings() -> Result<SyncSettings, String> {
@@ -467,7 +453,7 @@ fn while_enabled<T>(
     with_vault(|s| still_enabled(&s.vault, identity)?.then(|| f(&s.vault)).transpose())
 }
 
-fn paused_sync(events: Vec<SyncEventDto>, pending: usize) -> SyncTickResult {
+fn paused_sync(events: Vec<Value>, pending: usize) -> SyncTickResult {
     SyncTickResult {
         status: SyncStatusDto { online: false, disabled: true, pending, inactive_contacts: vec![], error: None, at: now_ms() },
         events,
@@ -483,18 +469,20 @@ fn inactive_ids(contacts: &[Contact], failed: &HashSet<(String, String)>) -> Vec
         .collect()
 }
 
-fn to_event(incoming: Incoming) -> Option<SyncEventDto> {
+fn event_json(incoming: Incoming) -> Option<Value> {
     Some(match incoming {
         Incoming::DeliveryConfirmed => return None,
-        Incoming::ContactNameChanged => SyncEventDto::ContactNameChanged,
-        Incoming::Paired { .. } => SyncEventDto::Paired,
-        Incoming::PairConfirmed { .. } => SyncEventDto::PairConfirmed,
-        Incoming::MeetingShared { meeting_id } => SyncEventDto::MeetingShared { meeting_id },
-        Incoming::TitleUpdated { meeting_id, previous } => SyncEventDto::TitleUpdated { meeting_id, previous },
-        Incoming::SpeakersUpdated { meeting_id } => SyncEventDto::SpeakersUpdated { meeting_id },
-        Incoming::MeetingUpdated { meeting_id } => SyncEventDto::MeetingUpdated { meeting_id },
-        Incoming::Segments { meeting_id } => SyncEventDto::Segments { meeting_id },
-        Incoming::SummaryShared { meeting_id } => SyncEventDto::SummaryShared { meeting_id },
+        Incoming::ContactNameChanged => json!({ "kind": "contactNameChanged" }),
+        Incoming::Paired { .. } => json!({ "kind": "paired" }),
+        Incoming::PairConfirmed { .. } => json!({ "kind": "pairConfirmed" }),
+        Incoming::MeetingShared { meeting_id } => json!({ "kind": "meetingShared", "meetingId": meeting_id }),
+        Incoming::TitleUpdated { meeting_id, previous } => {
+            json!({ "kind": "titleUpdated", "meetingId": meeting_id, "previous": previous })
+        }
+        Incoming::SpeakersUpdated { meeting_id } => json!({ "kind": "speakersUpdated", "meetingId": meeting_id }),
+        Incoming::MeetingUpdated { meeting_id } => json!({ "kind": "meetingUpdated", "meetingId": meeting_id }),
+        Incoming::Segments { meeting_id } => json!({ "kind": "segments", "meetingId": meeting_id }),
+        Incoming::SummaryShared { meeting_id } => json!({ "kind": "summaryShared", "meetingId": meeting_id }),
     })
 }
 
@@ -572,7 +560,8 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
     let Some((relay, identity, split, outbox)) = ready else {
         return Ok(paused_sync(Vec::new(), 0));
     };
-    let mut events: Vec<_> = split.into_iter().map(|meeting_id| SyncEventDto::MeetingUpdated { meeting_id }).collect();
+    let mut events: Vec<Value> =
+        split.into_iter().filter_map(|meeting_id| event_json(Incoming::MeetingUpdated { meeting_id })).collect();
 
     let sent = send_outbox(&identity, outbox).await?;
     let Some(contacts) = while_enabled(&identity, |v| Ok(v.contacts()?))? else {
@@ -602,7 +591,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
                 if let Incoming::Paired { invite_id, delete_token, .. } = &incoming {
                     used_invites.push((invite_id.clone(), delete_token.clone()));
                 }
-                events.extend(to_event(incoming));
+                events.extend(event_json(incoming));
             }
             Err(e) if e.is_transient() => continue, // esperar la clave, el corte o la base local
             Err(_) => {} // Un ACK perdido o un sobre inválido no deben bloquear la página siguiente.
@@ -1019,7 +1008,7 @@ mod tests {
         assert!(still_enabled(&a, b.identity()).is_err());
         a.save_settings(&SyncSettings { sync_enabled: false, ..Default::default() }).unwrap();
         assert!(!still_enabled(&a, a.identity()).unwrap());
-        let result = paused_sync(vec![SyncEventDto::MeetingUpdated { meeting_id: m.id }], snapshot.len());
+        let result = paused_sync(vec![event_json(Incoming::MeetingUpdated { meeting_id: m.id }).unwrap()], snapshot.len());
         assert!(result.status.disabled && !result.status.online && result.status.error.is_none());
         assert_eq!(result.events.len(), 1);
         a.save_settings(&SyncSettings::default()).unwrap();
