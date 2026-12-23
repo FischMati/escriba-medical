@@ -15,11 +15,10 @@ client = ["dep:reqwest"]
 escriba-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-uuid.workspace = true
 data-encoding.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"], optional = true }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"], optional = true }
 rusqlite = { workspace = true, optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"], optional = true }
 
@@ -28,4 +27,4 @@ name = "escriba-relay"
 required-features = ["server"]
 
 [dev-dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+uuid.workspace = true
