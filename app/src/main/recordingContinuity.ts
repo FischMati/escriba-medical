@@ -1,8 +1,15 @@
 import { CaptureActivity } from '../escriba-work/audioScribe/captureActivity'
 import { onCaptureStart, onRecordingEvent } from './capture'
 import { createKeepAwake } from './keepAwake'
-import { activeMeeting, onMeetingStart, onMeetingStop, stopMeeting } from './meeting'
-import type { Segment } from './store'
+import { activeMeeting, onMeetingStart, onMeetingStop, resumeMeeting, stopMeeting } from './meeting'
+import type { Segment, Store } from './store'
+
+/** Record into a stopped meeting again. Its saved recording is read on from its last line, so live lines after a stretch
+ * that still has none would skip it for good: then the new part is read together with that stretch once this ends. */
+export function continueMeeting(store: Store, id: string, append: Parameters<typeof resumeMeeting>[1]) {
+  if (store.meeting(id)?.transcriptionPending) store.updateMeeting(id, { transcriptionDeferred: true })
+  return resumeMeeting(id, append)
+}
 
 /** The recorder can restart within a meeting. Each new helper owns a fresh clock,
  * while the sleep blocker belongs to the whole recording, including pauses. */

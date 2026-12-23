@@ -5,6 +5,7 @@ import { medicalAsr } from '../../src/escriba/medicalAsr'
 import { hookTranscription, settleTranscription, transcriptOpen, transcriptionBacklogMs, type RecordedOptions } from '../../src/main/asr'
 import { Capture, encodeFrame, hookCapture, recordingFinished, type CaptureProc } from '../../src/main/capture'
 import { initMeetings, onMeetingStart, onMeetingStop, startMeeting, stopMeeting } from '../../src/main/meeting'
+import { continueMeeting } from '../../src/main/recordingContinuity'
 import { createSavedTranscriptions } from '../../src/main/savedTranscription'
 import { openStore } from '../../src/main/store'
 
@@ -36,8 +37,9 @@ function rig(read: (turn: number) => string | Promise<string>) {
   return {
     store,
     start: () => startMeeting({ title: 'Sesión de prueba', event: null, app: null }).id,
-    /** The other side talks for two seconds, then the pause that closes the turn. */
-    say() {
+    /** The other side talks for two seconds, then the pause that closes the turn; `from`: where a continued recording starts. */
+    say(from = at) {
+      at = from
       for (let i = 0; i < 35; i++) {
         const samples = Float32Array.from({ length: 1600 }, (_, k) => i < 20 ? 0.3 * Math.sin(k / 10) : 0)
         stdout.write(encodeFrame({ t: 'pcm', track: 'them', ms: at + i * 100, samples }))
@@ -74,4 +76,32 @@ it('quitting or locking lets go of what is still unread past the limit, and the 
   expect(r.store.meeting(id)).toMatchObject({ state: 'stopped', transcriptionPending: true, transcriptionState: 'queued' })
   const [line] = r.store.segments(id)
   expect(await reread(r.store)).toEqual([[id, { them: line.endMs }]])
+})
+
+it.each([undefined, 'error', 'stopped'] as const)('a session continued with part of it still unread (%s) is read from its last line, not from the new part', async transcriptionState => {
+  const read = vi.fn(async (turn: number) => `Turno ${turn}.`)
+  const r = rig(read)
+  // five minutes recorded, read up to minute one
+  const { id } = r.store.createMeeting({ title: 'Sesión de prueba', startedAt: 1, endedAt: 300_001, durationMs: 300_000, eventId: null, app: null, attendees: [], state: 'done' })
+  r.store.addSegments([{ meetingId: id, track: 'them', startMs: 0, endMs: 60_000, text: 'Primer minuto.', speaker: null }])
+  r.store.updateMeeting(id, { transcriptionPending: true, transcriptionState })
+  continueMeeting(r.store, id, { part: 1, startMs: 300_000 })
+  r.say(300_000); r.say()
+  await r.stop(id)
+  await settleTranscription(500)
+  expect(await reread(r.store)).toEqual([[id, { them: 60_000 }]])
+  expect(read).not.toHaveBeenCalled()
+  expect(r.store.meeting(id)).toMatchObject({ transcriptionState: 'done' })
+})
+
+it('a session continued with its whole transcript is still read live', async () => {
+  const r = rig(turn => `Turno ${turn}.`)
+  const { id } = r.store.createMeeting({ title: 'Sesión de prueba', startedAt: 1, endedAt: 60_001, durationMs: 60_000, eventId: null, app: null, attendees: [], state: 'done' })
+  r.store.addSegments([{ meetingId: id, track: 'them', startMs: 0, endMs: 60_000, text: 'Primer minuto.', speaker: null }])
+  continueMeeting(r.store, id, { part: 1, startMs: 60_000 })
+  r.say(60_000)
+  await vi.waitFor(() => expect(r.store.segments(id).map(line => line.text)).toEqual(['Primer minuto.', 'Turno 1.']))
+  await r.stop(id)
+  await settleTranscription(500)
+  expect(await reread(r.store)).toEqual([])
 })
