@@ -12,18 +12,20 @@ vi.mock('electron', () => ({ app: { getPreferredSystemLanguages: () => ['es-AR']
 
 describe('the spoken language setting', () => {
   it('is Spanish unless Multi-language was picked', () => {
-    expect(spokenOf(undefined)).toBe('es')
+    expect(spokenOf(undefined)).toBe('en')
     expect(spokenOf('en')).toBe('en')
     expect(spokenOf('multi')).toBe('multi')
-    expect(spokenOf('klingon')).toBe('es')
+    expect(spokenOf('klingon')).toBe('en')
     expect(spokenSetting({})).toBe('es')
+    expect(spokenSetting({ spoken: 'klingon' as Spoken })).toBe('es')
     expect(spokenSetting({ spoken: 'multi' })).toBe('multi')
   })
   it('can be one other language whisper knows', () => {
     expect(spokenOf('es')).toBe('es')
     expect(spokenOf('haw')).toBe('haw')
-    expect(spokenOf('pt-BR')).toBe('es')
-    expect(spokenSetting({ spoken: 'pt' })).toBe('pt')
+    expect(spokenOf('es-ES')).toBe('en')
+    expect(spokenSetting({ spoken: 'es' })).toBe('es')
+    expect(spokenSetting({ spoken: 'en' })).toBe('en')
     expect(WHISPER_LANGUAGES).toBe(99)
   })
   it('names the languages in the interface\'s language, its own first and the rest sorted, English left to English only', () => {
@@ -47,7 +49,7 @@ describe('the spoken language setting', () => {
     // @ts-expect-error not a language whisper knows
     const unknown: Spoken = 'klingon'
     expect(known.map(spokenOf)).toEqual(known)
-    expect(spokenOf(unknown)).toBe('es')
+    expect(spokenOf(unknown)).toBe('en')
   })
   it('writes down every language picked, English too, so the screen and the engine read the same', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'yogurt-spoken-')), 'settings.json')

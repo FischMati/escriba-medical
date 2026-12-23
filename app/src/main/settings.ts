@@ -2,7 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { betaOn } from '../shared/beta'
 import { isLocale } from '../shared/i18n'
-import { spokenOf, type Spoken } from '../shared/spoken'
+import { isSpoken, type Spoken } from '../shared/spoken'
 import { isRecordingIndicator, type RecordingIndicator, type TranscriptionTiming, type SummaryTiming } from '../shared/types'
 import type { MeetingReminders } from '../shared/preCall'
 
@@ -110,7 +110,7 @@ export function beginReminderOnboarding(file: string): void {
 }
 
 /** Spanish unless Multi-language or another language was picked */
-export const spokenSetting = (s: Settings): Spoken => spokenOf(s.spoken)
+export const spokenSetting = (s: Settings): Spoken => isSpoken(s.spoken) ? s.spoken : 'es'
 
 export const transcriptionTimingSetting = (s: Settings): TranscriptionTiming =>
   s.transcriptionTiming === 'manual' || s.transcriptionTiming === 'after-call' || s.transcriptionTiming === 'live' ? s.transcriptionTiming : s.liveTranscript === false ? 'after-call' : 'live'

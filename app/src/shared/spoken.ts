@@ -1,6 +1,6 @@
 /**
- * The language people speak in meetings, picked in the note's footer or Settings → Language. One language (Spanish by
- * default) tells whisper and Apple's speech which it is, so nothing is guessed (and whisper never
+ * The language people speak in meetings, picked in the note's footer or Settings → Language. English only (the default)
+ * or one other language tells whisper and Apple's speech which it is, so nothing is guessed (and whisper never
  * translates a line into a language it wrongly guessed); Multi-language leaves whisper to hear which it is.
  * Not the interface's language, and not the one the notes are written in.
  */
@@ -18,7 +18,7 @@ export type Spoken = 'multi' | (typeof WHISPER_CODES)[number]
 export const WHISPER_LANGUAGES = WHISPER_CODES.length
 
 export const isSpoken = (v: unknown): v is Spoken => v === 'multi' || (WHISPER_CODES as readonly unknown[]).includes(v)
-export const spokenOf = (v: unknown): Spoken => (isSpoken(v) ? v : 'es')
+export const spokenOf = (v: unknown): Spoken => (isSpoken(v) ? v : 'en')
 /** what whisper is told for each chunk: the language picked, or nothing (it detects, then keeps each track's language) */
 export const whisperLanguage = (s: Spoken): string | undefined => (s === 'multi' ? undefined : s)
 

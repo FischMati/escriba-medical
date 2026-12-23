@@ -355,6 +355,11 @@ export class Store {
     companionTables(this.db)
     // chat across meetings: its chunks, vectors and saved conversations (library/store.ts)
     libraryTables(this.db)
+    // «Ask» reads a meeting again when its counts change, and a corrected line can keep them all (50 mg, 25 mg)
+    this.db.exec(`CREATE TRIGGER IF NOT EXISTS library_segments_au AFTER UPDATE OF text, speaker ON segments BEGIN
+        UPDATE library_sources SET signature = '' WHERE meeting_id = old.meeting_id; END;
+      CREATE TRIGGER IF NOT EXISTS library_segments_ad AFTER DELETE ON segments BEGIN
+        UPDATE library_sources SET signature = '' WHERE meeting_id = old.meeting_id; END;`)
     // voices told apart by letter (Speaker A, B) are gone: a database from then loses the letters, so those lines say Them
     if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'speakers'").get()) {
       this.db.exec("UPDATE segments SET speaker = NULL WHERE track = 'them'; DROP TABLE speakers")

@@ -22,11 +22,6 @@ export function libraryTables(db: DatabaseSync) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
       start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, text TEXT NOT NULL, speakers TEXT NOT NULL DEFAULT '[]', vector BLOB, vector_model TEXT);
     CREATE INDEX IF NOT EXISTS library_chunks_meeting ON library_chunks(meeting_id, start_ms);
-    -- a line corrected or replaced can keep every count the signature is made of (50 mg, 25 mg)
-    CREATE TRIGGER IF NOT EXISTS library_segments_au AFTER UPDATE OF text, speaker ON segments BEGIN
-      UPDATE library_sources SET signature = '' WHERE meeting_id = old.meeting_id; END;
-    CREATE TRIGGER IF NOT EXISTS library_segments_ad AFTER DELETE ON segments BEGIN
-      UPDATE library_sources SET signature = '' WHERE meeting_id = old.meeting_id; END;
     CREATE TABLE IF NOT EXISTS conversations (
       id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS conversation_turns (
