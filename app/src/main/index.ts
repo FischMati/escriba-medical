@@ -976,7 +976,7 @@ app.whenReady().then(async () => {
     // the mic without the other side's echo is kept beside the recording, for listening back (#166)
     meetingDir: (id) => captureStorage.writerDir(meetingDir(id)),
     // Spanish default for Escriba unless overridden in Settings
-    spoken: () => loadSettings(settingsFile).spoken ?? 'es',
+    spoken: () => spokenSetting(loadSettings(settingsFile)),
   })
   ipcMain.handle('transcript:draft',(e,id:unknown)=>{
     if(e.sender!==win?.webContents||!isId(id)||!store.meeting(id)?.transcriptionAgain)return []
