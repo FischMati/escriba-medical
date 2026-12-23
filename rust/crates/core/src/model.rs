@@ -114,7 +114,8 @@ impl Segment {
 }
 
 /// Segmento recién salido del transcriptor, antes de numerar y firmar.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RawSegment {
     pub start_ms: u64,
     pub end_ms: u64,
@@ -122,7 +123,7 @@ pub struct RawSegment {
     pub text: String,
 }
 
-/// Posición de la marca en la nota (UTF-16 para el WebView) y pasaje de la
+/// Posición de la marca en la nota (UTF-16, como en la ventana) y pasaje de la
 /// transcripción firmada (posición en caracteres, como las correcciones de voz).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -163,7 +164,7 @@ impl Summary {
         let sources = self.citations.as_ref()?;
         let mut kept = Vec::new();
         for source in sources {
-            let mark = format!("[{}]", crate::prompts::timestamp(source.start_ms));
+            let mark = format!("[{}]", timestamp(source.start_ms));
             let mut original = self.text.match_indices(&mark);
             if original.next().is_none() { continue; }
             let unique = original.next().is_none();
@@ -193,6 +194,17 @@ impl Summary {
     }
 }
 
+/// La hora como la marcan las notas: `mm:ss`, o `h:mm:ss` pasada la hora.
+fn timestamp(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// Pregunta al modelo guardada por la app anterior: solo se lee para borrarla con su sesión.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ChatTurn {
     pub id: Uuid,
@@ -238,5 +250,16 @@ pub mod b64 {
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
         let s = String::deserialize(d)?;
         BASE64.decode(s.as_bytes()).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timestamps() {
+        assert_eq!(timestamp(65_000), "01:05");
+        assert_eq!(timestamp(3_725_000), "1:02:05");
     }
 }

@@ -6,15 +6,19 @@
 //! - Derivación HKDF en Rust de la clave SQLCipher y la clave de audio chunked (las claves nunca cruzan a JS).
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, MutexGuard},
 };
 
 use escriba_core::{
+    Error,
     crypto::{KdfParams, SecretKey},
-    model::Profile,
+    division::Cut,
+    model::{Meeting, MeetingStatus, Profile, Segment},
     now_ms,
+    speakers::{SpeakerNotes, voice_aliases},
     vault::{UnlockedVault, Vault},
 };
 use serde::Serialize;
@@ -25,41 +29,40 @@ use crate::{audio_crypto, keystore, sqlcipher::SqlCipherDb};
 
 const SQLCIPHER_INFO: &[u8] = b"escriba/v2/yogurt-sqlcipher";
 const AUDIO_CHUNKS_INFO: &[u8] = b"escriba/v2/audio-chunks";
-const LEGACY_ORIGIN_FILE: &str = "legacy-vault-origin.txt";
 
 pub struct VaultSession {
     pub vault: UnlockedVault,
     pub data_dir: PathBuf,
-    pub legacy_vault_path: Option<PathBuf>,
+    legacy_vault_path: Option<PathBuf>,
 }
 
-pub(crate) fn slot() -> &'static Mutex<Option<VaultSession>> {
-    static SLOT: OnceLock<Mutex<Option<VaultSession>>> = OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(None))
+fn session() -> Result<MutexGuard<'static, Option<VaultSession>>, String> {
+    static SESSION: Mutex<Option<VaultSession>> = Mutex::new(None);
+    Ok(SESSION.lock().map_err(|_| "Estado de bóveda corrupto")?)
 }
 
-pub fn with_vault<T>(f: impl FnOnce(&VaultSession) -> Result<T, String>) -> Result<T, String> {
-    let guard = slot().lock().map_err(|_| "Estado de bóveda corrupto".to_string())?;
-    let session = guard.as_ref().ok_or_else(|| "La bóveda está bloqueada".to_string())?;
-    f(session)
+pub fn with_vault<T>(f: impl FnOnce(&mut VaultSession) -> Result<T, String>) -> Result<T, String> {
+    f(session()?.as_mut().ok_or("La bóveda está bloqueada")?)
+}
+
+pub(crate) fn keep_open(vault: UnlockedVault, data_dir: &Path, legacy_vault_path: Option<PathBuf>) -> Result<Profile, String> {
+    let profile = vault.profile().clone();
+    *session()? = Some(VaultSession { vault, data_dir: data_dir.to_path_buf(), legacy_vault_path });
+    Ok(profile)
 }
 
 pub fn rename_profile(expected: &str, name: &str) -> Result<String, String> {
-    let mut guard = slot().lock().map_err(|_| "Estado de bóveda corrupto".to_string())?;
-    let session = guard.as_mut().ok_or_else(|| "La bóveda está bloqueada".to_string())?;
-    if session.vault.profile().display_name != expected {
-        return Err("El nombre cambió. Volvé a abrir Cuenta.".into());
-    }
-    session.vault.update_profile_name(name).map_err(|e| e.to_string())?;
-    Ok(session.vault.profile().display_name.clone())
+    with_vault(|s| {
+        if s.vault.profile().display_name != expected {
+            return Err("El nombre cambió. Volvé a abrir Cuenta.".into());
+        }
+        s.vault.update_profile_name(name)?;
+        Ok(s.vault.profile().display_name.clone())
+    })
 }
 
 fn vault_file(data_dir: &Path) -> PathBuf {
     data_dir.join("vault.db")
-}
-
-fn legacy_origin_file(data_dir: &Path) -> PathBuf {
-    data_dir.join(LEGACY_ORIGIN_FILE)
 }
 
 fn kdf_params() -> KdfParams {
@@ -73,12 +76,9 @@ fn kdf_params() -> KdfParams {
 /// Si todavía no existe `<data_dir>/vault.db` pero existe una bóveda previa de Escriba Tauri
 /// (`<legacy_dir>/vault.db`), la copia de forma segura y atómica SIN modificar ni borrar la original,
 /// y guarda su ruta de origen para poder leer su `device_secret` en el llavero del SO.
-pub fn adopt_legacy_vault_if_needed(
-    data_dir: &Path,
-    legacy_dir: Option<&Path>,
-) -> Result<(bool, Option<PathBuf>), String> {
+fn adopt_legacy_vault_if_needed(data_dir: &Path, legacy_dir: Option<&Path>) -> Result<Option<PathBuf>, String> {
     let target = vault_file(data_dir);
-    let origin_marker = legacy_origin_file(data_dir);
+    let origin_marker = data_dir.join("legacy-vault-origin.txt");
 
     if target.exists() {
         let recorded = fs::read_to_string(&origin_marker)
@@ -86,15 +86,15 @@ pub fn adopt_legacy_vault_if_needed(
             .map(|s| PathBuf::from(s.trim()))
             .filter(|p| !p.as_os_str().is_empty());
         let fallback = legacy_dir.map(|d| d.join("vault.db")).filter(|p| p.exists());
-        return Ok((false, recorded.or(fallback)));
+        return Ok(recorded.or(fallback));
     }
 
     let Some(ldir) = legacy_dir else {
-        return Ok((false, None));
+        return Ok(None);
     };
     let legacy_vault = ldir.join("vault.db");
     if !legacy_vault.is_file() {
-        return Ok((false, None));
+        return Ok(None);
     }
 
     fs::create_dir_all(data_dir).map_err(|e| format!("No se pudo crear carpeta de Escriba: {e}"))?;
@@ -126,33 +126,29 @@ pub fn adopt_legacy_vault_if_needed(
         }
     }
 
-    Ok((true, Some(legacy_vault)))
+    Ok(Some(legacy_vault))
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultStatusInfo {
     pub exists: bool,
     pub unlocked: bool,
     pub has_legacy: bool,
-    pub legacy_path: Option<String>,
     pub display_name: Option<String>,
     pub identity_fingerprint: Option<String>,
 }
 
 pub fn status(data_dir: &Path, legacy_dir: Option<&Path>) -> VaultStatusInfo {
-    let target = vault_file(data_dir);
-    let legacy_vault = legacy_dir.map(|d| d.join("vault.db")).filter(|p| p.is_file());
-    let has_legacy = !target.exists() && legacy_vault.is_some();
-    let exists = target.exists() || has_legacy;
+    let created = vault_file(data_dir).exists();
+    let has_legacy = !created && legacy_dir.is_some_and(|d| vault_file(d).is_file());
 
-    let guard = slot().lock().ok();
+    let guard = session().ok();
     let active = guard.as_ref().and_then(|g| g.as_ref());
     VaultStatusInfo {
-        exists,
+        exists: created || has_legacy,
         unlocked: active.is_some(),
         has_legacy,
-        legacy_path: legacy_vault.map(|p| p.to_string_lossy().into_owned()),
         display_name: active.map(|s| s.vault.profile().display_name.clone()),
         identity_fingerprint: active.map(|s| data_encoding::HEXLOWER.encode(&s.vault.identity().public().fingerprint())),
     }
@@ -164,7 +160,7 @@ pub fn create(
     passphrase: String,
 ) -> Result<(String, Profile), String> {
     let target = vault_file(data_dir);
-    Vault::check_passphrase(&passphrase).map_err(|e| e.to_string())?;
+    Vault::check_passphrase(&passphrase)?;
     if target.exists() {
         return Err("Ya existe una bóveda en este equipo".into());
     }
@@ -174,23 +170,12 @@ pub fn create(
         display_name: display_name.trim().to_string(),
         created_at: now_ms(),
     };
-    let (vault, recovery) = Vault::create(&target, &passphrase, &secret, profile.clone(), kdf_params())
-        .map_err(|e| e.to_string())?;
-    let mut guard = slot().lock().map_err(|_| "Estado de bóveda corrupto".to_string())?;
-    *guard = Some(VaultSession {
-        vault,
-        data_dir: data_dir.to_path_buf(),
-        legacy_vault_path: None,
-    });
-    Ok((recovery, profile))
+    let (vault, recovery) = Vault::create(&target, &passphrase, &secret, profile, kdf_params())?;
+    Ok((recovery, keep_open(vault, data_dir, None)?))
 }
 
-pub fn unlock(
-    data_dir: &Path,
-    passphrase: String,
-    legacy_dir: Option<&Path>,
-) -> Result<(Profile, bool), String> {
-    let (adopted_legacy, legacy_vault) = adopt_legacy_vault_if_needed(data_dir, legacy_dir)?;
+pub fn unlock(data_dir: &Path, passphrase: String, legacy_dir: Option<&Path>) -> Result<Profile, String> {
+    let legacy_vault = adopt_legacy_vault_if_needed(data_dir, legacy_dir)?;
     let target = vault_file(data_dir);
     if !target.exists() {
         return Err("No se encontró ninguna bóveda".into());
@@ -202,7 +187,7 @@ pub fn unlock(
         Ok(secret) => match Vault::unlock(&target, &passphrase, &secret) {
             Ok(v) => Some(v),
             Err(e) => {
-                last_err = Some(e.to_string());
+                last_err = Some(e.into());
                 None
             }
         },
@@ -219,8 +204,7 @@ pub fn unlock(
     } else if let Some(ref legacy_path) = legacy_vault {
         match keystore::get(legacy_path) {
             Ok(legacy_secret) => {
-                let v = Vault::unlock(&target, &passphrase, &legacy_secret)
-                    .map_err(|e| e.to_string())?;
+                let v = Vault::unlock(&target, &passphrase, &legacy_secret)?;
                 // Espejar secreto al nuevo path para que próximos desbloqueos sean directos.
                 let _ = keystore::set(&target, &legacy_secret);
                 v
@@ -233,14 +217,7 @@ pub fn unlock(
         return Err(last_err.unwrap_or_else(|| "Contraseña incorrecta".into()));
     };
 
-    let profile = vault.profile().clone();
-    let mut guard = slot().lock().map_err(|_| "Estado de bóveda corrupto".to_string())?;
-    *guard = Some(VaultSession {
-        vault,
-        data_dir: data_dir.to_path_buf(),
-        legacy_vault_path: legacy_vault,
-    });
-    Ok((profile, adopted_legacy))
+    keep_open(vault, data_dir, legacy_vault)
 }
 
 pub fn recover(
@@ -249,21 +226,13 @@ pub fn recover(
     new_passphrase: String,
     legacy_dir: Option<&Path>,
 ) -> Result<Profile, String> {
-    let (_, legacy_vault) = adopt_legacy_vault_if_needed(data_dir, legacy_dir)?;
+    let legacy_vault = adopt_legacy_vault_if_needed(data_dir, legacy_dir)?;
     let target = vault_file(data_dir);
-    Vault::check_passphrase(&new_passphrase).map_err(|e| e.to_string())?;
-    Vault::check_recovery(&target, &recovery_code).map_err(|e| e.to_string())?;
+    Vault::check_passphrase(&new_passphrase)?;
+    Vault::check_recovery(&target, &recovery_code)?;
     let secret = keystore::create(&target)?;
-    let vault = Vault::recover(&target, &recovery_code, &new_passphrase, &secret)
-        .map_err(|e| e.to_string())?;
-    let profile = vault.profile().clone();
-    let mut guard = slot().lock().map_err(|_| "Estado de bóveda corrupto".to_string())?;
-    *guard = Some(VaultSession {
-        vault,
-        data_dir: data_dir.to_path_buf(),
-        legacy_vault_path: legacy_vault,
-    });
-    Ok(profile)
+    let vault = Vault::recover(&target, &recovery_code, &new_passphrase, &secret)?;
+    keep_open(vault, data_dir, legacy_vault)
 }
 
 pub fn change_passphrase(current_passphrase: String, new_passphrase: String) -> Result<(), String> {
@@ -277,10 +246,8 @@ pub fn change_passphrase(current_passphrase: String, new_passphrase: String) -> 
                     .and_then(keystore::get)
             })?;
         // Verificar contraseña actual antes de cambiarla.
-        let _ = Vault::unlock(&target, &current_passphrase, &secret).map_err(|e| e.to_string())?;
-        s.vault
-            .change_passphrase(&new_passphrase, &secret)
-            .map_err(|e| e.to_string())?;
+        let _ = Vault::unlock(&target, &current_passphrase, &secret)?;
+        s.vault.change_passphrase(&new_passphrase, &secret)?;
         let _ = keystore::set(&target, &secret);
         Ok(())
     })
@@ -288,13 +255,13 @@ pub fn change_passphrase(current_passphrase: String, new_passphrase: String) -> 
 
 /// Bloquea la bóveda y libera `UnlockedVault`, disparando `SecretKey::Drop` (`zeroize` + `munlock`).
 pub fn lock() -> bool {
-    let Ok(mut guard) = slot().lock() else {
+    let Ok(mut guard) = session() else {
         return false;
     };
     guard.take().is_some()
 }
 
-pub fn sqlcipher_key_hex() -> Result<Zeroizing<String>, String> {
+fn sqlcipher_key_hex() -> Result<Zeroizing<String>, String> {
     with_vault(|s| {
         let sub = s.vault.derive_subkey(SQLCIPHER_INFO);
         Ok(Zeroizing::new(data_encoding::HEXLOWER.encode(sub.expose())))
@@ -305,20 +272,19 @@ pub fn audio_master_key() -> Result<SecretKey, String> {
     with_vault(|s| Ok(s.vault.derive_subkey(AUDIO_CHUNKS_INFO)))
 }
 
-pub fn open_vault_store_db(db_path: String, read_only: bool) -> Result<SqlCipherDb, String> {
-    let key = sqlcipher_key_hex()?;
-    SqlCipherDb::open_internal(db_path, Some(key), read_only)
+pub fn open_vault_store_db(db_path: &str) -> Result<SqlCipherDb, String> {
+    SqlCipherDb::open_internal(db_path, Some(sqlcipher_key_hex()?), false)
 }
 
 /// Representación plana (en memoria durante la migración) de una sesión guardada en `vault.db`
 /// para poblar idempotentemente `yogurt.db` cifrado sin perder ninguna sesión previa.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LegacySegmentExport {
     pub corrected: bool,
     pub turns: Vec<(usize, String)>,
     pub seq: u32,
-    pub track: String,
+    pub track: &'static str,
     pub start_ms: u64,
     pub end_ms: u64,
     pub text: String,
@@ -326,13 +292,12 @@ pub struct LegacySegmentExport {
     pub hidden: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LegacyMeetingExport {
     pub speaker_revision: u64,
-    pub split_count: usize,
-    pub cuts: Vec<escriba_core::division::Cut>,
-    pub id: String,
+    pub cuts: Vec<Cut>,
+    pub id: Uuid,
     pub title: String,
     pub started_at: i64,
     pub ended_at: Option<i64>,
@@ -349,126 +314,105 @@ pub struct LegacyMeetingExport {
 pub fn export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: bool) -> Result<Vec<LegacyMeetingExport>, String> {
     with_vault(|s| {
         let v = &s.vault;
-        let meetings = if let Some(ids) = ids {
-            let mut selected = Vec::with_capacity(ids.len());
-            for id in ids {
-                let id = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
-                match v.meeting(&id) {
-                    Ok(m) => selected.push(m),
-                    Err(escriba_core::Error::NotFound(_)) => continue,
-                    Err(e) => return Err(e.to_string()),
+        let meetings = match ids {
+            None => v.meetings()?,
+            Some(ids) => {
+                let mut found = Vec::with_capacity(ids.len());
+                for id in ids {
+                    let id = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+                    match v.meeting(&id) {
+                        Ok(m) => found.push(m),
+                        Err(Error::NotFound(_)) => {}
+                        Err(e) => return Err(e.into()),
+                    }
                 }
+                found
             }
-            selected
-        } else {
-            v.meetings().map_err(|e| e.to_string())?
         };
-        let mut out = Vec::with_capacity(meetings.len());
-        for m in meetings {
-            let is_mine = v.is_mine(&m);
-            let recorder = if is_mine {
-                "me".to_owned()
-            } else {
-                m.shared_with.iter().filter_map(|cid| v.contact(cid).ok())
-                    .find(|c| c.identity.sign_pk == m.owner)
-                    .map(|c| c.display_name)
-                    .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("me"))
-                    .unwrap_or_else(|| "Quien grabó".into())
-            };
-            let raw_segs = v.segments(&m.id).map_err(|e| e.to_string())?;
-            let notes = v.speaker_notes(&m.id).unwrap_or_default();
-            let aliases = escriba_core::speakers::voice_aliases(
-                raw_segs.iter().filter_map(|seg| seg.speaker.as_deref()),
-            );
-            let mut segments = Vec::with_capacity(raw_segs.len());
-            for seg in &raw_segs {
-                let hidden = notes.hidden.contains(&seg.seq);
-                let is_me = seg.speaker.as_deref().is_some_and(|sp| {
-                    sp.eq_ignore_ascii_case("me")
-                        || sp.eq_ignore_ascii_case("yo")
-                        || sp.eq_ignore_ascii_case("mic")
-                });
-                let track = if is_mine && is_me { "me" } else { "them" }.to_string();
-                // Las correcciones viajan separadas del texto firmado y de la pista de audio.
-                let reading = notes.reading(seg, &aliases);
-                let corrected = notes.turns.contains_key(&seg.seq)
-                    || reading.iter().any(|t| t.voice.is_some_and(|v| notes.names.contains_key(v)));
-                let turns = if reading.len() > 1 {
-                    reading.iter().map(|t| (t.at, t.label.to_owned())).collect()
-                } else {
-                    Vec::new()
-                };
-                let speaker = if reading.windows(2).any(|pair| pair[0].label != pair[1].label) {
-                    let labels = reading.iter().map(|t| t.label).collect::<std::collections::BTreeSet<_>>();
-                    let label = labels.into_iter().collect::<Vec<_>>().join(" / ");
-                    Some(if label.chars().count() <= 60 { label } else { "Varias voces".to_owned() })
-                } else if corrected {
-                    reading.first().map(|t| t.label.to_owned())
-                } else if is_me {
-                    Some(recorder.clone())
-                } else {
-                    notes.call_names.get(&seg.seq).cloned().or_else(|| {
-                        seg.speaker.as_ref().map(|v| aliases.get(v).unwrap_or(v).clone())
-                    })
-                };
-                segments.push(LegacySegmentExport {
-                    corrected,
-                    turns,
-                    seq: seg.seq,
-                    track,
-                    start_ms: seg.start_ms,
-                    end_ms: seg.end_ms,
-                    text: seg.text.clone(),
-                    speaker,
-                    hidden,
-                });
-            }
-            // Incremental transcript events for an existing receiver must not
-            // decrypt the summary archive or scan audio clips on every line.
-            let (latest_summary, has_audio) = if transcript_only {
-                (None, false)
-            } else {
-                let summaries = v.summaries(&m.id).unwrap_or_default();
-                let selected_id = v.selected_summary(&m.id).ok().flatten();
-                let latest_summary = selected_id
-                    .and_then(|sid| summaries.iter().find(|x| x.id == sid).cloned())
-                    .or_else(|| summaries.into_iter().max_by_key(|x| x.created_at));
-                let has_audio = v
-                    .meeting_audio_info(&m.id)
-                    .map(|info| !info.clips.is_empty())
-                    .unwrap_or(false);
-                (latest_summary, has_audio)
-            };
-            out.push(LegacyMeetingExport {
-                recording: m.status == escriba_core::model::MeetingStatus::Recording,
-                partial: m.partial_transcript,
-                speaker_revision: notes.revision,
-                split_count: m.division.cuts.len(),
-                cuts: m.division.cuts,
-                id: m.id.to_string(),
-                title: m.title,
-                started_at: m.started_at.unwrap_or(m.created_at),
-                ended_at: m.ended_at,
-                language: m.language,
-                summary: latest_summary.as_ref().map(|x| x.text.clone()),
-                summary_edited: latest_summary.as_ref().is_some_and(|x| x.edited),
-                has_audio,
-                is_mine,
-                segments,
-            });
-        }
-        Ok(out)
+        meetings.into_iter().map(|m| export_meeting(v, m, transcript_only)).collect()
     })
+}
+
+fn export_meeting(v: &UnlockedVault, m: Meeting, transcript_only: bool) -> Result<LegacyMeetingExport, String> {
+    let is_mine = v.is_mine(&m);
+    let recorder = if is_mine {
+        "me".to_owned()
+    } else {
+        m.shared_with.iter().filter_map(|cid| v.contact(cid).ok())
+            .find(|c| c.identity.sign_pk == m.owner)
+            .map(|c| c.display_name)
+            .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("me"))
+            .unwrap_or_else(|| "Quien grabó".into())
+    };
+    let signed = v.segments(&m.id)?;
+    let notes = v.speaker_notes(&m.id).unwrap_or_default();
+    let aliases = voice_aliases(signed.iter().filter_map(|seg| seg.speaker.as_deref()));
+    // Incremental transcript events for an existing receiver must not
+    // decrypt the summary archive or scan audio clips on every line.
+    let summary = if transcript_only { None } else { v.current_summary(&m.id).unwrap_or_default() };
+    Ok(LegacyMeetingExport {
+        segments: signed.into_iter().map(|seg| export_segment(seg, &notes, &aliases, &recorder, is_mine)).collect(),
+        speaker_revision: notes.revision,
+        summary_edited: summary.as_ref().is_some_and(|x| x.edited),
+        summary: summary.map(|x| x.text),
+        has_audio: !transcript_only && v.has_audio(&m.id).unwrap_or(false),
+        is_mine,
+        recording: m.status == MeetingStatus::Recording,
+        partial: m.partial_transcript,
+        started_at: m.started_at.unwrap_or(m.created_at),
+        ended_at: m.ended_at,
+        cuts: m.division.cuts,
+        id: m.id,
+        title: m.title,
+        language: m.language,
+    })
+}
+
+/// Las correcciones viajan separadas del texto firmado y de la pista de audio.
+fn export_segment(
+    seg: Segment, notes: &SpeakerNotes, aliases: &BTreeMap<String, String>, recorder: &str, is_mine: bool,
+) -> LegacySegmentExport {
+    let is_me = seg.speaker.as_deref()
+        .is_some_and(|voice| ["me", "yo", "mic"].iter().any(|me| voice.eq_ignore_ascii_case(me)));
+    let reading = notes.reading(&seg, aliases);
+    let corrected = notes.turns.contains_key(&seg.seq)
+        || reading.iter().any(|t| t.voice.is_some_and(|voice| notes.names.contains_key(voice)));
+    let labels: BTreeSet<_> = reading.iter().map(|t| t.label).collect();
+    let speaker = if labels.len() > 1 {
+        let all = labels.into_iter().collect::<Vec<_>>().join(" / ");
+        Some(if all.chars().count() <= 60 { all } else { "Varias voces".to_owned() })
+    } else if corrected {
+        labels.first().map(|label| label.to_string())
+    } else if is_me {
+        Some(recorder.to_owned())
+    } else {
+        notes.call_names.get(&seg.seq).cloned().or_else(|| {
+            seg.speaker.as_ref().map(|voice| aliases.get(voice).unwrap_or(voice).clone())
+        })
+    };
+    let turns = if reading.len() > 1 {
+        reading.iter().map(|t| (t.at, t.label.to_owned())).collect()
+    } else {
+        Vec::new()
+    };
+    LegacySegmentExport {
+        corrected,
+        turns,
+        seq: seg.seq,
+        track: if is_mine && is_me { "me" } else { "them" },
+        start_ms: seg.start_ms,
+        end_ms: seg.end_ms,
+        text: seg.text,
+        speaker,
+        hidden: notes.hidden.contains(&seg.seq),
+    }
 }
 
 /// Exporta el audio cifrado de una sesión legacy en `vault.db` directamente a un archivo `.wav.enc` cifrado por bloques.
 pub fn export_legacy_audio_encrypted(meeting_id: &str, dest_enc_path: &Path) -> Result<bool, String> {
     let id = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido".to_string())?;
     let (wav_opt, audio_key) = with_vault(|s| {
-        let wav = s
-            .vault
-            .export_meeting_audio_wav(&id)
-            .map_err(|e| e.to_string())?;
+        let wav = s.vault.export_meeting_audio_wav(&id)?;
         let key = s.vault.derive_subkey(AUDIO_CHUNKS_INFO);
         Ok((wav, key))
     })?;
@@ -522,8 +466,7 @@ mod tests {
         }
 
         // Adoptar sin borrar ni alterar el archivo legacy.
-        let (adopted, origin) = adopt_legacy_vault_if_needed(&new_dir, Some(&legacy_dir)).unwrap();
-        assert!(adopted);
+        let origin = adopt_legacy_vault_if_needed(&new_dir, Some(&legacy_dir)).unwrap();
         assert_eq!(origin, Some(legacy_vault_path.clone()));
         assert!(legacy_vault_path.exists());
         assert!(new_dir.join("vault.db").exists());

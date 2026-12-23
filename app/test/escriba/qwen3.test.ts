@@ -172,13 +172,8 @@ describe('createQwen3Asr adapter', () => {
 })
 
 describe('escriba-bridge.node nativo (napi-rs)', () => {
-  it('carga el addon nativo compilado y expone bridgeInfo + qwen3Hint', () => {
-    const bridge = loadEscribaBridge()
-    const info = bridge.bridgeInfo()
-    expect(info.version).toBe('0.1.0')
-    expect(typeof info.sandboxExpected).toBe('boolean')
-    expect(bridge.qwen3Hint('Clonazepam, Recoleta', ['Farid', 'Matías'])).toBe('Clonazepam, Recoleta, Farid, Matías')
-    expect(bridge.qwen3AsrStatus().loaded).toBe(false)
+  it('carga el addon nativo compilado', () => {
+    expect(loadEscribaBridge().qwen3AsrStatus().loaded).toBe(false)
   })
 
   const liveModelsDir = process.env.ESCRIBA_LIVE_QWEN3_MODELS

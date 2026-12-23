@@ -34,7 +34,7 @@ fn new_vault(name: &str) -> UnlockedVault {
 
 #[test]
 fn los_rotulos_genericos_no_heredan_el_nombre_de_un_grupo() {
-    use escriba_core::speakers::{OVERLAP, REVIEW, SegmentAssignment, SpeakerEdit, Turn, voice_aliases};
+    use escriba_core::speakers::{OVERLAP, REVIEW, Turn, voice_aliases};
 
     let vault = new_vault("Equipo de prueba");
     let id = vault.create_meeting("El jardín", "es", &[]).unwrap().id;
@@ -47,13 +47,9 @@ fn los_rotulos_genericos_no_heredan_el_nombre_de_un_grupo() {
     }).collect();
     let segments = vault.append_transcript(&id, &raw).unwrap();
     let aliases = voice_aliases(labels.into_iter());
-    let for_seq = |seq, voice: &str| SegmentAssignment {
-        seq, turns: vec![Turn { at: 0, voice: Some(voice.into()) }],
-    };
-    let notes = vault.edit_speakers(&id, 0, SpeakerEdit::Names {
-        names: [("Voz 1".into(), "Clara".into()), ("Persona 1".into(), "Pilar".into())].into(),
-        assignments: vec![for_seq(0, "Persona 1"), for_seq(4, REVIEW)],
-    }).unwrap();
+    let whole = |voice: &str| vec![Turn { at: 0, voice: Some(voice.into()) }];
+    let names = [("Voz 1".into(), "Clara".into()), ("Persona 1".into(), "Pilar".into())].into();
+    let notes = vault.edit_speakers(&id, 0, names, vec![(0, whole("Persona 1")), (4, whole(REVIEW))]).unwrap();
     let reading: Vec<_> = segments.iter().map(|s| notes.reading(s, &aliases)[0].label).collect();
     assert_eq!(reading, ["Pilar", "Sin identificar", OVERLAP, "Clara", "Sin identificar"]);
     assert_eq!(vault.segments(&id).unwrap(), segments);
@@ -63,7 +59,7 @@ fn los_rotulos_genericos_no_heredan_el_nombre_de_un_grupo() {
 fn deliver(from: &UnlockedVault, to: &UnlockedVault) -> Vec<Incoming> {
     let mut events = Vec::new();
     for item in from.outbox().unwrap() {
-        assert_eq!(item.mailbox, to.my_mailbox());
+        assert_eq!(item.mailbox, to.identity().public().mailbox_id());
         events.push(to.process_incoming(&item.envelope).unwrap());
         from.outbox_done(&item.id).unwrap();
     }
@@ -136,9 +132,9 @@ fn flujo_completo_entre_dos_personas() {
     assert!(pat.append_transcript(&m.id, &[raw("falso", 0)]).is_err());
 
     // Quien recibe puede corregir voces y sus cambios se sincronizan automáticamente sin alterar los segmentos firmados.
-    pat.edit_speakers(&m.id, 0, escriba_core::speakers::SpeakerEdit::Turns {
-        seq: 0, turns: vec![escriba_core::speakers::Turn { at: 0, voice: Some("Voz 2".into()) }],
-    }).unwrap();
+    pat.edit_speakers(&m.id, 0, Default::default(), vec![
+        (0, vec![escriba_core::speakers::Turn { at: 0, voice: Some("Voz 2".into()) }]),
+    ]).unwrap();
     assert_eq!(pat.outbox().unwrap().len(), 1);
     deliver(&pat, &doc);
     assert_eq!(doc.speaker_notes(&m.id).unwrap().revision, 1);
@@ -194,6 +190,30 @@ fn flujo_completo_entre_dos_personas() {
 }
 
 #[test]
+fn si_falla_a_mitad_de_camino_no_se_borra_nada_del_contacto_ni_de_la_sesion() {
+    let a = new_vault("Origen");
+    let b = new_vault("Destino");
+    let (contact, _) = pair(&a, &b);
+    let id = a.create_meeting("Compartida", "es", &[contact.id]).unwrap().id;
+    let pending = a.outbox().unwrap().len();
+    let db = rusqlite::Connection::open(a.path()).unwrap();
+    db.execute_batch("CREATE TRIGGER fallo BEFORE DELETE ON records WHEN OLD.kind='contact' BEGIN SELECT RAISE(ABORT,'sin espacio'); END;").unwrap();
+    assert!(a.delete_contact(&contact.id).is_err());
+    assert_eq!(a.meeting(&id).unwrap().shared_with, [contact.id]);
+    assert_eq!(a.outbox().unwrap().len(), pending);
+
+    db.execute_batch("DROP TRIGGER fallo;
+        CREATE TRIGGER fallo BEFORE INSERT ON records WHEN NEW.kind='tombstone' BEGIN SELECT RAISE(ABORT,'sin espacio'); END;").unwrap();
+    assert!(a.delete_meeting(&id).is_err());
+    assert_eq!(a.verify_transcript(&id).unwrap(), 0);
+
+    db.execute_batch("DROP TRIGGER fallo").unwrap();
+    a.delete_contact(&contact.id).unwrap();
+    a.delete_meeting(&id).unwrap();
+    assert!(a.contacts().unwrap().is_empty() && a.meetings().unwrap().is_empty() && a.outbox().unwrap().is_empty());
+}
+
+#[test]
 fn el_autor_del_resumen_comparte_solo_la_version_que_elige() {
     let owner = new_vault("Ana");
     let guest = new_vault("Juan");
@@ -228,11 +248,9 @@ fn el_autor_del_resumen_comparte_solo_la_version_que_elige() {
     assert!(matches!(owner.share_summary(&edit.id), Err(Error::Forbidden(_))));
 
     // Se puede elegir también el generado. El destinatario conserva ambas copias.
-    owner.select_summary(&edit.id).unwrap();
-    guest.select_summary(&again.id).unwrap();
     guest.share_summary(&again.id).unwrap();
     deliver(&guest, &owner);
-    assert_eq!(owner.selected_summary(&m.id).unwrap(), Some(edit.id));
+    assert_eq!(owner.selected_summary(&m.id).unwrap(), None);
     let received = owner.summaries(&m.id).unwrap();
     assert_eq!(received.len(), 2);
     assert!(received.iter().any(|s| s.id == again.id && !s.edited));
@@ -390,7 +408,7 @@ fn ataques_basicos_se_rechazan() {
 
 #[test]
 fn nombres_y_turnos_se_reabren_sin_cambiar_los_segmentos_firmados() {
-    use escriba_core::{prompts::format_reading, speakers::{SpeakerEdit, Turn}};
+    use escriba_core::speakers::Turn;
     use std::collections::BTreeMap;
     let path = tmp("anotaciones");
     let pass = "una contraseña larga";
@@ -406,49 +424,39 @@ fn nombres_y_turnos_se_reabren_sin_cambiar_los_segmentos_firmados() {
     rusqlite::Connection::open(&path).unwrap().execute_batch("DROP TABLE speaker_notes").unwrap();
     let v = Vault::unlock(&path, pass, &[9; 32]).unwrap();
     // Una segunda asignación inválida revierte tanto el nombre como la primera asignación.
-    let invalid_edit = serde_json::from_value(serde_json::json!({
-        "kind": "names", "names": {"Voz 1": "Otra persona"},
-        "assignments": [
-            {"seq": 0, "turns": [{"at": 0, "voice": "Voz 1"}]},
-            {"seq": 1, "turns": [{"at": 99, "voice": "Voz 1"}]}
-        ]
-    })).unwrap();
-    assert!(v.edit_speakers(&id, 0, invalid_edit).is_err());
+    let from = |at| vec![Turn { at, voice: Some("Voz 1".into()) }];
+    assert!(v.edit_speakers(&id, 0, [("Voz 1".into(), "Otra persona".into())].into(), vec![(0, from(0)), (1, from(99))]).is_err());
     let unchanged = v.speaker_notes(&id).unwrap();
     assert_eq!(unchanged.revision, 0);
     assert!(unchanged.names.is_empty() && unchanged.turns.is_empty());
-    let names = || SpeakerEdit::Names {
-        names: BTreeMap::from([("Voz 1".into(), "Nombre sintético".into())]),
-        assignments: Vec::new(),
-    };
-    v.edit_speakers(&id, 0, names()).unwrap();
-    assert_eq!(v.edit_speakers(&id, 1, names()).unwrap().revision, 1);
-    let assign = |at| SpeakerEdit::Turns { seq: 0, turns: vec![Turn { at: 0, voice: Some("Voz 1".into()) },Turn { at, voice: Some("Voz 2".into()) }] };
-    assert!(v.edit_speakers(&id, 0, assign(6)).is_err());
-    assert!(v.edit_speakers(&id, 1, assign(50)).is_err());
-    assert!(v.edit_speakers(&id, 1, assign(0)).is_err());
-    let reading_revision = v.speaker_notes(&id).unwrap().revision;
-    v.edit_speakers(&id, 1, assign(6)).unwrap();
-    assert_eq!(v.edit_speakers(&id, 2, assign(6)).unwrap().revision, 2);
-    let generated = v.save_generated_summary(&id, "general", "Nota en curso", "gemma", None, reading_revision).unwrap();
-    assert_eq!(generated.speaker_revision, Some(1));
-    assert_eq!(v.edit_summary(&generated.id, "Nota revisada").unwrap().speaker_revision, Some(1));
+    let names = || BTreeMap::from([("Voz 1".into(), "Nombre sintético".into())]);
+    v.edit_speakers(&id, 0, names(), vec![]).unwrap();
+    assert_eq!(v.edit_speakers(&id, 1, names(), vec![]).unwrap().revision, 1);
+    let assign = |at| vec![(0, vec![Turn { at: 0, voice: Some("Voz 1".into()) },Turn { at, voice: Some("Voz 2".into()) }])];
+    assert!(v.edit_speakers(&id, 0, names(), assign(6)).is_err());
+    assert!(v.edit_speakers(&id, 1, names(), assign(50)).is_err());
+    assert!(v.edit_speakers(&id, 1, names(), assign(0)).is_err());
+    v.edit_speakers(&id, 1, names(), assign(6)).unwrap();
+    assert_eq!(v.edit_speakers(&id, 2, names(), assign(6)).unwrap().revision, 2);
+    let generated = v.save_summary(&id, "general", "Nota en curso", "gemma").unwrap();
+    assert_eq!(generated.speaker_revision, Some(2));
+    assert_eq!(v.edit_summary(&generated.id, "Nota revisada").unwrap().speaker_revision, Some(2));
     drop(v);
     let v = Vault::unlock(&path, pass, &[9; 32]).unwrap();
     let notes = v.speaker_notes(&id).unwrap();
     let aliases = Default::default();
     let turns = notes.reading(&original[0], &aliases);
-    assert_eq!(turns.iter().map(|t| t.text).collect::<String>(), original[0].text);
-    assert_eq!(format_reading(&original,&notes), "[00:01] Nombre sintético: Sí 🌱. \n[00:01] Voz 2: ¿Y vos?\n[00:05] Nombre sintético: El viernes.\n");
+    assert_eq!(turns.iter().map(|t| (t.label, t.at)).collect::<Vec<_>>(), [("Nombre sintético", 0), ("Voz 2", 6)]);
+    assert_eq!(notes.reading(&original[1], &aliases)[0].label, "Nombre sintético");
     assert_eq!(v.verify_transcript(&id).unwrap(),2);
     assert_eq!(v.segments(&id).unwrap(),original);
     assert_eq!(v.speaker_notes(&other).unwrap().revision,0);
     assert!(v.outbox().unwrap().is_empty());
     assert!(!std::fs::read(&path).unwrap().windows("Nombre sintético".len()).any(|w| w=="Nombre sintético".as_bytes()));
-    v.edit_speakers(&id, 2, SpeakerEdit::Turns { seq: 0, turns: vec![] }).unwrap();
+    v.edit_speakers(&id, 2, names(), vec![(0, vec![])]).unwrap();
     assert!(v.speaker_notes(&id).unwrap().reading(&original[0], &aliases)[0].voice.is_none());
     v.delete_meeting(&id).unwrap();
-    assert!(v.edit_speakers(&id, 0, names()).is_err());
+    assert!(v.edit_speakers(&id, 0, names(), vec![]).is_err());
     let rows: u32 = rusqlite::Connection::open(&path).unwrap().query_row("SELECT count(*) FROM speaker_notes", [], |r| r.get(0)).unwrap();
     assert_eq!(rows,0);
 }
@@ -515,7 +523,7 @@ fn contacto_que_actualiza_despues_recibe_el_corte_antes_de_los_envios_de_la_segu
 
 #[test]
 fn call_names_stay_with_saved_segments_and_manual_names_take_precedence() {
-    use escriba_core::speakers::{SpeakerEdit, Turn};
+    use escriba_core::speakers::Turn;
     let path = tmp("call-names");
     let pass = "una contraseña de prueba";
     let (v, _) = Vault::create(&path, pass, &[8;32], Profile { display_name: "Cuenta de prueba".into(), created_at: 0 }, KdfParams::INSECURE_FOR_TESTS).unwrap();
@@ -525,9 +533,10 @@ fn call_names_stay_with_saved_segments_and_manual_names_take_precedence() {
         speaker: Some("Voz 1".into()), text: t.into(),
     }).collect();
     assert!(v.append_recording(&id, &raw, &[None]).is_err());
-    let (signed, names) = v.append_recording(&id, &raw, &[
+    let signed = v.append_recording(&id, &raw, &[
         Some("Nombre de la primera oradora".into()), Some("Descartado".into()), Some("Segunda oradora".into()), None
     ]).unwrap();
+    let names = v.speaker_notes(&id).unwrap().call_names;
     assert_eq!(names.len(), 2);
     assert_eq!(names[&1], "Segunda oradora");
     assert!(signed.iter().all(|s| s.speaker.as_deref() == Some("Voz 1")));
@@ -542,9 +551,9 @@ fn call_names_stay_with_saved_segments_and_manual_names_take_precedence() {
     let db = rusqlite::Connection::open(&path).unwrap();
     let cipher: Vec<u8> = db.query_row("SELECT body FROM call_names WHERE seq=0", [], |r| r.get(0)).unwrap();
     assert!(!cipher.windows(6).any(|w| w==b"Nombre"));
-    let notes = v.edit_speakers(&id, 0, SpeakerEdit::Names { names: [("Voz 1".into(), "Corrección".into())].into(), assignments: vec![] }).unwrap();
+    let notes = v.edit_speakers(&id, 0, [("Voz 1".into(), "Corrección".into())].into(), vec![]).unwrap();
     assert_eq!(read(&v), ["Corrección", "Corrección", "Corrección"]);
-    v.edit_speakers(&id, notes.revision, SpeakerEdit::Turns { seq: 0, turns: vec![Turn { at: 0, voice: None }] }).unwrap();
+    v.edit_speakers(&id, notes.revision, notes.names, vec![(0, vec![Turn { at: 0, voice: None }])]).unwrap();
     assert_eq!(read(&v)[0], "Sin identificar");
     assert_eq!(v.segments(&id).unwrap(), signed);
     assert_eq!(v.verify_transcript(&id).unwrap(), 3);
@@ -554,7 +563,7 @@ fn call_names_stay_with_saved_segments_and_manual_names_take_precedence() {
 
 #[test]
 fn las_atribuciones_de_la_llamada_siguen_a_su_fragmento_al_dividir_y_reabrir() {
-    use escriba_core::speakers::{SpeakerEdit, Turn};
+    use escriba_core::speakers::Turn;
     let owner = new_vault("Luz");
     let guest = new_vault("Iván");
     let (peer, _) = pair(&owner, &guest);
@@ -569,10 +578,9 @@ fn las_atribuciones_de_la_llamada_siguen_a_su_fragmento_al_dividir_y_reabrir() {
     owner.append_recording(&id, &text, &names).unwrap();
     owner.end_meeting(&id).unwrap();
     deliver(&owner, &guest);
-    owner.edit_speakers(&id, 0, SpeakerEdit::Names {
-        names: [("Voz 2".to_string(), "Nombre corregido".to_string())].into(),
-        assignments: vec![escriba_core::speakers::SegmentAssignment { seq: 2, turns: vec![Turn { at:0, voice:Some("Voz 2".into()) }] }],
-    }).unwrap();
+    owner.edit_speakers(&id, 0, [("Voz 2".to_string(), "Nombre corregido".to_string())].into(), vec![
+        (2, vec![Turn { at:0, voice:Some("Voz 2".into()) }]),
+    ]).unwrap();
     let second = owner.split_meeting(&id, 1).unwrap();
     deliver(&owner, &guest);
     let path = owner.path().to_owned();
@@ -584,8 +592,7 @@ fn las_atribuciones_de_la_llamada_siguen_a_su_fragmento_al_dividir_y_reabrir() {
     assert_eq!(right.call_names.keys().copied().collect::<Vec<_>>(), [1,2]);
     assert_eq!(right.call_names[&1], "Gabriel");
     let second_rows = owner.segments(&second).unwrap();
-    let summary_input = escriba_core::prompts::reading_turns(&second_rows, &right);
-    assert_eq!(summary_input[0].label.as_deref(), Some("Gabriel"));
+    assert_eq!(right.reading(&second_rows[0], &Default::default())[0].label, "Gabriel");
     assert_eq!(right.reading(&second_rows[1], &Default::default())[0].label, "Nombre corregido");
     let received = guest.speaker_notes(&second).unwrap();
     assert_eq!(received.call_names, right.call_names);
@@ -595,7 +602,6 @@ fn las_atribuciones_de_la_llamada_siguen_a_su_fragmento_al_dividir_y_reabrir() {
 
 #[test]
 fn al_actualizar_se_recuperan_solo_los_nombres_de_las_sesiones_compartidas() {
-    use escriba_core::speakers::SpeakerEdit;
     let owner = new_vault("Cuenta de origen");
     let guest = new_vault("Cuenta que recibe");
     let (contact, _) = pair(&owner, &guest);
@@ -608,12 +614,8 @@ fn al_actualizar_se_recuperan_solo_los_nombres_de_las_sesiones_compartidas() {
     deliver(&owner, &guest);
     // La versión anterior solo guardaba los segmentos firmados que venían en el sobre.
     rusqlite::Connection::open(guest.path()).unwrap().execute("DELETE FROM call_names", []).unwrap();
-    owner.edit_speakers(&shared, 0, SpeakerEdit::Names {
-        names: [("Voz 1".into(), "Nombre del autor".into())].into(), assignments: vec![],
-    }).unwrap();
-    owner.edit_speakers(&private, 0, SpeakerEdit::Names {
-        names: [("Voz 1".into(), "Nombre privado corregido".into())].into(), assignments: vec![],
-    }).unwrap();
+    owner.edit_speakers(&shared, 0, [("Voz 1".into(), "Nombre del autor".into())].into(), vec![]).unwrap();
+    owner.edit_speakers(&private, 0, [("Voz 1".into(), "Nombre privado corregido".into())].into(), vec![]).unwrap();
     // Simula un contacto que actualiza después: borra envíos previos del autor y pide recuperación al actualizar.
     for item in owner.outbox().unwrap() {
         owner.outbox_done(&item.id).unwrap();
@@ -641,7 +643,7 @@ fn ambos_equipos_detectan_la_pausa_real_y_cada_persona_puede_cerrar_la_sugerenci
     let row = |at| RawSegment { start_ms: at, end_ms: at + 1000, speaker: None, text: "Conversación".into() };
     owner.start_meeting(&id).unwrap();
     owner.append_transcript(&id, &[row(0)]).unwrap();
-    owner.finish_recording_at(&id, false, vec![], escriba_core::now_ms() - DAY).unwrap();
+    owner.finish_recording_at(&id, false, escriba_core::now_ms() - DAY).unwrap();
     owner.start_meeting(&id).unwrap();
     owner.append_transcript(&id, &[row(1000)]).unwrap();
     deliver(&owner, &guest);
@@ -657,7 +659,7 @@ fn ambos_equipos_detectan_la_pausa_real_y_cada_persona_puede_cerrar_la_sugerenci
 
 #[test]
 fn correcciones_de_voces_se_sincronizan_automaticamente_entre_participantes() {
-    use escriba_core::speakers::{SegmentAssignment, SpeakerEdit, Turn};
+    use escriba_core::speakers::Turn;
     let owner = new_vault("Matías");
     let guest = new_vault("Farid");
     let (contact, _) = pair(&owner, &guest);
@@ -672,13 +674,9 @@ fn correcciones_de_voces_se_sincronizan_automaticamente_entre_participantes() {
     deliver(&owner, &guest);
 
     // 1. El dueño nombra voces y corrige un fragmento pendiente -> llega solo a Farid.
-    owner.edit_speakers(&id, 0, SpeakerEdit::Names {
-        names: [("Voz 1".into(), "Matías".into()), ("Voz 2".into(), "Farid".into())].into(),
-        assignments: vec![SegmentAssignment {
-            seq: 2,
-            turns: vec![Turn { at: 0, voice: Some("Voz 1".into()) }],
-        }],
-    }).unwrap();
+    owner.edit_speakers(&id, 0, [("Voz 1".into(), "Matías".into()), ("Voz 2".into(), "Farid".into())].into(), vec![
+        (2, vec![Turn { at: 0, voice: Some("Voz 1".into()) }]),
+    ]).unwrap();
     deliver(&owner, &guest);
 
     let g_notes = guest.speaker_notes(&id).unwrap();
@@ -690,10 +688,7 @@ fn correcciones_de_voces_se_sincronizan_automaticamente_entre_participantes() {
     assert_eq!(g_notes.reading(&g_segs[2], &aliases)[0].label, "Matías");
 
     // 2. Farid corrige un turno -> vuelve automáticamente a Matías sin romper firmas.
-    guest.edit_speakers(&id, 1, SpeakerEdit::Turns {
-        seq: 2,
-        turns: vec![Turn { at: 0, voice: Some("Voz 2".into()) }],
-    }).unwrap();
+    guest.edit_speakers(&id, 1, g_notes.names, vec![(2, vec![Turn { at: 0, voice: Some("Voz 2".into()) }])]).unwrap();
     deliver(&guest, &owner);
 
     let o_notes = owner.speaker_notes(&id).unwrap();
@@ -743,12 +738,10 @@ fn cambiar_nombre_preserva_historial_identidad_verificacion_y_envios_futuros() {
     let summary = a.save_summary(&id, "Breve", "Hola", "local").unwrap();
     a.share_summary(&summary.id).unwrap();
     deliver(&a, &b);
-    a.add_chat_turn(&id, "Hola", "Hola").unwrap();
-    b.add_chat_turn(&id, "Hola", "Respuesta").unwrap();
     let snapshot = |v: &UnlockedVault| {
         serde_json::to_vec(&(
             v.meeting(&id).unwrap(), v.segments(&id).unwrap(), v.speaker_notes(&id).unwrap(),
-            v.summaries(&id).unwrap(), v.selected_summary(&id).unwrap(), v.chat(&id).unwrap(),
+            v.summaries(&id).unwrap(), v.selected_summary(&id).unwrap(),
         )).unwrap()
     };
     let history = (snapshot(&a), snapshot(&b));
@@ -760,7 +753,7 @@ fn cambiar_nombre_preserva_historial_identidad_verificacion_y_envios_futuros() {
     a.update_profile_name(" Matias ").unwrap();
     a.update_profile_name("Matias").unwrap();
     assert_eq!(a.outbox().unwrap().len(), 1);
-    assert!(matches!(deliver(&a, &b)[0], Incoming::ContactNameChanged { contact_id } if contact_id == to_a.id));
+    assert!(matches!(deliver(&a, &b)[0], Incoming::ContactNameChanged));
     assert!(matches!(deliver(&b, &a)[0], Incoming::DeliveryConfirmed));
     let contact = b.contact(&to_a.id).unwrap();
     assert_eq!(contact.display_name, "Matias");
@@ -796,10 +789,7 @@ fn nombres_fuera_de_orden_no_pisan_el_ultimo_ni_un_alias() {
     assert_eq!(b.contact(&to_a.id).unwrap().display_name, "Dos");
     assert!(b.process_incoming(&items[1].envelope).is_err());
     deliver(&b, &a);
-    b.rename_contact(&to_a.id, "Mi alias").unwrap();
-    a.update_profile_name("Tres").unwrap();
-    deliver(&a, &b);
-    assert_eq!(b.contact(&to_a.id).unwrap().display_name, "Mi alias");
+    // El rótulo que se puso al invitar es un alias.
     b.update_profile_name("Nuevo nombre").unwrap();
     deliver(&b, &a);
     assert_eq!(a.contact(&to_b.id).unwrap().display_name, "Juan P.");

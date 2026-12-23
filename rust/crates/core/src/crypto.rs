@@ -51,13 +51,6 @@ impl SecretKey {
     pub fn derive(&self, info: &[u8]) -> SecretKey {
         hkdf(None, &self.0[..], info)
     }
-
-    /// Copia explícita (para entregar la clave a otro componente que la necesita).
-    pub fn duplicate(&self) -> SecretKey {
-        let mut k = Self::zeroed();
-        k.0.copy_from_slice(&self.0[..]);
-        k
-    }
 }
 
 impl Drop for SecretKey {

@@ -1,9 +1,13 @@
 use super::*;
 
+fn forget_seen(v: &UnlockedVault) {
+    rusqlite::Connection::open(v.path()).unwrap().execute("DELETE FROM seen", []).unwrap();
+}
+
 #[test]
 fn dividir_con_dos_bovedas_fallo_parcial_y_entrega_desordenada() {
     use escriba_core::division::LONG_PAUSE_MS;
-    use escriba_core::speakers::{SpeakerEdit, Turn};
+    use escriba_core::speakers::Turn;
     use rusqlite::Connection;
     let owner = new_vault("Farid");
     let guest = new_vault("Luz");
@@ -24,9 +28,7 @@ fn dividir_con_dos_bovedas_fallo_parcial_y_entrega_desordenada() {
         .append_transcript(&id, &[fragment(0, "Uno"), fragment(1000, "Dos")])
         .unwrap();
     let yesterday = escriba_core::now_ms() - 86_400_000;
-    owner
-        .finish_recording_at(&id, false, vec![], yesterday)
-        .unwrap();
+    owner.finish_recording_at(&id, false, yesterday).unwrap();
     let resumed = owner.start_meeting(&id).unwrap().division.resumes[&2].resumed_at;
     owner
         .append_transcript(
@@ -59,30 +61,10 @@ fn dividir_con_dos_bovedas_fallo_parcial_y_entrega_desordenada() {
         owner.outbox_done(&item.id).unwrap();
     }
     let edit = |v: &UnlockedVault, name: &str| {
-        v.edit_speakers(
-            &id,
-            0,
-            SpeakerEdit::Names {
-                names: [("Voz 1".into(), name.into())].into(),
-                assignments: vec![],
-            },
-        )
-        .unwrap();
-        v.edit_speakers(
-            &id,
-            1,
-            SpeakerEdit::Turns {
-                seq: 2,
-                turns: vec![
-                    Turn {
-                        at: 0,
-                        voice: Some("Voz 1".into()),
-                    },
-                    Turn { at: 2, voice: None },
-                ],
-            },
-        )
-        .unwrap();
+        let names = || [("Voz 1".into(), name.into())].into();
+        let turns = vec![Turn { at: 0, voice: Some("Voz 1".into()) }, Turn { at: 2, voice: None }];
+        v.edit_speakers(&id, 0, names(), vec![]).unwrap();
+        v.edit_speakers(&id, 1, names(), vec![(2, turns)]).unwrap();
     };
     edit(&owner, "Nombre de Farid");
     let note = guest
@@ -90,9 +72,6 @@ fn dividir_con_dos_bovedas_fallo_parcial_y_entrega_desordenada() {
         .unwrap();
     let private = owner
         .save_summary(&id, "general", "Nota privada de Farid", "local")
-        .unwrap();
-    owner
-        .add_chat_turn(&id, "Pregunta privada", "Respuesta privada")
         .unwrap();
     assert!(guest.split_meeting(&id, 1).is_err());
     for invalid in [0, 5, u32::MAX] {
@@ -187,16 +166,15 @@ fn dividir_con_dos_bovedas_fallo_parcial_y_entrega_desordenada() {
         assert!(v.speaker_notes(&id).unwrap().turns.is_empty());
         assert_eq!(v.speaker_notes(&child).unwrap().turns[&2].len(), 2);
         assert_eq!(v.summaries(&id).unwrap()[0].id, private_id);
-        assert!(v.summaries(&child).unwrap().is_empty() && v.chat(&child).unwrap().is_empty());
+        assert!(v.summaries(&child).unwrap().is_empty());
     }
-    assert!(guest.chat(&id).unwrap().is_empty());
     let receipts = guest.outbox().unwrap();
     assert_eq!(receipts.len(), 1);
     let (_, receipt) = escriba_core::protocol::open(owner.identity(), &receipts[0].envelope).unwrap();
     assert!(matches!(receipt.body, escriba_core::protocol::Body::MeetingSplitApplied { child: id } if id == child));
     owner.outbox_done(&items[0].id).unwrap();
-    // Incluso después de podar la tabla de sobres vistos, el historial protege el corte.
-    guest.prune_seen(i64::MAX).unwrap();
+    // Aunque se pierda la tabla de sobres vistos, el historial protege el corte.
+    forget_seen(&guest);
     guest.process_incoming(&delayed).unwrap();
     guest.process_incoming(split).unwrap();
     assert_eq!(guest.verify_transcript(&id).unwrap(), 2);
@@ -259,7 +237,7 @@ fn un_corte_antes_de_la_sesion_reconstruye_el_estado_y_respeta_el_borrado_local(
     assert_eq!(left.ended_at, None);
     b.delete_meeting(&id).unwrap();
     assert_eq!(b.verify_transcript(&child).unwrap(), 1);
-    b.prune_seen(i64::MAX).unwrap();
+    forget_seen(&b);
     assert!(matches!(
         b.process_incoming(&split.envelope),
         Ok(Incoming::DeliveryConfirmed)
@@ -293,11 +271,11 @@ fn correct(v: &UnlockedVault, id: &uuid::Uuid, before: &str, text: &str) {
 
 #[test]
 fn cada_pausa_queda_delante_de_lo_que_se_dijo_al_seguir_grabando() {
-    use escriba_core::speakers::{SpeakerEdit, Turn};
+    use escriba_core::speakers::Turn;
     let v = new_vault("Consultorio");
     let id = v.create_meeting("Mañana", "es", &[]).unwrap().id;
     v.append_transcript(&id, &[said(0, "Uno A"), said(1000, "Uno B")]).unwrap();
-    v.finish_recording_at(&id, false, vec![], 10 * HOUR).unwrap();
+    v.finish_recording_at(&id, false, 10 * HOUR).unwrap();
     // Dos personas más antes de terminar de transcribir a la primera.
     v.remember_pause(&id, 10 * HOUR, 11 * HOUR, 3000).unwrap();
     v.remember_pause(&id, 12 * HOUR, 13 * HOUR, 6000).unwrap();
@@ -308,7 +286,7 @@ fn cada_pausa_queda_delante_de_lo_que_se_dijo_al_seguir_grabando() {
 
     let voice = vec![Turn { at: 0, voice: Some("Persona 1".into()) }];
     let last = v.segments(&id).unwrap().last().unwrap().seq;
-    v.edit_speakers(&id, 0, SpeakerEdit::Turns { seq: last, turns: voice.clone() }).unwrap();
+    v.edit_speakers(&id, 0, Default::default(), vec![(last, voice.clone())]).unwrap();
     v.dismiss_split(&id, last).unwrap();
     correct(&v, &id, "Uno C", "Uno C bis");
     correct(&v, &id, "Dos A", "Dos A bis");
@@ -342,7 +320,7 @@ fn una_pausa_anotada_sin_su_momento_del_audio_sigue_a_su_linea() {
     let v = new_vault("Consultorio");
     let id = v.create_meeting("Mañana", "es", &[]).unwrap().id;
     v.append_transcript(&id, &[said(0, "Uno A"), said(1000, "Uno B")]).unwrap();
-    v.finish_recording_at(&id, false, vec![], escriba_core::now_ms() - HOUR).unwrap();
+    v.finish_recording_at(&id, false, escriba_core::now_ms() - HOUR).unwrap();
     v.start_meeting(&id).unwrap();
     v.append_transcript(&id, &[said(3000, "Dos A"), said(4000, "Dos B")]).unwrap();
     v.end_meeting(&id).unwrap();
@@ -351,7 +329,7 @@ fn una_pausa_anotada_sin_su_momento_del_audio_sigue_a_su_linea() {
         assert_eq!(pauses(&v, &id), [if before == "Uno B" { "Dos A" } else { "Dos A bis" }]);
     }
     // Se retoma otra vez y no se dice nada: no hay dónde ponerla hasta que haya texto.
-    v.finish_recording_at(&id, false, vec![], escriba_core::now_ms() - HOUR).unwrap();
+    v.finish_recording_at(&id, false, escriba_core::now_ms() - HOUR).unwrap();
     v.start_meeting(&id).unwrap();
     v.end_meeting(&id).unwrap();
     correct(&v, &id, "Uno A", "Uno A bis");
@@ -366,11 +344,11 @@ fn corregir_lo_ultimo_de_la_primera_persona_en_una_sesion_compartida_retira_la_s
     let (contact, _) = pair(&owner, &guest);
     let id = owner.create_meeting("Mañana", "es", &[]).unwrap().id;
     owner.append_transcript(&id, &[said(0, "Uno A"), said(1000, "Uno B")]).unwrap();
-    owner.finish_recording_at(&id, false, vec![], 10 * HOUR).unwrap();
+    owner.finish_recording_at(&id, false, 10 * HOUR).unwrap();
     owner.remember_pause(&id, 10 * HOUR, 11 * HOUR, 3000).unwrap();
     owner.append_transcript(&id, &[said(3100, "Dos A")]).unwrap();
     owner.share_existing_meeting(&id, &[contact.id]).unwrap();
-    owner.finish_recording_at(&id, false, vec![], 12 * HOUR).unwrap();
+    owner.finish_recording_at(&id, false, 12 * HOUR).unwrap();
     deliver(&owner, &guest);
     assert_eq!((pauses(&owner, &id), pauses(&guest, &id)), (vec!["Dos A".into()], vec!["Dos A".into()]));
 

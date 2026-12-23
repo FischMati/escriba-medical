@@ -1,4 +1,4 @@
-//! Cliente HTTP del relay (lo usa la app; corre en Rust, nunca en el WebView).
+//! Cliente HTTP del relay (lo usa la app; corre en Rust, nunca en la ventana).
 
 use std::time::Duration;
 
@@ -30,15 +30,8 @@ impl From<reqwest::Error> for ClientError {
     }
 }
 
-#[derive(Clone)]
 pub struct RelayClient {
     http: reqwest::Client,
-}
-
-impl Default for RelayClient {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl RelayClient {
@@ -58,11 +51,6 @@ impl RelayClient {
             return Err(ClientError::BadUrl);
         }
         Ok(format!("{}{}", base.trim_end_matches('/'), path))
-    }
-
-    pub async fn health(&self, base: &str) -> Result<(), ClientError> {
-        let r = self.http.get(Self::url(base, "/v1/health")?).send().await?;
-        ok(r.status())
     }
 
     /// Publica la oferta de invitación. `Ok(false)` si el slot ya existía.

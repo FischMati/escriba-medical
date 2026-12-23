@@ -7,8 +7,8 @@
 //!
 //! En Windows y macOS, si el aislamiento no se puede establecer el worker **no se lanza**: el
 //! audio y el texto nunca terminan en un proceso con red. `ESCRIBA_NO_SANDBOX` lo desactiva a
-//! propósito (bajo responsabilidad de quien lo define); entonces `sandboxed` queda en `false` y
-//! la app lo muestra en Ajustes. En otras plataformas (solo desarrollo) no hay aislamiento.
+//! propósito (bajo responsabilidad de quien lo define); entonces `sandboxed` queda en `false`.
+//! En otras plataformas (solo desarrollo) no hay aislamiento.
 
 use std::{
     io::{self, BufReader, Read, Write},
@@ -18,20 +18,16 @@ use std::{
 
 use serde::{Serialize, de::DeserializeOwned};
 
-pub const SANDBOX_PROFILE: &str =
+const SANDBOX_PROFILE: &str =
     "(version 1)(allow default)(deny network*)(deny file-write* (subpath \"/Users\") (subpath \"/Volumes\"))";
 
-pub type WorkerStdin = Box<dyn Write + Send>;
-pub type WorkerStdout = BufReader<Box<dyn Read + Send>>;
-
 /// `true` si se pidió a propósito correr los workers sin aislamiento (`ESCRIBA_NO_SANDBOX`).
-pub fn sandbox_disabled() -> bool {
+fn sandbox_disabled() -> bool {
     std::env::var_os("ESCRIBA_NO_SANDBOX").is_some()
 }
 
-/// Si los workers corren aislados en esta plataforma. Es la regla de `Worker::spawn` y la que
-/// muestra Ajustes: sin aislamiento posible no se lanzan, así que vale antes del primero.
-pub fn sandbox_expected() -> bool {
+/// Si los workers tienen que correr aislados en esta plataforma: si no se puede, no se lanzan.
+fn sandbox_expected() -> bool {
     !sandbox_disabled() && cfg!(any(windows, target_os = "macos"))
 }
 
@@ -39,21 +35,21 @@ const MAC_SANDBOX: &str = "/usr/bin/sandbox-exec";
 
 /// Por qué no se puede aislar un worker en este equipo, si se sabe antes de lanzarlo (en
 /// Windows recién se sabe al crear el AppContainer).
-pub fn sandbox_unavailable() -> Option<String> {
+fn sandbox_unavailable() -> Option<String> {
     (sandbox_expected() && cfg!(target_os = "macos") && !Path::new(MAC_SANDBOX).exists()).then(|| {
         format!("No se encontró {MAC_SANDBOX} para aislar el proceso de IA; por seguridad no se ejecuta sin aislamiento")
     })
 }
 
 /// Proceso hijo: lanzado con `std::process` o dentro de un AppContainer.
-pub enum ChildProc {
+enum ChildProc {
     Std(Child),
     #[cfg(windows)]
     Win(crate::win_sandbox::WinChild),
 }
 
 impl ChildProc {
-    pub fn id(&self) -> u32 {
+    fn id(&self) -> u32 {
         match self {
             ChildProc::Std(c) => c.id(),
             #[cfg(windows)]
@@ -61,7 +57,7 @@ impl ChildProc {
         }
     }
 
-    pub fn kill(&mut self) -> io::Result<()> {
+    fn kill(&mut self) -> io::Result<()> {
         match self {
             ChildProc::Std(c) => c.kill(),
             #[cfg(windows)]
@@ -69,7 +65,7 @@ impl ChildProc {
         }
     }
 
-    pub fn wait(&mut self) -> io::Result<()> {
+    fn wait(&mut self) -> io::Result<()> {
         match self {
             ChildProc::Std(c) => c.wait().map(|_| ()),
             #[cfg(windows)]
@@ -79,9 +75,9 @@ impl ChildProc {
 }
 
 pub struct Worker {
-    child: Option<ChildProc>,
-    stdin: Option<WorkerStdin>,
-    stdout: Option<WorkerStdout>,
+    child: ChildProc,
+    stdin: Box<dyn Write + Send>,
+    stdout: BufReader<Box<dyn Read + Send>>,
     pub sandboxed: bool,
 }
 
@@ -100,9 +96,9 @@ impl Worker {
                 ))
             })?;
             return Ok(Worker {
-                child: Some(ChildProc::Win(child)),
-                stdin: Some(Box::new(stdin)),
-                stdout: Some(BufReader::new(Box::new(stdout))),
+                child: ChildProc::Win(child),
+                stdin: Box::new(stdin),
+                stdout: BufReader::new(Box::new(stdout)),
                 sandboxed: true,
             });
         }
@@ -132,43 +128,31 @@ impl Worker {
         let stdin = child.stdin.take().ok_or_else(|| io::Error::other("sin stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| io::Error::other("sin stdout"))?;
         Ok(Worker {
-            child: Some(ChildProc::Std(child)),
-            stdin: Some(Box::new(stdin)),
-            stdout: Some(BufReader::new(Box::new(stdout))),
+            child: ChildProc::Std(child),
+            stdin: Box::new(stdin),
+            stdout: BufReader::new(Box::new(stdout)),
             sandboxed,
         })
     }
 
     pub fn pid(&self) -> Option<u32> {
-        self.child.as_ref().map(|c| c.id())
+        Some(self.child.id())
     }
 
     pub fn send<T: Serialize>(&mut self, msg: &T) -> io::Result<()> {
-        super::write_frame(self.stdin.as_mut().expect("stdin"), msg)
+        super::write_frame(&mut self.stdin, msg)
     }
 
     pub fn recv<T: DeserializeOwned>(&mut self) -> io::Result<T> {
-        super::read_frame(self.stdout.as_mut().expect("stdout"))?
+        super::read_frame(&mut self.stdout)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "el worker terminó inesperadamente"))
-    }
-
-    /// Separa los extremos para poder escribir (p. ej. `Cancel`) mientras otro hilo lee.
-    /// Quien recibe el proceso pasa a ser responsable de terminarlo.
-    pub fn into_parts(mut self) -> (WorkerStdin, WorkerStdout, ChildProc) {
-        (
-            self.stdin.take().expect("stdin"),
-            self.stdout.take().expect("stdout"),
-            self.child.take().expect("child"),
-        )
     }
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        if let Some(c) = self.child.as_mut() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -192,15 +176,6 @@ fn find_worker_in(name: &str, workers_dir: Option<PathBuf>) -> Option<PathBuf> {
     }
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     dirs.into_iter().map(|d| d.join(&file)).find(|p| p.is_file())
-}
-
-/// Intenta abrir una conexión TCP saliente. Usado por `escriba-dev sandbox-check`, que
-/// la ejecuta dentro del sandbox para comprobar que la red está bloqueada.
-pub fn probe_network() -> Result<(), String> {
-    let addr = std::net::SocketAddr::from(([1, 1, 1, 1], 443));
-    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(5))
-        .map(|_| ())
-        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

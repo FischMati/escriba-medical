@@ -6,7 +6,7 @@ use hpke::{Deserializable, Kem as _, Serializable, kem::XWing};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::{Error, Result, codes, crypto};
+use crate::{Error, Result, crypto};
 
 pub type KemPublicKey = <XWing as hpke::Kem>::PublicKey;
 pub type KemPrivateKey = <XWing as hpke::Kem>::PrivateKey;
@@ -24,24 +24,9 @@ impl PublicIdentity {
         crypto::sha256(&[b"escriba/v1/fingerprint", &self.sign_pk, &self.kem_pk])
     }
 
-    /// Huella corta para mostrar (no reemplaza al número de seguridad).
-    pub fn short_fingerprint(&self) -> String {
-        let fp = self.fingerprint();
-        let s: String = fp[..10]
-            .iter()
-            .map(|b| format!("{b:02X}"))
-            .collect::<Vec<_>>()
-            .concat();
-        codes::group(&s[..10])
-    }
-
     /// Buzón en el relay: derivado de la clave de firma, que es la que lo autentica.
     pub fn mailbox_id(&self) -> String {
         mailbox_id_for(&self.sign_pk)
-    }
-
-    pub fn verifying_key(&self) -> Result<VerifyingKey> {
-        VerifyingKey::from_bytes(&self.sign_pk).map_err(|_| Error::Format("clave pública".into()))
     }
 
     pub fn kem_public(&self) -> Result<KemPublicKey> {

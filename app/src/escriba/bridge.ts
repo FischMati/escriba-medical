@@ -2,12 +2,6 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
-export type BridgeInfo = {
-  version: string
-  sandboxExpected: boolean
-  sandboxUnavailable?: string | null
-}
-
 export type Qwen3LoadOpts = {
   workerPath: string
   modelPath: string
@@ -125,7 +119,6 @@ export type LicenseStatusDto = {
   daysLeft: number | null
   name: string | null
   plan: string | null
-  expiresAt: number | null
   notice: string | null
   allowsUse: boolean
 }
@@ -133,18 +126,14 @@ export type LicenseStatusDto = {
 export type ContactDto = {
   id: string
   displayName: string
-  relayUrl: string
   status: 'pending' | 'active'
   verified: boolean
-  pairedAt: number
   safetyNumber: string
 }
 
 export type InviteDto = {
   inviteId: string
   label: string | null
-  createdAt: number
-  expiresAt: number
 }
 
 export type SyncStatusDto = {
@@ -173,7 +162,6 @@ export type DivisionSegmentDto = {
 }
 
 export type DivisionInfoDto = {
-  meetingId: string
   mine: boolean
   recording?: boolean
   participants: Array<{ id: string; name: string }>
@@ -181,7 +169,7 @@ export type DivisionInfoDto = {
   dismissed: number[]
   hiddenEchoes?: number[]
   resumes: Record<number, number>
-  pendingSplitRequest?: { seq: number; status: 'queued' | 'recording' | 'unavailable'; author: string | null } | null
+  pendingSplitRequest?: { status: 'queued' | 'recording' | 'unavailable' } | null
   segments: DivisionSegmentDto[]
 }
 
@@ -195,15 +183,13 @@ export type SplitResultDto = {
 
 export type EscribaNativeBridge = {
   SqlCipherDb: new (path: string, keyHex?: string | null, readOnly?: boolean) => NativeSqlCipherDb
-  bridgeInfo(): BridgeInfo
-  qwen3Hint(vocabulary: string, names: string[]): string | null
   qwen3AsrLoad(opts: Qwen3LoadOpts): Promise<Qwen3ReadyInfo>
   qwen3AsrTranscribe(opts: Qwen3TranscribeOpts): Promise<Qwen3TranscriptResult>
   qwen3AsrUnload(): Promise<boolean>
   qwen3AsrStatus(): Qwen3Status
   vaultStatus(dataDir: string, legacyDir?: string | null): VaultStatusInfo
   vaultCreate(dataDir: string, displayName: string, passphrase: string): Promise<{ recoveryCode: string; profile: VaultProfile }>
-  vaultUnlock(dataDir: string, passphrase: string, legacyDir?: string | null): Promise<{ profile: VaultProfile; adoptedLegacy: boolean }>
+  vaultUnlock(dataDir: string, passphrase: string, legacyDir?: string | null): Promise<{ profile: VaultProfile }>
   vaultRecover(dataDir: string, recoveryCode: string, newPassphrase: string, legacyDir?: string | null): Promise<VaultProfile>
   vaultChangePassphrase(currentPassphrase: string, newPassphrase: string): Promise<void>
   vaultRenameProfile(expected: string, name: string): string

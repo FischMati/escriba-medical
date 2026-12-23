@@ -4,7 +4,7 @@
 
 use std::{io::Write, path::Path};
 
-use escriba_ipc::{process::{Worker, probe_network}, write_frame};
+use escriba_ipc::{process::Worker, write_frame};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -19,6 +19,11 @@ fn main() {
         }),
         _ => parent(),
     }
+}
+
+fn probe_network() -> std::io::Result<()> {
+    let addr = std::net::SocketAddr::from(([1, 1, 1, 1], 443));
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(5)).map(drop)
 }
 
 fn child(result: &str) {

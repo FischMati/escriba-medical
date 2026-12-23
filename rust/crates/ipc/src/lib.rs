@@ -14,7 +14,7 @@ pub mod process;
 mod win_sandbox;
 
 /// Tope por trama (un fragmento de 30 s de audio a 16 kHz ocupa ~2 MB).
-pub const MAX_FRAME: usize = 64 * 1024 * 1024;
+const MAX_FRAME: usize = 64 * 1024 * 1024;
 
 pub fn write_frame<W: Write, T: Serialize>(w: &mut W, msg: &T) -> io::Result<()> {
     let bytes = Zeroizing::new(postcard::to_stdvec(msg).map_err(io::Error::other)?);

@@ -1,9 +1,5 @@
-//! Puente `napi-rs` (Node-API v9) de Escriba para Electron.
-//!
-//! Fase 1: sidecar Qwen3-ASR 1.7B aislado (`escriba-llm-worker`) + constructor de prompt de vocabulario.
-//! Fase 2: SQLCipher (`rusqlite` + `bundled-sqlcipher-vendored-openssl`), Vault Gate (Argon2id + HKDF,
-//!         compatibilidad retroactiva con bóvedas Tauri previas) y cifrado de audio AEAD por chunks 64 KB.
-//! Fase 3: Sync E2EE, firmas Ed25519, contactos, invitaciones, división de sesiones y licencias.
+//! Puente `napi-rs` (Node-API v9) de Escriba para Electron. Acá solo se convierten los tipos
+//! que cruzan a JavaScript; cada módulo hace lo suyo.
 
 mod audio_crypto;
 mod keystore;
@@ -14,13 +10,18 @@ mod sqlcipher;
 mod sync_bridge;
 mod vault_state;
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use napi::{
     Error, Result, Status,
     bindgen_prelude::{Buffer, Float32Array},
 };
 use napi_derive::napi;
+use serde::Serialize;
+use serde_json::Value;
+use uuid::Uuid;
+
+use escriba_core::model::{Profile, RawSegment};
 
 pub use sqlcipher::{SqlCipherDb, SqlRunResult};
 
@@ -28,11 +29,30 @@ fn err(msg: impl ToString) -> Error {
     Error::new(Status::GenericFailure, msg.to_string())
 }
 
-#[napi(object)]
-pub struct BridgeInfo {
-    pub version: String,
-    pub sandbox_expected: bool,
-    pub sandbox_unavailable: Option<String>,
+/// Lo que tarda no puede ocupar el hilo de la ventana.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> std::result::Result<T, String> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| err(format!("join error: {e}")))?
+        .map_err(err)
+}
+
+fn to_json<T: Serialize>(result: std::result::Result<T, String>) -> Result<Value> {
+    serde_json::to_value(result.map_err(err)?).map_err(err)
+}
+
+fn segments(json: &str) -> Result<Vec<RawSegment>> {
+    serde_json::from_str(json).map_err(err)
+}
+
+fn session_id(id: &str) -> Result<Uuid> {
+    Uuid::parse_str(id).map_err(err)
+}
+
+fn profile_json(p: Profile) -> Value {
+    serde_json::json!({ "displayName": p.display_name, "createdAt": p.created_at })
 }
 
 #[napi(object)]
@@ -95,30 +115,19 @@ pub struct AudioEncMeta {
     pub chunk_size: u32,
 }
 
-#[napi]
-pub fn bridge_info() -> BridgeInfo {
-    BridgeInfo {
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        sandbox_expected: escriba_ipc::process::sandbox_expected(),
-        sandbox_unavailable: escriba_ipc::process::sandbox_unavailable(),
+impl From<audio_crypto::AudioEncHeader> for AudioEncMeta {
+    fn from(h: audio_crypto::AudioEncHeader) -> Self {
+        Self { plain_size: h.plain_size as f64, ext: h.ext, chunk_size: h.chunk_size }
     }
-}
-
-#[napi]
-pub fn qwen3_hint(vocabulary: String, names: Vec<String>) -> Option<String> {
-    escriba_core::prompts::qwen3_hint(&vocabulary, names.iter())
 }
 
 #[napi]
 pub async fn qwen3_asr_load(opts: Qwen3LoadOpts) -> Result<Qwen3ReadyInfo> {
     let gpu = opts.gpu.unwrap_or(true);
-    let ready = tokio::task::spawn_blocking(move || {
+    let ready = blocking(move || {
         qwen3::load_blocking(opts.worker_path, opts.model_path, opts.mmproj_path, gpu)
     })
-    .await
-    .map_err(|e| err(format!("join error: {e}")))?
-    .map_err(err)?;
-
+    .await?;
     Ok(Qwen3ReadyInfo {
         gpu: ready.gpu,
         model: ready.model,
@@ -133,13 +142,10 @@ pub async fn qwen3_asr_load(opts: Qwen3LoadOpts) -> Result<Qwen3ReadyInfo> {
 pub async fn qwen3_asr_transcribe(opts: Qwen3TranscribeOpts) -> Result<Qwen3TranscriptResult> {
     let pcm = opts.pcm.to_vec();
     let partial = opts.partial.unwrap_or(false);
-    let res = tokio::task::spawn_blocking(move || {
+    let res = blocking(move || {
         qwen3::transcribe_blocking(pcm, opts.language, opts.prompt, partial, opts.max_tokens)
     })
-    .await
-    .map_err(|e| err(format!("join error: {e}")))?
-    .map_err(err)?;
-
+    .await?;
     Ok(Qwen3TranscriptResult {
         text: res.text,
         pieces: res.pieces,
@@ -154,9 +160,7 @@ pub async fn qwen3_asr_transcribe(opts: Qwen3TranscribeOpts) -> Result<Qwen3Tran
 
 #[napi]
 pub async fn qwen3_asr_unload() -> Result<bool> {
-    tokio::task::spawn_blocking(qwen3::unload_blocking)
-        .await
-        .map_err(|e| err(format!("join error: {e}")))
+    blocking(|| Ok(qwen3::unload_blocking())).await
 }
 
 #[napi]
@@ -170,81 +174,45 @@ pub fn qwen3_asr_status() -> Qwen3Status {
     }
 }
 
-// ---------- Fase 2: Vault Gate, compatibilidad retroactiva, SQLCipher y audio cifrado ----------
+// ---------- bóveda, base cifrada y audio ----------
 
 #[napi]
-pub fn vault_status(data_dir: String, legacy_dir: Option<String>) -> Result<serde_json::Value> {
-    let info = vault_state::status(
-        &PathBuf::from(data_dir),
-        legacy_dir.as_deref().map(std::path::Path::new),
-    );
-    serde_json::to_value(info).map_err(err)
+pub fn vault_status(data_dir: String, legacy_dir: Option<String>) -> Result<Value> {
+    to_json(Ok(vault_state::status(Path::new(&data_dir), legacy_dir.as_deref().map(Path::new))))
 }
 
 #[napi]
-pub async fn vault_create(
-    data_dir: String,
-    display_name: String,
-    passphrase: String,
-) -> Result<serde_json::Value> {
-    let (recovery_code, profile) = tokio::task::spawn_blocking(move || {
-        vault_state::create(&PathBuf::from(data_dir), display_name, passphrase)
-    })
-    .await
-    .map_err(|e| err(format!("join error: {e}")))?
-    .map_err(err)?;
-    Ok(serde_json::json!({
-        "recoveryCode": recovery_code,
-        "profile": {
-            "displayName": profile.display_name,
-            "createdAt": profile.created_at,
-        }
-    }))
+pub async fn vault_create(data_dir: String, display_name: String, passphrase: String) -> Result<Value> {
+    let (recovery_code, profile) =
+        blocking(move || vault_state::create(Path::new(&data_dir), display_name, passphrase)).await?;
+    Ok(serde_json::json!({ "recoveryCode": recovery_code, "profile": profile_json(profile) }))
 }
 
 #[napi]
 pub fn vault_seal_access(data_dir: String, passphrase: String) -> Result<Buffer> {
-    remembered::seal(&PathBuf::from(data_dir), passphrase)
-        .map(Buffer::from)
-        .map_err(err)
+    remembered::seal(Path::new(&data_dir), passphrase).map(Buffer::from).map_err(err)
 }
 
 #[napi]
 pub fn vault_forget_access(data_dir: String) -> Result<()> {
-    remembered::forget(&PathBuf::from(data_dir)).map_err(err)
+    remembered::forget(Path::new(&data_dir)).map_err(err)
 }
 
 #[napi]
 pub async fn vault_open_access(data_dir: String, sealed: Buffer) -> Result<()> {
-    tokio::task::spawn_blocking(move || remembered::unlock(&PathBuf::from(data_dir), &sealed))
+    tokio::task::spawn_blocking(move || remembered::unlock(Path::new(&data_dir), &sealed))
         .await
         .map_err(|_| err("No se pudo abrir el acceso guardado"))?
         .map_err(err)
 }
 
 #[napi]
-pub async fn vault_unlock(
-    data_dir: String,
-    passphrase: String,
-    legacy_dir: Option<String>,
-) -> Result<serde_json::Value> {
-    let (profile, adopted_legacy) = tokio::task::spawn_blocking(move || {
-        vault_state::unlock(
-            &PathBuf::from(data_dir),
-            passphrase,
-            legacy_dir.as_deref().map(std::path::Path::new),
-        )
+pub async fn vault_unlock(data_dir: String, passphrase: String, legacy_dir: Option<String>) -> Result<Value> {
+    let profile = blocking(move || {
+        vault_state::unlock(Path::new(&data_dir), passphrase, legacy_dir.as_deref().map(Path::new))
     })
-    .await
-    .map_err(|e| err(format!("join error: {e}")))?
-    .map_err(err)?;
-    Ok(serde_json::json!({
-        "profile": {
-            "displayName": profile.display_name,
-            "createdAt": profile.created_at,
-        },
-        "adoptedLegacy": adopted_legacy,
-    }))
+    .await?;
+    Ok(serde_json::json!({ "profile": profile_json(profile) }))
 }
 
 #[napi]
@@ -253,35 +221,17 @@ pub async fn vault_recover(
     recovery_code: String,
     new_passphrase: String,
     legacy_dir: Option<String>,
-) -> Result<serde_json::Value> {
-    let profile = tokio::task::spawn_blocking(move || {
-        vault_state::recover(
-            &PathBuf::from(data_dir),
-            recovery_code,
-            new_passphrase,
-            legacy_dir.as_deref().map(std::path::Path::new),
-        )
+) -> Result<Value> {
+    let profile = blocking(move || {
+        vault_state::recover(Path::new(&data_dir), recovery_code, new_passphrase, legacy_dir.as_deref().map(Path::new))
     })
-    .await
-    .map_err(|e| err(format!("join error: {e}")))?
-    .map_err(err)?;
-    Ok(serde_json::json!({
-        "displayName": profile.display_name,
-        "createdAt": profile.created_at,
-    }))
+    .await?;
+    Ok(profile_json(profile))
 }
 
 #[napi]
-pub async fn vault_change_passphrase(
-    current_passphrase: String,
-    new_passphrase: String,
-) -> Result<()> {
-    tokio::task::spawn_blocking(move || {
-        vault_state::change_passphrase(current_passphrase, new_passphrase)
-    })
-    .await
-    .map_err(|e| err(format!("join error: {e}")))?
-    .map_err(err)
+pub async fn vault_change_passphrase(current_passphrase: String, new_passphrase: String) -> Result<()> {
+    blocking(move || vault_state::change_passphrase(current_passphrase, new_passphrase)).await
 }
 
 #[napi]
@@ -296,28 +246,19 @@ pub fn vault_lock() -> bool {
 
 /// Abre `yogurt.db` con la clave SQLCipher derivada en Rust desde la bóveda abierta (la clave nunca toca JS).
 #[napi]
-pub fn open_vault_store_db(db_path: String, read_only: Option<bool>) -> Result<SqlCipherDb> {
-    vault_state::open_vault_store_db(db_path, read_only.unwrap_or(false)).map_err(err)
+pub fn open_vault_store_db(db_path: String) -> Result<SqlCipherDb> {
+    vault_state::open_vault_store_db(&db_path).map_err(err)
 }
 
 /// Exporta sesiones de `vault.db` (bóveda legacy o compartidas) para poblar `yogurt.db` sin perder ninguna.
 #[napi]
-pub fn vault_export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: Option<bool>) -> Result<serde_json::Value> {
-    let sessions = vault_state::export_legacy_sessions(ids, transcript_only.unwrap_or(false)).map_err(err)?;
-    serde_json::to_value(sessions).map_err(err)
+pub fn vault_export_legacy_sessions(ids: Option<Vec<String>>, transcript_only: Option<bool>) -> Result<Value> {
+    to_json(vault_state::export_legacy_sessions(ids, transcript_only.unwrap_or(false)))
 }
 
 #[napi]
-pub async fn vault_export_legacy_audio_enc(
-    meeting_id: String,
-    dest_enc_path: String,
-) -> Result<bool> {
-    tokio::task::spawn_blocking(move || {
-        vault_state::export_legacy_audio_encrypted(&meeting_id, &PathBuf::from(dest_enc_path))
-    })
-    .await
-    .map_err(|e| err(format!("join error: {e}")))?
-    .map_err(err)
+pub async fn vault_export_legacy_audio_enc(meeting_id: String, dest_enc_path: String) -> Result<bool> {
+    blocking(move || vault_state::export_legacy_audio_encrypted(&meeting_id, Path::new(&dest_enc_path))).await
 }
 
 #[napi]
@@ -328,29 +269,16 @@ pub async fn encrypt_audio_file(
     remove_plain: Option<bool>,
 ) -> Result<f64> {
     let key = vault_state::audio_master_key().map_err(err)?;
-    let size = tokio::task::spawn_blocking(move || {
-        audio_crypto::encrypt_file(
-            &key,
-            &PathBuf::from(plain_path),
-            &PathBuf::from(enc_path),
-            &ext,
-            remove_plain.unwrap_or(true),
-        )
+    let size = blocking(move || {
+        audio_crypto::encrypt_file(&key, Path::new(&plain_path), Path::new(&enc_path), &ext, remove_plain.unwrap_or(true))
     })
-    .await
-    .map_err(|e| err(format!("join error: {e}")))?
-    .map_err(err)?;
+    .await?;
     Ok(size as f64)
 }
 
 #[napi]
 pub fn audio_enc_meta(enc_path: String) -> Result<AudioEncMeta> {
-    let h = audio_crypto::read_header(&PathBuf::from(enc_path)).map_err(err)?;
-    Ok(AudioEncMeta {
-        plain_size: h.plain_size as f64,
-        ext: h.ext,
-        chunk_size: h.chunk_size,
-    })
+    Ok(audio_crypto::read_header(Path::new(&enc_path)).map_err(err)?.into())
 }
 
 #[napi]
@@ -359,85 +287,57 @@ pub fn decrypt_audio_range(enc_path: String, start: f64, end: f64) -> Result<Buf
         return Err(err("Rango de audio inválido"));
     }
     let key = vault_state::audio_master_key().map_err(err)?;
-    let bytes = audio_crypto::decrypt_range(
-        &key,
-        &PathBuf::from(enc_path),
-        start as u64,
-        end as u64,
-    )
-    .map_err(err)?;
+    let bytes = audio_crypto::decrypt_range(&key, Path::new(&enc_path), start as u64, end as u64).map_err(err)?;
     Ok(Buffer::from(bytes))
 }
 
 #[napi]
 pub async fn decrypt_audio_to_file(enc_path: String, dest_path: String) -> Result<AudioEncMeta> {
     let key = vault_state::audio_master_key().map_err(err)?;
-    let h = tokio::task::spawn_blocking(move || {
-        audio_crypto::decrypt_to_file(&key, &PathBuf::from(enc_path), &PathBuf::from(dest_path))
-    })
-    .await
-    .map_err(|e| err(format!("join error: {e}")))?
-    .map_err(err)?;
-    Ok(AudioEncMeta {
-        plain_size: h.plain_size as f64,
-        ext: h.ext,
-        chunk_size: h.chunk_size,
-    })
+    let header =
+        blocking(move || audio_crypto::decrypt_to_file(&key, Path::new(&enc_path), Path::new(&dest_path))).await?;
+    Ok(header.into())
 }
 
-// ---------- Fase 3: Licencias offline Ed25519 + Sync E2EE + Contactos + División ----------
+// ---------- licencia, contactos, sincronización y división ----------
 
 #[napi]
-pub fn license_status(data_dir: String, pubkey_hex: Option<String>) -> Result<serde_json::Value> {
-    let st = licensing::status(&PathBuf::from(data_dir), pubkey_hex.as_deref());
-    serde_json::to_value(st).map_err(err)
+pub fn license_status(data_dir: String, pubkey_hex: Option<String>) -> Result<Value> {
+    to_json(Ok(licensing::status(Path::new(&data_dir), pubkey_hex.as_deref())))
 }
 
 #[napi]
-pub fn license_activate(
-    data_dir: String,
-    key: String,
-    pubkey_hex: Option<String>,
-) -> Result<serde_json::Value> {
-    let st = licensing::activate(&PathBuf::from(data_dir), &key, pubkey_hex.as_deref()).map_err(err)?;
-    serde_json::to_value(st).map_err(err)
+pub fn license_activate(data_dir: String, key: String, pubkey_hex: Option<String>) -> Result<Value> {
+    to_json(licensing::activate(Path::new(&data_dir), &key, pubkey_hex.as_deref()))
 }
 
 #[napi]
-pub fn license_remove(data_dir: String, pubkey_hex: Option<String>) -> Result<serde_json::Value> {
-    let st = licensing::remove(&PathBuf::from(data_dir), pubkey_hex.as_deref());
-    serde_json::to_value(st).map_err(err)
+pub fn license_remove(data_dir: String, pubkey_hex: Option<String>) -> Result<Value> {
+    to_json(Ok(licensing::remove(Path::new(&data_dir), pubkey_hex.as_deref())))
 }
 
 #[napi]
-pub fn sync_get_settings() -> Result<serde_json::Value> {
-    let st = sync_bridge::get_settings().map_err(err)?;
-    serde_json::to_value(st).map_err(err)
+pub fn sync_get_settings() -> Result<Value> {
+    to_json(sync_bridge::get_settings())
 }
 
 #[napi]
-pub fn sync_save_settings(
-    sync_enabled: Option<bool>,
-    relay_url: Option<String>,
-) -> Result<serde_json::Value> {
-    let st = sync_bridge::save_settings(sync_enabled, relay_url).map_err(err)?;
-    serde_json::to_value(st).map_err(err)
+pub fn sync_save_settings(sync_enabled: Option<bool>, relay_url: Option<String>) -> Result<Value> {
+    to_json(sync_bridge::save_settings(sync_enabled, relay_url))
 }
 
 #[napi]
-pub fn contacts_list() -> Result<serde_json::Value> {
-    let list = sync_bridge::contacts_list().map_err(err)?;
-    serde_json::to_value(list).map_err(err)
+pub fn contacts_list() -> Result<Value> {
+    to_json(sync_bridge::contacts_list())
 }
 
 #[napi]
-pub fn invites_list() -> Result<serde_json::Value> {
-    let list = sync_bridge::invites_list().map_err(err)?;
-    serde_json::to_value(list).map_err(err)
+pub fn invites_list() -> Result<Value> {
+    to_json(sync_bridge::invites_list())
 }
 
 #[napi]
-pub async fn invite_create(label: Option<String>) -> Result<serde_json::Value> {
+pub async fn invite_create(label: Option<String>) -> Result<Value> {
     let (invite_id, code) = sync_bridge::invite_create(label).await.map_err(err)?;
     Ok(serde_json::json!({ "inviteId": invite_id, "code": code }))
 }
@@ -453,15 +353,13 @@ pub async fn invite_cancel(invite_id: String) -> Result<bool> {
 }
 
 #[napi]
-pub async fn invite_join(code: String) -> Result<serde_json::Value> {
-    let c = sync_bridge::invite_join(code).await.map_err(err)?;
-    serde_json::to_value(c).map_err(err)
+pub async fn invite_join(code: String) -> Result<Value> {
+    to_json(sync_bridge::invite_join(code).await)
 }
 
 #[napi]
-pub fn contact_verify(id: String, verified: bool) -> Result<serde_json::Value> {
-    let c = sync_bridge::contact_verify(&id, verified).map_err(err)?;
-    serde_json::to_value(c).map_err(err)
+pub fn contact_verify(id: String, verified: bool) -> Result<Value> {
+    to_json(sync_bridge::contact_verify(&id, verified))
 }
 
 #[napi]
@@ -481,15 +379,13 @@ pub fn sync_mirror_and_share(
     summary: Option<String>,
     summary_edited: Option<bool>,
 ) -> Result<u32> {
-    let segs: Vec<sync_bridge::MirrorSegmentInput> =
-        serde_json::from_str(&segments_json).map_err(err)?;
     let n = sync_bridge::mirror_and_share_meeting(
         &meeting_id,
         &title,
         &language,
         started_at as i64,
         ended_at.map(|v| v as i64),
-        &segs,
+        &segments(&segments_json)?,
         &share_with_ids,
         summary.as_deref(),
         summary_edited.unwrap_or(false),
@@ -500,22 +396,21 @@ pub fn sync_mirror_and_share(
 
 #[napi]
 pub fn vault_delete_local_data(meeting_id: String, audio_only: bool) -> Result<()> {
-    let id = uuid::Uuid::parse_str(&meeting_id).map_err(err)?;
+    let id = session_id(&meeting_id)?;
     vault_state::with_vault(|s| {
         if audio_only {
-            return s.vault.delete_meeting_audio(&id).map_err(|e| e.to_string());
+            return Ok(s.vault.delete_meeting_audio(&id)?);
         }
-        match s.vault.meeting(&id) {
+        match s.vault.delete_meeting(&id) {
             Err(escriba_core::Error::NotFound(_)) => Ok(()),
-            Err(e) => Err(e.to_string()),
-            Ok(_) => s.vault.delete_meeting(&id).map_err(|e| e.to_string()),
+            result => Ok(result?),
         }
     }).map_err(err)
 }
 
 #[napi]
 pub fn sync_local_capture(id: String, active: bool) -> Result<()> {
-    let id = uuid::Uuid::parse_str(&id).map_err(err)?;
+    let id = session_id(&id)?;
     vault_state::with_vault(|s| {
         s.vault.set_local_capture(id, active);
         Ok(())
@@ -533,18 +428,17 @@ pub fn sync_remember_pause(
     start_ms: f64,
     segments_json: String,
 ) -> Result<()> {
-    let id = uuid::Uuid::parse_str(&id).map_err(err)?;
-    let rows = serde_json::from_str::<Vec<sync_bridge::MirrorSegmentInput>>(&segments_json).map_err(err)?;
+    let id = session_id(&id)?;
+    let rows = segments(&segments_json)?;
     vault_state::with_vault(|s| {
         let v = &s.vault;
-        let m = v.ensure_local_meeting_with_id(id, &title, &language, started_at as i64, Some(closed as i64))
-            .map_err(|e| e.to_string())?;
+        let m = v.ensure_local_meeting_with_id(id, &title, &language, started_at as i64, Some(closed as i64))?;
         // Sign previous private rows solely for the local boundary. Never
         // transmit anything as a side effect of resuming a delayed session.
         if v.is_mine(&m) && m.shared_with.is_empty() {
             sync_bridge::append_missing(v, &id, &rows)?;
         }
-        v.remember_pause(&id, closed as i64, resumed as i64, start_ms as u64).map_err(|e| e.to_string())
+        Ok(v.remember_pause(&id, closed as i64, resumed as i64, start_ms as u64)?)
     }).map_err(err)
 }
 
@@ -558,7 +452,7 @@ pub fn sync_live_transcript(
     id: String, segments_json: String, snapshot: bool, ended_at: Option<f64>,
     partial: Option<bool>, echoes_json: Option<String>,
 ) -> Result<()> {
-    let segs: Vec<sync_bridge::MirrorSegmentInput> = serde_json::from_str(&segments_json).map_err(err)?;
+    let segs = segments(&segments_json)?;
     let echoes: Vec<sync_bridge::EchoTag> = serde_json::from_str(echoes_json.as_deref().unwrap_or("[]")).map_err(err)?;
     sync_bridge::live_transcript(&id, &segs, snapshot, ended_at.map(|t| t as i64), partial.unwrap_or(false), &echoes).map_err(err)
 }
@@ -578,12 +472,10 @@ pub fn sync_update_shared_meeting(
     ended_at: Option<f64>,
     complete_transcript: Option<bool>,
 ) -> Result<bool> {
-    let segs: Vec<sync_bridge::MirrorSegmentInput> =
-        serde_json::from_str(&segments_json).map_err(err)?;
     sync_bridge::sync_update_shared_meeting(
         &meeting_id,
         &title,
-        &segs,
+        &segments(&segments_json)?,
         summary.as_deref(),
         summary_edited.unwrap_or(false),
         ended_at.map(|at| at as i64),
@@ -599,10 +491,10 @@ pub fn sync_request_title(id: String, contact: String, previous: String, title: 
 
 #[napi]
 pub fn sync_correct_transcript(meeting_id: String, revision: u32, seq: u32, before: String, text: String, offsets: Vec<u32>) -> Result<()> {
-    let id = uuid::Uuid::parse_str(&meeting_id).map_err(err)?;
+    let id = session_id(&meeting_id)?;
     let offsets: Vec<usize> = offsets.into_iter().map(|v| v as usize).collect();
     vault_state::with_vault(|s| {
-        s.vault.correct_transcript(&id, u64::from(revision), seq, &before, &text, &offsets).map_err(|e| e.to_string())
+        Ok(s.vault.correct_transcript(&id, u64::from(revision), seq, &before, &text, &offsets)?)
     }).map_err(err)
 }
 
@@ -613,23 +505,21 @@ pub fn sync_edit_speakers(meeting_id: String, revision: u32, changes_json: Strin
 }
 
 #[napi]
-pub fn division_info(meeting_id: String, metadata_only: Option<bool>) -> Result<serde_json::Value> {
-    let info = sync_bridge::division_info(&meeting_id, metadata_only.unwrap_or(false)).map_err(err)?;
-    serde_json::to_value(info).map_err(err)
+pub fn division_info(meeting_id: String, metadata_only: Option<bool>) -> Result<Value> {
+    to_json(sync_bridge::division_info(&meeting_id, metadata_only.unwrap_or(false)))
 }
 
 #[napi]
-pub fn division_split(meeting_id: String, seq: u32) -> Result<serde_json::Value> {
-    let res = sync_bridge::division_split(&meeting_id, seq).map_err(err)?;
-    serde_json::to_value(res).map_err(err)
+pub fn division_split(meeting_id: String, seq: u32) -> Result<Value> {
+    to_json(sync_bridge::division_split(&meeting_id, seq))
 }
 
 /// Se sigue grabando una sesión que terminó en `closed` (ninguno: se había cortado). Lo nuevo empieza en `start_ms` de su audio.
 #[napi]
 pub fn division_resumed(id: String, closed: Option<f64>, start_ms: f64) -> Result<()> {
-    let id = uuid::Uuid::parse_str(&id).map_err(err)?;
+    let id = session_id(&id)?;
     vault_state::with_vault(|s| {
-        s.vault.end_cuts(&id, closed.map(|end| end as i64), start_ms as u64).map_err(|e| e.to_string())
+        Ok(s.vault.end_cuts(&id, closed.map(|end| end as i64), start_ms as u64)?)
     }).map_err(err)
 }
 
@@ -644,7 +534,6 @@ pub fn division_dismiss_split(meeting_id: String, seq: u32) -> Result<bool> {
 }
 
 #[napi]
-pub async fn sync_tick() -> Result<serde_json::Value> {
-    let res = sync_bridge::sync_tick().await.map_err(err)?;
-    serde_json::to_value(res).map_err(err)
+pub async fn sync_tick() -> Result<Value> {
+    to_json(sync_bridge::sync_tick().await)
 }

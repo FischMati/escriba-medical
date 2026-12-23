@@ -1,7 +1,7 @@
 //! Núcleo de Escriba: criptografía, bóveda cifrada local y protocolo E2E entre pares.
 //!
 //! Este crate no hace red ni audio: solo transforma datos en claro <-> datos cifrados.
-//! La app (Tauri) y el relay lo usan como biblioteca.
+//! El puente de la app y el relay lo usan como biblioteca.
 
 pub mod codes;
 pub mod crypto;
@@ -12,7 +12,6 @@ pub mod identity;
 pub mod invite;
 pub mod license;
 pub mod model;
-pub mod prompts;
 pub mod speakers;
 pub mod protocol;
 pub mod vault;

@@ -37,6 +37,12 @@ pub struct Cut {
     pub to: Option<u64>,
 }
 
+impl Cut {
+    pub(crate) fn took(&self, seq: u32) -> bool {
+        (self.first..=self.last).contains(&seq)
+    }
+}
+
 /// Coordenadas originales de las firmas. Sólo el corte autenticado de una sesión
 /// puede crear estos rangos. Los segmentos nuevos se firman en la sesión actual.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -126,12 +132,27 @@ impl DivisionState {
         audio_gap.max(real_gap)
     }
 
-    pub fn moved_to(&self, seq: u32) -> Option<&Cut> {
-        self.cuts.iter().find(|c| (c.first..=c.last).contains(&seq))
+    pub(crate) fn was_moved(&self, seq: u32) -> bool {
+        self.cuts.iter().any(|c| c.took(seq))
     }
 
-    pub(crate) fn was_moved(&self, seq: u32) -> bool {
-        self.moved_to(seq).is_some()
+    /// Las pausas y lo descartado del tramo que se lleva el corte pasan a la sesión nueva, con su reloj.
+    pub(crate) fn hand_over(&mut self, cut: &Cut, child: &mut DivisionState) {
+        let rebased = |r: &Resume| Resume { at_ms: r.at_ms.map(|at| at.saturating_sub(cut.offset)), ..r.clone() };
+        self.resumes.retain(|&seq, resume| {
+            if cut.took(seq) && seq != cut.first {
+                child.resumes.insert(seq, rebased(resume));
+            }
+            !cut.took(seq)
+        });
+        let after = self.pauses.partition_point(|r| r.at_ms <= Some(cut.offset));
+        child.pauses = self.pauses.split_off(after).iter().map(rebased).collect();
+        self.dismissed.retain(|&seq| {
+            if cut.took(seq) {
+                child.dismissed.insert(seq);
+            }
+            !cut.took(seq)
+        });
     }
 
     /// Los números que se llevó un corte, o que se firmaron en otra sesión, no se vuelven a usar.
@@ -180,6 +201,33 @@ pub struct SharedSplit {
     pub left_end: Option<i64>,
     pub left_title: String,
     pub left_start: Option<i64>,
+}
+
+/// El sobre autentica al solicitante. Estas dos firmas identifican el límite
+/// que vio, incluso si mientras tanto el autor renombró o prolongó la sesión.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SplitRequest {
+    pub id: Uuid,
+    pub source: Uuid,
+    pub prior_cuts: usize,
+    pub first: u32,
+    #[serde(with = "crate::model::b64")]
+    pub left_signature: Vec<u8>,
+    #[serde(with = "crate::model::b64")]
+    pub right_signature: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RequestStatus {
+    Queued,
+    Recording,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SplitRequestView {
+    pub status: RequestStatus,
 }
 
 #[cfg(test)]
@@ -231,32 +279,4 @@ mod tests {
         assert_eq!(state.pause_ms(&left, &right), LONG_PAUSE_MS);
         assert_eq!(state.resumes.len(), 1);
     }
-}
-
-/// El sobre autentica al solicitante. Estas dos firmas identifican el límite
-/// que vio, incluso si mientras tanto el autor renombró o prolongó la sesión.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SplitRequest {
-    pub id: Uuid,
-    pub source: Uuid,
-    pub prior_cuts: usize,
-    pub first: u32,
-    #[serde(with = "crate::model::b64")]
-    pub left_signature: Vec<u8>,
-    #[serde(with = "crate::model::b64")]
-    pub right_signature: Vec<u8>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RequestStatus {
-    Queued,
-    Recording,
-    Unavailable,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SplitRequestView {
-    pub first: u32,
-    pub status: RequestStatus,
 }

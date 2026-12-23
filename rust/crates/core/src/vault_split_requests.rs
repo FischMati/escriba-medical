@@ -41,10 +41,7 @@ impl UnlockedVault {
     pub fn split_request_view(&self, source: &Uuid) -> Result<Option<SplitRequestView>> {
         Ok(self
             .get::<Outgoing>(OUTGOING, &source.to_string())?
-            .map(|p| SplitRequestView {
-                first: p.request.first,
-                status: p.status,
-            }))
+            .map(|p| SplitRequestView { status: p.status }))
     }
 
     pub fn request_meeting_split(&self, source: &Uuid, first: u32) -> Result<()> {
@@ -78,12 +75,7 @@ impl UnlockedVault {
             self.outbox_done(&p.item)?;
         }
         let segments = self.segments(source)?;
-        let pair = segments
-            .windows(2)
-            .find(|pair| pair[1].seq == first)
-            .ok_or(Error::Format(
-                "Elegí un límite que deje texto en ambas sesiones.".into(),
-            ))?;
+        let pair = division_storage::boundary(&segments, first)?;
         meeting.division.verify_origins(source, &meeting.owner)?;
         for s in pair {
             verify_segment(&meeting, s)?;
@@ -268,10 +260,7 @@ impl UnlockedVault {
             if p.status == RequestStatus::Unavailable || !due {
                 continue;
             }
-            if self
-                .get::<OutboxItem>("outbox", &p.item.to_string())?
-                .is_none()
-            {
+            if !self.outbox_pending(&p.item)? {
                 p.item = self.queue_item(
                     &self.contact(&p.author)?,
                     Body::RequestMeetingSplit {
@@ -280,21 +269,14 @@ impl UnlockedVault {
                 )?;
                 p.attempts = p.attempts.saturating_add(1);
             }
-            p.retry_at = super::division_delivery::next_retry(now, p.attempts);
+            p.retry_at = division_delivery::next_retry(now, p.attempts);
             self.put(OUTGOING, &p.request.source.to_string(), &p)?;
         }
         Ok(())
     }
 
-    pub(super) fn forget_requests_from(&self, id: Uuid) -> Result<()> {
-        self.forget_split_requests(|contact, _| contact == id)
-    }
-
-    pub(super) fn forget_meeting_requests(&self, id: Uuid) -> Result<()> {
-        self.forget_split_requests(|_, source| source == id)
-    }
-
-    fn forget_split_requests(&self, matches: impl Fn(Uuid, Uuid) -> bool) -> Result<()> {
+    /// Olvida los pedidos que cumplan `matches(contacto, sesión)`.
+    pub(super) fn forget_split_requests(&self, matches: impl Fn(Uuid, Uuid) -> bool) -> Result<()> {
         for p in self.list::<Outgoing>(OUTGOING)? {
             if matches(p.author, p.request.source) {
                 self.outbox_done(&p.item)?;
