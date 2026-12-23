@@ -30,7 +30,7 @@ const del = async (page: Page, title: string) => {
   await page.getByTestId('past-note-trash').click()
   // The previous toast can still be visible while the asynchronous list refresh is pending.
   await expect(row(page, title)).toHaveCount(0)
-  await expect(page.getByTestId('trash-toast')).toContainText('Moved to the Trash')
+  await expect(page.getByTestId('trash-toast')).toContainText('Moved to Trash')
 }
 
 for (const reducedMotion of ['no-preference', 'reduce'] as const) test(`a moving row keeps its click target (${reducedMotion})`, async () => {
@@ -229,7 +229,7 @@ test('the Trash: deleted meetings wait there, out of Meetings, folders and searc
     expect((await page.evaluate(() => window.yogurt.search.query('Weekly'))).map((h) => h.title)).toEqual([])
 
     await openFromCorner(page, 'nav-trash')
-    await expect(page.getByTestId('workspace-heading')).toHaveText('Trash')
+    await expect(page.getByTestId('trash-page').getByRole('heading', { level: 1 })).toHaveText('Trash')
     await expect(page.getByTestId('trash-page')).toContainText('deleted for good after 30 days')
     // the last deleted first
     await expect(page.getByTestId('trash-row')).toHaveText([/Design crit/, /Weekly sync/])

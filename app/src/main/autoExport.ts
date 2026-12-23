@@ -60,7 +60,9 @@ export function keepFrontMatter(previous: string, generated: string): string {
   const old = frontMatter(previous)
   const fresh = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(generated)
   if (old === undefined || !fresh || !/^yogurt-id:/m.test(old)) return generated
-  const kept = old.split(/\r?\n/).filter((line) => !/^yogurt-id:/.test(line))
+  // ours: the id, and the folders with the list under them
+  let ours = false
+  const kept = old.split(/\r?\n/).filter((line) => !(ours = /^(yogurt-id|folders):/.test(line) || (ours && /^[\s-]/.test(line))))
   return ['---', fresh[1], ...kept, '---', fresh[2]].join('\n')
 }
 
@@ -84,11 +86,13 @@ export function recordingLine(audio: AudioCopies): string {
   return links.length ? `${t('Recording')}: ${links.join(' · ')}` : ''
 }
 
-/** Export Markdown's file, with the meeting's id up front (Obsidian shows it as a property) and the person's own notes under the summary */
-export function exportMarkdown(m: Meeting, notes: Notes, segments: Segment[], credit: boolean, audio: AudioCopies = {}): string {
+/** Export Markdown's file, with the meeting's id and its folders' names up front (Obsidian shows them as properties) and the person's own notes under the summary */
+export function exportMarkdown(m: Meeting, notes: Notes, segments: Segment[], credit: boolean, audio: AudioCopies = {}, folders: string[] = []): string {
   const summary = notes.enhanced != null
   const body = toMarkdownFile(m, summary ? notes.enhanced! : notes.mine, segments, credit, summary ? notes.mine : '', recordingLine(audio))
-  return `---\nyogurt-id: ${m.id}\n---\n\n${body}`
+  // quoted the JSON way, which YAML reads too: no name can end the front matter
+  const inFolders = folders.length ? `folders:\n${folders.map((f) => `  - ${JSON.stringify(f)}\n`).join('')}` : ''
+  return `---\nyogurt-id: ${m.id}\n${inFolders}---\n\n${body}`
 }
 
 /** Write once a meeting has been quiet for quietMs, but at least every maxMs while it keeps changing */
@@ -107,14 +111,16 @@ export class Debounce {
   }
 }
 
-type Entry = { name: string; stem: string; hash: string; audio?: AudioCopies }
+type Entry = { name: string; stem: string; hash: string; audio?: AudioCopies; folders?: string[] }
 type Index = { folder?: string; cursor: number; files: Record<string, Entry> }
 export type AutoExportStatus = { failed: boolean }
 
 const ENTITIES = new Set(['meeting', 'notes', 'segments'])
+/** logged under the folder's id: a new name, or a meeting put in or taken out */
+const FOLDER_ENTITIES = new Set(['folder', 'folderMembers'])
 
 export function createAutoExporter(d: {
-  store: Pick<Store, 'meeting' | 'notes' | 'segments'> & { db: DatabaseSync }
+  store: Pick<Store, 'meeting' | 'notes' | 'segments' | 'foldersOf' | 'folderMeetingIds'> & { db: DatabaseSync }
   /** in app data, never in the folder */
   indexFile: string
   /** the chosen folder while turned on */
@@ -234,7 +240,8 @@ export function createAutoExporter(d: {
     const audio = await copyAudio(folder, id, name, was?.audio)
     // the file of ours that is about to be replaced, so the properties the person added to it survive
     const before = was && owner(folder, was.name) === id ? readFileSync(join(folder, was.name), 'utf8') : ''
-    const text = exportMarkdown(m, d.store.notes(id), d.store.segments(id), d.credit(), audio)
+    const folders = d.store.foldersOf(id)
+    const text = exportMarkdown(m, d.store.notes(id), d.store.segments(id), d.credit(), audio, folders.map((f) => f.name))
     const hash = createHash('sha256').update(text).digest('hex')
     // the person's own properties are left out of the hash, so editing them never writes the file again
     if (was?.name === name && was.hash === hash && owner(folder, name) === id) return true
@@ -242,7 +249,7 @@ export function createAutoExporter(d: {
     if (was && was.name !== name && owner(folder, was.name) === id) await rename(join(folder, was.name), file).catch(() => {})
     const kept = before ? keepFrontMatter(before, text) : text
     await whole(file, (tmp) => writeFile(tmp, kept, 'utf8'))
-    index.files[id] = { name, stem, hash, audio }
+    index.files[id] = { name, stem, hash, audio, folders: folders.map((f) => f.id) }
     save()
     return true
   }
@@ -292,7 +299,13 @@ export function createAutoExporter(d: {
       let moved = false
       if (top > index.cursor) {
         const rows = d.store.db.prepare('SELECT entity, entity_id FROM companion_changes WHERE seq > ? AND seq <= ?').all(index.cursor, top)
-        for (const r of rows) if (ENTITIES.has(String(r.entity))) { debounce.touch(String(r.entity_id), now()); moved = true }
+        for (const r of rows) {
+          const entity = String(r.entity), id = String(r.entity_id)
+          // a folder's change reaches the meetings in it now, and those whose file still names it
+          const ids = ENTITIES.has(entity) ? [id] : !FOLDER_ENTITIES.has(entity) ? []
+            : [...d.store.folderMeetingIds(id), ...Object.keys(index.files).filter((k) => index.files[k].folders?.includes(id))]
+          for (const m of ids) { debounce.touch(m, now()); moved = true }
+        }
         index.cursor = top
         save()
       }

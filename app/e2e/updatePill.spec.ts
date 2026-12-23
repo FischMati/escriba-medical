@@ -139,7 +139,7 @@ for (const failure of ['false', 'reject'] as const) test(`keeps the update ready
       ipcMain.handle('updates:restart', () => { if (failure === 'reject') throw new Error('unavailable'); return false })
     }, failure)
     await page.getByTestId('corner-menu-button').click(); await page.getByTestId('update-restart').click()
-    await expect(page.getByTestId('corner-menu').getByRole('alert')).toHaveText("Yogurt couldn't restart. Try again.")
+    await expect(page.getByTestId('corner-menu').getByRole('alert')).toHaveText("Yogurt couldn't restart.")
     await expect(page.getByTestId('corner-notice-dot')).toBeVisible()
     await expect(page.getByTestId('update-restart')).toBeEnabled()
     expect(await restarts(app)).toBe(0)
@@ -192,18 +192,21 @@ test('keeps update and AI download controls visible available in their respectiv
         if (collapsed) await expect(corner).not.toBeInViewport()
         else await expect(corner).toBeInViewport()
         await expect.poll(() => page.evaluate((collapsed) => {
-          const controls = [...document.querySelectorAll<HTMLElement>('#workspace-sidebar:not([inert]) [data-testid="corner-menu-button"], [data-testid="notes-setup-open"], [data-testid="recording-return"], [data-testid="trash-empty"], .workspace-sidebar-toggle')]
-          return controls.length === (collapsed ? 4 : 5) && controls.every((control, index) => {
+          const controls = [...document.querySelectorAll<HTMLElement>('#workspace-sidebar:not([inert]) [data-testid="corner-menu-button"], [data-testid="notes-setup-open"], [data-testid="rec-bar"] button, [data-testid="trash-empty"], .workspace-sidebar-toggle')]
+          const errors = controls.flatMap((control, index) => {
             const box = control.getBoundingClientRect()
-            return box.width >= (control.matches('.workspace-sidebar-toggle, .corner-trigger') ? 28 : 44)
+            const fits = box.width >= (control.closest('[data-testid="rec-bar"]') || control.matches('.workspace-sidebar-toggle, .corner-trigger') ? 28 : 44)
+              && box.height >= 28
               && box.x >= 0 && box.right <= innerWidth
               && control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
               && controls.slice(index + 1).every(other => {
                 const rect = other.getBoundingClientRect()
                 return box.right <= rect.x || box.x >= rect.right || box.bottom <= rect.y || box.y >= rect.bottom
               })
+            return fits ? [] : [{ control: control.dataset.testid, box: box.toJSON() }]
           })
-        }, collapsed)).toBe(true)
+          return { count: controls.length, errors }
+        }, collapsed)).toEqual({ count: collapsed ? 8 : 9, errors: [] })
       }
     }
   } finally { await app.close() }

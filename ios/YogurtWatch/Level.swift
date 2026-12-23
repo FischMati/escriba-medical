@@ -1,40 +1,52 @@
 import Foundation
 
-// The microphone meter, the same as desktop's (app/src/shared/wave.ts), so a voice moves the bars the same way.
+/// desktop's recording wave (app/src/shared/speechWave.ts), so a voice moves the watch's bars the way it moves
+/// desktop's: it opens when someone talks, 10 dB over the mic's own noise floor rather than at a fixed level a room can
+/// reach, rises in 300 ms, falls in 520 ms, and its crest rolls one bar left every 180 ms while the voice lasts.
+struct SpeechWave: Sendable {
+    static let rise = 0.3, fall = 0.52, period = 0.9, hold = 0.3
 
-private let meterGain = 10.0
+    /// The wave at one moment: `drive` 0…1, and `phase`, the seconds it has spent in motion.
+    struct State: Equatable, Sendable {
+        var drive = 0.0, phase = 0.0
 
-/// 0…1 for the meter from a level in dBFS: −51 dBFS and below is still, −12 and above is full, and quiet speech
-/// gets more travel while loud speech keeps headroom.
-public func micLevel(dbfs: Double) -> Double {
-    guard dbfs.isFinite else { return 0 }
-    // desktop's capture level is 1 + dBFS / 60
-    let me = 1 + dbfs / 60
-    let level = max(0, min(1, (me - 0.15) / 0.65))
-    return meterGain * level / (1 + (meterGain - 1) * level)
-}
+        /// drive, eased at both ends: what the bars and the orb show
+        var energy: Double { drive * drive * (3 - 2 * drive) }
+        /// the bars' opacity, 0.45 at rest
+        var alpha: Double { 0.45 + 0.55 * energy }
 
-/// dBFS of a buffer's samples, by RMS; silence is −∞.
-public func dbfs(rms samples: UnsafeBufferPointer<Float>) -> Double {
-    guard !samples.isEmpty else { return -.infinity }
-    var sum: Double = 0
-    for s in samples { sum += Double(s) * Double(s) }
-    let rms = (sum / Double(samples.count)).squareRoot()
-    return rms > 0 ? 20 * log10(rms) : -.infinity
-}
+        /// Five bar heights, from 0 (a resting stub) to 0.7 of their travel. Reduce Motion keeps the crest centred.
+        func heights(reduced: Bool) -> [Double] {
+            (0..<5).map { i in
+                let angle = reduced ? Double(i - 2) / 5
+                    : phase.truncatingRemainder(dividingBy: SpeechWave.period) / SpeechWave.period + Double(i - 4) / 5
+                return 0.7 * energy * (0.11 + 0.89 * (1 + cos(2 * .pi * angle)) / 2)
+            }
+        }
+    }
 
-public func dbfs(rms samples: [Float]) -> Double { samples.withUnsafeBufferPointer { dbfs(rms: $0) } }
+    private var last = State(), at = 0.0, speaking = false
+    private var recent: [Double] = []
 
-/// Smooths the meter's ~10 Hz feed: quick to rise, gentle to fall.
-public struct Wave: Sendable {
-    public var target: Double = 0
-    public private(set) var level: Double = 0
+    /// The wave at `now`, carrying the last reading's rise or fall forward.
+    func state(at now: TimeInterval) -> State {
+        let elapsed = max(0, now - at)
+        let rise = speaking ? min(elapsed, Self.hold) : 0
+        let peak = min(1, last.drive + rise / Self.rise)
+        let fall = min(elapsed - rise, peak * Self.fall)
+        return State(drive: max(0, peak - (elapsed - rise) / Self.fall), phase: last.phase + rise + fall)
+    }
 
-    public init() {}
-
-    public mutating func step(_ dtMs: Double) {
-        let tau = target > level ? 60.0 : 220.0
-        level += (target - level) * (1 - exp(-dtMs / tau))
-        if target == 0 && level < 0.002 { level = 0 }
+    /// One mic reading in dBFS, about ten a second. Someone is talking at 10 dB over the floor (about 3x its
+    /// loudness), and keeps talking down to 6 dB over it.
+    mutating func hear(_ db: Double, at now: TimeInterval) {
+        recent.append(db)
+        if recent.count > 600 { recent.removeFirst() }
+        // the quietest tenth over the last minute; none for the first five seconds, when the fixed levels alone apply
+        let floor = recent.count < 50 ? -Double.infinity : recent.sorted()[recent.count / 10]
+        let held = speaking && now - at <= Self.hold
+        last = state(at: now)
+        at = now
+        speaking = db >= max(-44.4, floor + 10) || (held && db > max(-49.2, floor + 6))
     }
 }

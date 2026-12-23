@@ -135,7 +135,9 @@ export function enhancePrompt(i: PromptInput): string {
     '- Notes are about the work: customers, deals and prices, numbers, plans, problems, launches, what each person is working on, what was decided. Leave out what was off topic: small talk, greetings, weekends and trips, hobbies, side projects, jokes, gear, errands and other personal chat, and talk about the call itself. Something personal goes in only if the meeting was about it.',
     '- One "## " section per topic, most important first, each named after what it is about in a few specific words (like "Pricing for Acme renewal" or "Desktop app launch", never "Discussion", "Updates" or "Topic 1"). Bring together what was said about one topic at different times. When people took turns giving their own updates, a section per person, like "## Maya\'s updates", works well.',
     '- Under each topic, "- " bullets with real substance: what was said, found, proposed or decided, and why. Keep the concrete details: names of customers and companies, numbers, prices, dates, tools, and who said it when that matters. A bullet is one full point of up to about 20 words, starting with the point (never "The team discussed"). More detail goes in "  - " bullets under it.',
-    '- A decision or an open question goes in its topic, said plainly ("Decided: no paid placements for now").',
+    '- A decision or an open question goes in its topic, said plainly ("Decided: no paid placements for now"). Write "Decided:" only when the transcript has someone clearly deciding or agreeing to it, and never a "Decided:" line saying nothing was decided.',
+    '- Copy numbers, amounts, dates and durations exactly as said. A figure given as a guess ("about", "roughly", "I think") stays a guess.',
+    '- Abbreviations and acronyms stay as said (like "QBR"); never turn one into a person.',
     '- Cover the whole meeting, the end as well. A short meeting gets fewer sections, not thinner ones.',
     '- **Bold** rarely: a deadline, a big number or a key term, a few times in all.',
     ...(mine ? [
@@ -144,7 +146,7 @@ export function enhancePrompt(i: PromptInput): string {
       '- Their notes can be a plan or a script made before the meeting: a question or step in it goes in only if the transcript shows it was asked or done, with what came of it.',
     ] : []),
     '- Use only what was said or typed. Never make anything up.',
-    `- Last, "## Next steps" (in ${i.summaryLanguage ? 'the same language as the rest of the notes' : lang}) only if someone said they would do something after the meeting: one bullet each, as "- **Name:** what they will do, by when" (when only if it was said),${noYou ? '' : ' "**You:**" for the person these notes are for,'} plain words for someone without a name, like "**The designer:**". Leave out jokes and personal errands. Otherwise leave the section out.`,
+    `- Last, "## Next steps" (in ${i.summaryLanguage ? 'the same language as the rest of the notes' : lang}) only if someone said they would do something after the meeting: one bullet each, as "- **Name:** what they will do, by when" (when only if it was said),${noYou ? '' : ' "**You:**" for the person these notes are for,'} plain words for someone without a name, like "**The designer:**". Leave out jokes, personal errands and what was already done during the meeting. Otherwise leave the section out.`,
     '',
     'The shape, with made-up placeholders:',
     '## <topic>',
@@ -317,6 +319,22 @@ const OWNER = /^\s*[-*]\s+\*\*[^*\n]+:\*\*/m
 /** a room whose voices were told apart and none is "You" (enhancePrompt noYou) */
 export const noYouIn = (transcript: string): boolean => /^Speaker \d+: /m.test(transcript) && !/^You: /m.test(transcript)
 
+/**
+ * A pass of its own for the next steps, after the notes: written alongside everything else, they missed most of what
+ * people said they would do. It reads the transcript again for nothing but that.
+ */
+/** how the next-steps pass's prompt starts (tests tell it apart by this) */
+export const FOLLOW_UP_HEAD = 'Now go through the transcript above again'
+const followUpPrompt = (language: string, noYou = false) =>
+  `${FOLLOW_UP_HEAD}, from start to end, looking only for what will be done after this meeting. Write only the "## Next steps" section (heading in ${language || 'the same language'}): one bullet for each thing someone said would be done after the meeting: a promise ("I'll send...", "we will..."), a request someone agreed to, or a follow-up, call or check-in that was set. The name is whoever will do it: the person who said they would, or the person who was asked and agreed. Include a step only when the transcript makes clear who that is; if you are not sure who will do it, leave the step out. Write each as "- **Name:** what they will do, for whom, by when", the day or date only if it was said,${noYou ? ' the voice\'s "Speaker" label for a voice with no name (nobody here is "You")' : ' "You" for the person these notes are for'}, and plain words for who they are for someone without a name ("Them" is not a name). Leave out what was already done during the meeting, ideas nobody agreed to do, and general advice. If nothing is to be done after the meeting, answer only NONE. Nothing else.`
+
+/** the notes without their last section when it is a list of next steps (any language: told by its "**Name:**" bullets) */
+export function withoutNextSteps(md: string): string {
+  const at = md.lastIndexOf('\n## ')
+  const start = at === -1 ? (md.startsWith('## ') ? 0 : -1) : at + 1
+  return start !== -1 && OWNER.test(md.slice(start)) ? md.slice(0, start).trimEnd() : md
+}
+
 const nextStepsPrompt = (language: string, noYou = false) =>
   `Now write only the "## Next steps" section (heading in ${language || 'the same language'}): one bullet per thing someone will do after the meeting, as "- **Name:** what they will do, by when" (the when only if it was said),${noYou ? ' the voice\'s "Speaker" label for a voice with no name (nobody here is "You")' : ' "You" for the person these notes are for'}, and plain words for who they are for someone without a name ("Them" is not a name). If nobody is to do anything, answer only NONE. Nothing else.`
 
@@ -453,6 +471,11 @@ export async function enhance(input: EnhanceInput, llm: Llm, onToken: (text: str
     input.signal?.throwIfAborted()
     // only a real next-steps list is kept; anything else it said is dropped
     if (OWNER.test(more)) md = `${md}\n${more}`
+  } else if (md && !input.note?.trim()) {
+    // the next steps again, from a pass that looks for nothing else; theirs replace the ones written with the notes
+    const steps = tidyNotes(await llm.chat(followUpPrompt(summaryLanguage ? 'the same language as the notes; write the bullets in that language too' : language, noYou), () => {}, { maxTokens: 600, before: [prompt, md] }))
+    input.signal?.throwIfAborted()
+    if (OWNER.test(steps)) md = `${withoutNextSteps(md)}\n\n${steps.trim()}`
   }
   // a title is nice to have: one that fails or comes out empty leaves the meeting's as it is
   if (written) input.titleLater?.((model) => model.chat([titlePrompt(summaryLanguage ? '' : language, input.me, input.meeting.attendees), ...(input.note?.trim() ? ['Use the language requested in this rewrite instruction for the title too; its other requests apply only to the notes:', JSON.stringify(input.note.slice(0, REWRITE_NOTE_MAX).trim())] : [])].join('\n'), () => {}, { maxTokens: 40, before: [prompt, written], temperature: 0.3 })

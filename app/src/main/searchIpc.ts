@@ -1,36 +1,14 @@
 import { app, ipcMain } from 'electron'
-import { searchPersonKey } from '../shared/searchPeople'
-import { PALETTE_MEETINGS, SEARCH_FILTER_LIMIT, SEARCH_PAGE_SIZE } from '../shared/searchQuery'
-import type { MeetingSearch, Person, SearchResult } from '../shared/types'
+import { SEARCH_FILTER_LIMIT, SEARCH_PAGE_SIZE } from '../shared/searchQuery'
+import type { MeetingSearch } from '../shared/types'
 import { language as uiLanguage } from '../shared/i18n'
 import { isId } from './ipcArgs'
 import { isFake } from './paths'
-import type { SearchHit, Store } from './store'
+import type { Store } from './store'
 import { searchPeopleIndex } from './people'
+import { paletteSearch, resultCards, validPeople, type searchThread } from './searchThread'
 
 const searchLocale = () => ({ locale: app.getLocale(), language: uiLanguage() })
-function validPeople(store: Store, people: unknown): people is Person[] | undefined {
-  if (people === undefined) return true
-  if (!Array.isArray(people) || people.length > SEARCH_FILTER_LIMIT || people.some(p =>
-    !p || typeof p.name !== 'string' || !(p.email === null || typeof p.email === 'string'))) return false
-  if (!people.length) return true
-  const known = new Set([...searchPeopleIndex(store.db).meetingCounts.keys()].map(searchPersonKey))
-  return people.every(p => known.has(searchPersonKey(p)))
-}
-
-function resultCards(store: Store, folder?: string, hits?: SearchHit[]): SearchResult[] {
-  if (hits && !hits.length) return []
-  const cards = store.meetingCards({ limit: hits?.length ?? 3, folder, ids: hits?.map(h => h.meetingId) })
-  const byId = new Map(cards.map(c => [c.id, c]))
-  return (hits ?? cards.map(c => ({ meetingId: c.id, parts: [], confident: false, snippetField: undefined }))).flatMap(hit => {
-    const card = byId.get(hit.meetingId)
-    if (!card) return []
-    return [{ meetingId: card.id, title: card.title, startedAt: card.startedAt, attendees: card.attendees,
-      folder: card.folders?.find(f => f.id === folder) ?? card.folders?.[0],
-      preview: card.preview, parts: hit.parts, confident: hit.confident, snippetField: hit.snippetField }]
-  })
-}
-
 function validRequest(store: Store, value: unknown): value is MeetingSearch {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const r = value as Record<string, unknown>
@@ -46,17 +24,17 @@ function validRequest(store: Store, value: unknown): value is MeetingSearch {
     && validPeople(store, r.people)
 }
 
-export function hookSearch(store: Store) {
+/** thread: where ⌘K's search runs (index.ts); without one (tests), here */
+export function hookSearch(store: Store, thread?: ReturnType<typeof searchThread>) {
   ipcMain.handle('search:people', () => store.searchPeople())
   ipcMain.handle('search:companies', () => searchPeopleIndex(store.db).companies)
   ipcMain.handle('search:people-with-counts', () =>
     Array.from(searchPeopleIndex(store.db).meetingCounts, ([person, count]) => ({ ...person, count })))
   ipcMain.handle('search:query', async (_e, q: unknown, folder: unknown, people: unknown) => {
-    if (typeof q !== 'string' || folder !== undefined && !isId(folder) || !validPeople(store, people)) return []
+    if (typeof q !== 'string' || folder !== undefined && !isId(folder)) return []
     const query = q.slice(0, 200)
     if (isFake() && process.env.YOGURT_FAKE_SEARCH_SLOW === '1' && query.trim().length <= 4) await new Promise(r => setTimeout(r, 1000))
-    const hits = query.trim() || people?.length ? store.search(query, PALETTE_MEETINGS, folder, { ...searchLocale(), people }) : undefined
-    return resultCards(store, folder, hits)
+    return thread ? thread(query, folder, people, searchLocale()) : paletteSearch(store, query, folder, people, searchLocale())
   })
   ipcMain.handle('search:page', (_e, request: unknown) => {
     if (!validRequest(store, request)) return { results: [], total: 0 }

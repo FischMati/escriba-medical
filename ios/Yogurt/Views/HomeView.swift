@@ -64,6 +64,9 @@ struct HomeView: View {
             }
         }
         .task(id: RecordingNavigation.shared.recordingID) { await openRecording() }
+        // Shortcuts, the Action Button or the Record control: Record asked for, or a recording started out of sight
+        .task(id: RecordingNavigation.shared.recordAsked) { await openRecording() }
+        .task(id: model.recording?.id) { await openRecording() }
     }
 
     private func openRecording() async {
@@ -90,39 +93,51 @@ struct HomeView: View {
         let filed = shown == .all ? folderMap(folders) : [:]
         let alone = !model.engine.status.isPaired
         let recordings = Dictionary(model.store.localRecordings().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+        // a List, not a stack: it gives every meeting the standard swipe to the Trash
+        return List {
+            Group {
                 if !folders.isEmpty || hasTrash {
                     FolderFilter(folders: folders, hasTrash: hasTrash, selected: shown) { picked in
                         withAnimation(.easeOut(duration: 0.18)) { filter = picked }
                     }
                     .padding(.top, 8)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
                 }
                 if meetings.isEmpty {
                     EmptyMeetings(inFolder: shown.folderID != nil, alone: alone).padding(.top, 72)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
                 } else {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(days(meetings), id: \.label) { day in
-                            Text(day.label)
-                                .font(.caption.weight(.semibold))
-                                .textCase(.uppercase)
-                                .tracking(0.6)
-                                .foregroundStyle(Theme.muted)
-                                .padding(.top, 22).padding(.bottom, 2)
-                                .accessibilityAddTraits(.isHeader)
-                            ForEach(day.meetings) { m in
-                                NavigationLink(value: Route.meeting(m.id)) {
-                                    MeetingRow(meeting: m, folders: filed[m.id] ?? [], detail: PhoneDrafts.shared.homeDetail(for: m, recordings: recordings, model: model))
+                    ForEach(days(meetings), id: \.label) { day in
+                        Text(day.label)
+                            .font(.caption.weight(.semibold))
+                            .textCase(.uppercase)
+                            .tracking(0.6)
+                            .foregroundStyle(Theme.muted)
+                            .padding(.top, 22).padding(.bottom, 2)
+                            .accessibilityAddTraits(.isHeader)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                        ForEach(day.meetings) { m in
+                            // a button, not a NavigationLink: inside a List that would add a chevron the design has no room for
+                            Button { path.append(.meeting(m.id)) } label: {
+                                MeetingRow(meeting: m, folders: filed[m.id] ?? [], detail: PhoneDrafts.shared.homeDetail(for: m, recordings: recordings, model: model))
+                            }
+                            .buttonStyle(RowButtonStyle())
+                            .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                if m.trashedAt == nil {
+                                    Button(role: .destructive) { trash(m.id) } label: { Label(S.trash, systemImage: "trash") }
                                 }
-                                .buttonStyle(RowButtonStyle())
-                                .padding(.horizontal, -8)
                             }
                         }
                     }
                 }
             }
-            .padding(.horizontal, 20)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Theme.bg)
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 0)
         .onChange(of: shown) { _, value in filter = value }
         .scrollIndicators(.hidden)
         .background(Theme.bg)
@@ -216,6 +231,12 @@ struct HomeView: View {
             if out.last?.label == label { out[out.count - 1].meetings.append(m) } else { out.append((label, [m])) }
         }
         return out
+    }
+
+    /// the swipe: to the Trash like the note's menu does, with Undo (shake) and a word when it waits for the computer
+    private func trash(_ id: String) {
+        do { try model.send(Op(kind: .trash, meetingId: id)) } catch { trashNotice = (UUID(), S.notSaved); return }
+        didTrash(id)
     }
 
     private func didTrash(_ id: String) {

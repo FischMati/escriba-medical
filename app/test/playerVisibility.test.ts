@@ -131,6 +131,25 @@ it('pins short transcripts and the end, including when filtering or resizing mak
   wheel(); scroll(0); expect(dock.dataset.hidden).toBe('false')
   controls.dispose()
 })
+it.each([120, 1600])('keeps the player visible through the final screenful with %i scrollable pixels', range => {
+  const { list, dock, controls, scroll, wheel } = setup()
+  list.scrollHeight = list.clientHeight + range
+  const start = Math.max(0, range - list.clientHeight)
+  scroll(start)
+  for (const step of [30, 60, 90, 120, 400]) {
+    wheel(); scroll(Math.min(range, start + step))
+    expect(dock.dataset.hidden).toBe('false')
+  }
+  controls.dispose()
+})
+it('returns for the final screenful and can duck again after reading farther up', () => {
+  const { dock, controls, scroll, wheel, hide } = setup()
+  hide(); scroll(1200)
+  expect(dock.dataset.hidden).toBe('false')
+  scroll(800); wheel(); scroll(830)
+  expect(dock.dataset.hidden).toBe('true')
+  controls.dispose()
+})
 it('accepts touch scrolling, scroll keys and scrollbar dragging, not horizontal wheel or text clicks', () => {
   const { list, dock, controls, scroll } = setup()
   input(list, 'wheel', { deltaX: 100, deltaY: 1 }); scroll(100)

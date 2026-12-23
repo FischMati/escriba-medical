@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, utimesSync, writeFileSync, rmSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { meetingImporter } from '../src/main/mcp/importMeeting'
-import { setup, json } from './mcpRig'
+import { setup, call, json } from './mcpRig'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -64,6 +64,60 @@ it('previews every page without reading a note, deduplicates overlapping pages a
   const bad = vi.fn(async () => reply({ notes: [], hasMore: true, cursor: 'repeated' }))
   await expect(granolaApi('fiction', bad, noWait).list()).rejects.toThrow(/response/)
   expect(bad).toHaveBeenCalledTimes(2)
+})
+
+describe('Granola folders', () => {
+  const folder = (id: string, name: string, parent: string | null = null) => ({ id, object: 'folder', name, parent_folder_id: parent })
+  const summary = (id: string, deleted_at: string | null = null) => ({ id, object: 'note', title: id, deleted_at })
+  const answers: Record<string, unknown> = {
+    'folders?page_size=30': { folders: [folder('fol_clients', 'Clients'), folder('fol_acme', ' Acme  Corp ', 'fol_clients')], hasMore: true, cursor: 'more' },
+    'folders?page_size=30&cursor=more': { folders: [folder('fol_personal', 'Personal'), folder('fol_orphan', 'Lost', 'fol_gone')], hasMore: false, cursor: null },
+    // listing a folder includes its child folders' notes
+    'notes?folder_id=fol_clients&page_size=30': { notes: [summary('not_A'), summary('not_B')], hasMore: false, cursor: null },
+    'notes?folder_id=fol_acme&page_size=30': { notes: [summary('not_B'), summary('not_gone', '2026-01-02T00:00:00Z')], hasMore: false, cursor: null },
+    'notes?folder_id=fol_personal&page_size=30': { notes: [summary('not_B')], hasMore: true, cursor: 'p2' },
+    'notes?folder_id=fol_personal&page_size=30&cursor=p2': { notes: [summary('not_C')], hasMore: false, cursor: null },
+    'notes?folder_id=fol_orphan&page_size=30': { notes: [], hasMore: false, cursor: null },
+  }
+  const api = (overrides: Record<string, unknown> = {}) => granolaApi('fiction', async (url) => {
+    const path = String(url).slice('https://public-api.granola.ai/v1/'.length)
+    const body = { ...answers, ...overrides }[path]
+    return body === undefined ? reply({}, 404) : reply(body)
+  }, noWait)
+
+  it('files each note in the deepest folders that hold it, naming nested folders by their path', async () => {
+    expect(Object.fromEntries(await api().folders())).toEqual({
+      not_A: ['Clients'], not_B: ['Clients / Acme Corp', 'Personal'], not_C: ['Personal'],
+    })
+  })
+  it('refuses a response it cannot read rather than guessing at folders', async () => {
+    await expect(api({ 'folders?page_size=30': { folders: [{ id: 'not-a-folder', name: 'X' }], hasMore: false, cursor: null } }).folders()).rejects.toThrow(/response/)
+    await expect(api({ 'notes?folder_id=fol_clients&page_size=30': { hasMore: false, cursor: null } }).folders()).rejects.toThrow(/response/)
+  })
+  it('files an imported meeting in its folders, making each once, and on a later import files only a meeting in no folder yet', async () => {
+    const { mcp, store } = setup({ changes: true })
+    const meeting = { title: 'Kickoff', started_at: '2026-01-01T09:00:00Z', summary: 'Plans', source_id: 'granola:kickoff' }
+    const first = await json(mcp, 'create_meeting', { ...meeting, folders: ['Clients / Acme Corp', 'Personal', 'personal'] })
+    expect(store.foldersOf(first.id).map(f => f.name)).toEqual(['Clients / Acme Corp', 'Personal'])
+    const other = await json(mcp, 'create_meeting', { ...meeting, source_id: 'granola:other', folders: ['personal'] })
+    expect(store.foldersOf(other.id).map(f => f.name)).toEqual(['Personal'])
+    expect(store.folders()).toHaveLength(2)
+    // a meeting imported before folders came along is filed when imported again
+    const plain = await json(mcp, 'create_meeting', { ...meeting, source_id: 'granola:plain' })
+    expect(store.foldersOf(plain.id)).toEqual([])
+    expect(await json(mcp, 'create_meeting', { ...meeting, source_id: 'granola:plain', folders: ['Archive'] })).toMatchObject({ id: plain.id, already_imported: true })
+    expect(store.foldersOf(plain.id).map(f => f.name)).toEqual(['Archive'])
+    // a meeting someone moved out of a folder stays out, even when Granola still has it there
+    const personal = store.folders().find(f => f.name === 'Personal')!
+    store.removeFromFolder(personal.id, first.id)
+    store.removeFromFolder(personal.id, other.id)
+    store.addToFolder(store.folders().find(f => f.name === 'Archive')!.id, other.id)
+    await json(mcp, 'create_meeting', { ...meeting, folders: ['Clients / Acme Corp', 'Personal'] })
+    await json(mcp, 'create_meeting', { ...meeting, source_id: 'granola:other', folders: ['Personal'] })
+    expect(store.foldersOf(first.id).map(f => f.name)).toEqual(['Clients / Acme Corp'])
+    expect(store.foldersOf(other.id).map(f => f.name)).toEqual(['Archive'])
+    expect(await call(mcp, 'create_meeting', { ...meeting, source_id: 'granola:bad', folders: [7] })).toMatchObject({ isError: true, text: expect.stringContaining('folders[0]') })
+  })
 })
 
 it('reads a large transcript in pages and skips the same document when it later comes from CSV', async () => {

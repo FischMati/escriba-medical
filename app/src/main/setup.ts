@@ -87,11 +87,11 @@ export function friendly(err: unknown): string {
   if (err instanceof ChecksumError) return t('The downloaded file is damaged.')
   const msg = err instanceof Error ? err.message : String(err)
   // refused, not dropped: a firewall, proxy, VPN or country block. Trying again never helps (#233)
-  if (/HTTP (401|403|407)\b/.test(msg)) return t('Your network is blocking the download. Try another Wi-Fi, or turn off your VPN or proxy, then try again.')
+  if (/HTTP (401|403|407)\b/.test(msg)) return t('Your network is blocking the download. Try another Wi-Fi, or turn off your VPN or proxy.')
   if (/fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN|net::ERR|network|socket|HTTP \d|receiving data/i.test(msg)) {
-    return t('Download interrupted. Check your connection and try again.')
+    return t('Download interrupted. Check your connection.')
   }
-  return t("Setup didn't finish. Try again.")
+  return t("Setup didn't finish.")
 }
 
 /** One file to fetch: where it goes inside the models folder, and how big it is (for the progress bar) */

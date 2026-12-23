@@ -9,7 +9,6 @@ import { trackFile, createAudioHandler } from '../src/main/audio'
 import { hookNotes } from '../src/main/notes'
 import { createQueue } from '../src/main/notes/queue'
 import { createSavedTranscriptions } from '../src/main/savedTranscription'
-import { setLanguage, t } from '../src/shared/i18n'
 
 const roots: string[] = [], stores: Store[] = []
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); stores.splice(0).forEach(s => s.close()); roots.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })) })
@@ -134,13 +133,6 @@ describe('deleting only a recording', () => {
       expect(closing.indexOf('await Promise.allSettled(pendingRemovals)')).toBeGreaterThan(closing.indexOf('drainAudio()'))
     }
   })
-  it('Settings says when the audio goes with summaries by hand', () => {
-    const settings = readFileSync(new URL('../src/renderer/src/screens/Settings.tsx', import.meta.url), 'utf8')
-    setLanguage('es')
-    try {
-      expect(t(/t\("(When off, new meetings' audio[^"]+)"\)/.exec(settings)![1])).toContain('Si generás los resúmenes manualmente, se borra al terminar la transcripción.')
-    } finally { setLanguage('en') }
-  })
   it('keeps older recordings when delayed summaries arrive, and deletes only after the current opt-out time', async () => {
     const s = setup({ summary: false }), file = join(s.root, 'settings.json')
     const keep = (endedAt: number | null) => keepsRecording(loadSettings(file), endedAt)
@@ -218,4 +210,11 @@ describe('deleting only a recording', () => {
     expect(s.store.notes(s.m.id).enhanced).toContain('Launch Tuesday')
     expect(existsSync(join(s.dir, 'me.m4a'))).toBe(false)
   })
+})
+
+it('retains audio for a language re-read whose live transcript just finished', async () => {
+  const s = setup()
+  s.store.updateMeeting(s.m.id, { transcriptionSpoken: 'ja', transcriptionPending: false })
+  expect(await s.remove(() => false)).toBe('not-transcribed')
+  expect(existsSync(join(s.dir, 'me.m4a'))).toBe(true)
 })

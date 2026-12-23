@@ -44,14 +44,15 @@ export function SourceCitationCard({ source, sentence, triggerId, open, animate,
     })
     return () => { cancelAnimationFrame(frame); clearTimeout(timer); if (popup.current) delete popup.current.dataset.morph }
   }, [anchor, animate, reduced])
-  const renderSource = (item: LibrarySource, index: number, showTitle = true) => {
+  const renderSource = (item: LibrarySource, index: number) => {
     const preview = citationCardPassage(item, sentence), title = item.title || t('Untitled'), date = new Date(item.startedAt)
-    return <section className="citation-source" data-source={item.meetingId} key={`${item.n}-${index}`}>
-      <div className="citation-heading">{showTitle && <><h3 className="citation-title" title={title}>{title}</h3><span aria-hidden="true">·</span></>}<time className="citation-date" dateTime={date.toISOString()} title={date.toLocaleDateString(language(), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}>{date.toLocaleDateString(language(), { month: 'short', day: 'numeric' })}</time>
+    return <section className="citation-source" data-source={item.meetingId} data-citation-number={item.n} key={`${item.n}-${index}`}>
+      <button type="button" className="citation-heading citation-source-link" data-testid="citation-open" aria-label={t('Open {source}', { source: title })} onClick={() => onOpen(preview.match.text, item, preview.match.atMs)}>
+        {sources.length === 1 && <><span className="citation-title">{title}</span><span aria-hidden="true">·</span></>}<time className="citation-date" dateTime={date.toISOString()}>{date.toLocaleDateString(language(), { month: 'short', day: 'numeric', ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) })}</time>
         {item.atMs !== null && <><span aria-hidden="true">·</span><time className="citation-moment">{clock(preview.match.atMs ?? item.atMs)}</time></>}
-      </div>
+        <ArrowUpRight size={12} aria-hidden="true" />
+      </button>
       {preview.match.text && <blockquote className="citation-quote" data-testid="citation-excerpt" dir="auto"><q>{preview.before.text && <span className="citation-context">{preview.before.text} </span>}<span className="citation-match">{preview.match.text}</span>{preview.after.text && <span className="citation-context"> {preview.after.text}</span>}</q></blockquote>}
-      <div className="citation-footer"><button className="ghost-btn" data-testid="citation-open" aria-label={t('Open {source}', { source: title })} onClick={() => onOpen(preview.match.text, item, preview.match.atMs)}>{item.atMs !== null ? t('Open in transcript') : t('Open note')}<ArrowUpRight size={12} aria-hidden="true" /></button></div>
     </section>
   }
   return <Popover.Portal container={anchor?.closest('dialog') ?? undefined}>
@@ -68,9 +69,9 @@ export function SourceCitationCard({ source, sentence, triggerId, open, animate,
               {groups.map((group, index) => {
                 const item = group[0], fullName = group.map(s => s.title || t('Untitled')).join(', ')
                 const moment = sameMeeting && item.atMs !== null ? clock(citationCardPassage(item, sentence).match.atMs ?? item.atMs) : null
-                const label = group.length > 1 ? compactCount(group.length) : moment ?? fullName
-                const name = group.length > 1 ? `${moreItems(group.length)} · ${fullName}` : moment ? `${fullName} · ${moment}` : fullName
-                return <button key={index} type="button" role="tab" id={`${tabsId}-tab-${index}`} aria-controls={`${tabsId}-panel-${index}`} aria-selected={active === index} tabIndex={active === index ? 0 : -1} title={name} aria-label={name} data-overflow={group.length > 1} onClick={() => select(index)} onKeyDown={event => {
+                const label = group.length > 1 ? compactCount(group.length) : `${item.n} ${fullName}`
+                const name = group.length > 1 ? `${moreItems(group.length)} · ${fullName}` : `${item.n} ${fullName}${moment ? ` · ${moment}` : ''}`
+                return <button key={index} type="button" role="tab" id={`${tabsId}-tab-${index}`} aria-controls={`${tabsId}-panel-${index}`} aria-selected={active === index} tabIndex={active === index ? 0 : -1} aria-label={name} data-overflow={group.length > 1} onClick={() => select(index)} onKeyDown={event => {
                   const direction = document.documentElement.dir === 'rtl' ? -1 : 1
                   const next = event.key === 'Home' ? 0 : event.key === 'End' ? groups.length - 1 : event.key === 'ArrowRight' ? (index + direction + groups.length) % groups.length : event.key === 'ArrowLeft' ? (index - direction + groups.length) % groups.length : -1
                   if (next < 0) return
@@ -79,7 +80,7 @@ export function SourceCitationCard({ source, sentence, triggerId, open, animate,
               })}
             </div>
             <div className="citation-tab-panels">{groups.map((group, index) => <div key={index} role="tabpanel" id={`${tabsId}-panel-${index}`} aria-labelledby={`${tabsId}-tab-${index}`} aria-hidden={active !== index} inert={active !== index} data-current={active === index} className="citation-tab-panel">
-              {group.map((item, sourceIndex) => renderSource(item, sourceIndex, sameMeeting || group.length > 1))}
+              {group.map((item, sourceIndex) => renderSource(item, sourceIndex))}
             </div>)}</div>
           </>}
         </div>

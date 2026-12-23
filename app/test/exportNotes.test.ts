@@ -35,8 +35,8 @@ describe('toClipboard', () => {
     try {
       setLanguage('ja')
       const { text, html } = toClipboard('計画', true)
-      expect(text).toBe('計画\n\nEscriba Medical で録音 · fischmati.github.io/escriba-medical')
-      expect(html).toContain('>Escriba Medical</a> で録音 · fischmati.github.io/escriba-medical')
+      expect(text).toBe('計画\n\nYogurt で録音 · yogurt.so')
+      expect(html).toContain('>Yogurt</a> で録音 · yogurt.so')
     } finally {
       setLanguage(previous)
     }
@@ -66,10 +66,16 @@ describe('toMarkdownFile', () => {
     expect(file).toContain('**Maya** (0:06)\n\nHello \\*there\\*')
     expect(file).toContain('**Them** (1:10)\n\nHm.')
   })
-  it('says on the date line that Escriba Medical recorded it, with a link', () => {
-    expect(file.split('\n')[2]).toMatch(/^.*2026.* · Recorded with \[Escriba Medical\]\(https:\/\/fischmati\.github\.io\/escriba-medical\)$/)
+  it('says on the date line that Yogurt recorded it, with a link', () => {
+    expect(file.split('\n')[2]).toMatch(/^.*2026.* · Recorded with \[Yogurt\]\(https:\/\/yogurt\.so\)$/)
   })
   it('leaves out the transcript section when nothing was heard', () => expect(toMarkdownFile(meeting, 'x', [])).not.toContain('Transcript'))
+  it.each(['| --- | --- |', '| :--- | ---: |'])('keeps table text and its alignment row when copying or exporting: %s', rule => {
+    const table = `| Plan | Price |\n${rule}\n| Starter | $0 |\n| Team | $12 |`
+    expect(toClipboard(table).text).toBe(table)
+    expect(toMarkdownFile(meeting, table, [], false)).toContain(`\n\n${table}\n`)
+    expect(toMarkdownFile(meeting, '', [], false, table)).toContain(`## My notes\n\n${table}\n`)
+  })
 })
 
 describe('transcriptDoc', () => {
@@ -103,6 +109,7 @@ describe('more shapes', () => {
   it('gives nothing for empty notes', () => {
     expect(toClipboard('').text).toBe('')
     expect(toClipboard('  \n ').text.trim()).toBe('')
+    expect(toClipboard('## ', true)).toEqual({ text: '', html: '' })
   })
   it('puts the title in the file as typed, with Markdown characters made literal', () => {
     expect(toMarkdownFile({ ...meeting, title: 'Q3 *plan* [x]' }, 'n', []).startsWith('# Q3 \\*plan\\* \\[x\\]\n')).toBe(true)

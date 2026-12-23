@@ -1,7 +1,6 @@
 const RETURN_MS = 900
 const DOWN_PX = 24
 const UP_PX = 8
-const END_PX = 24
 
 /** Only a person's scroll can hide the controls; callers reset before moving the list themselves. */
 export function attachPlayerVisibility(list: HTMLElement, dock: HTMLElement) {
@@ -9,8 +8,9 @@ export function attachPlayerVisibility(list: HTMLElement, dock: HTMLElement) {
   let last = list.scrollTop, direction = 0, distance = 0
   let hidden = false
   let idle: ReturnType<typeof setTimeout> | undefined
+  // Keep the final screenful visible instead of starting a duck that the end immediately reverses.
   const pinned = () => busy || hovered || dock.contains(document.activeElement) ||
-    !list.clientHeight || list.scrollHeight - list.clientHeight - list.scrollTop <= END_PX
+    !list.clientHeight || list.scrollHeight - list.clientHeight - list.scrollTop <= list.clientHeight
   const show = (hide: boolean) => {
     const next = hide && !pinned()
     // CSS retargets from the displayed position; repeated input leaves the transition alone.

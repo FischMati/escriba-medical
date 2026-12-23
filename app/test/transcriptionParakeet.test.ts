@@ -1,3 +1,4 @@
+import * as transcription from '../src/main/asr/transcribe'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { forgetParakeetTrouble, hookTranscription, releaseIdleSpeech, settleTranscription, stopTranscriptionServer, transcribeRecorded } from '../src/main/asr'
@@ -179,4 +180,27 @@ describe('parakeet-server will not start', () => {
       expect(info.mock.calls.filter((a) => a[0] === 'ASR').map((a) => String(a[1])).at(-1)).toMatch(/whisper \(ggml-base-q5_1\.bin\) reads every language: parakeet-server failed earlier/)
     } finally { info.mockRestore(); warn.mockRestore(); err.mockRestore() }
   })
+})
+
+it.each([['ja', 'ja'], [null, undefined]] as const)('passes a fixed saved language to every chunk, including explicit Auto (%s)', async (language, expected) => {
+  const create = vi.spyOn(transcription, 'createTranscriber')
+  try {
+    hooks({ whisper: '/m/model.bin', spoken: 'en' })
+    const m = meeting()
+    store.updateMeeting(m.id, { state: 'stopped' })
+    await transcribeRecorded(m.id, {}, undefined, { language })
+    expect(create).toHaveBeenCalledOnce()
+    expect(create.mock.calls[0][0].language?.()).toBe(expected)
+  } finally { create.mockRestore() }
+})
+
+it.each(['ja', null] as const)('uses the confirmed language for saved model selection as well (%s)', async language => {
+  const servers = fakeServers(), modelPath = vi.fn(() => '/m/multilingual.bin'), cpuOnly = vi.fn(() => true)
+  disposers.push(hookTranscription({ store, modelPath, cpuOnly, spoken: () => 'en', server: servers.make,
+    send() {}, warn() {}, onStart() {}, onStop() {} }))
+  const m = meeting()
+  store.updateMeeting(m.id, { state: 'stopped' })
+  await transcribeRecorded(m.id, {}, undefined, { language })
+  expect(modelPath).toHaveBeenLastCalledWith(language)
+  expect(cpuOnly).toHaveBeenCalledWith(language)
 })

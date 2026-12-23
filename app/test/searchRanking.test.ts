@@ -3,6 +3,7 @@ import { byMeetings, scoreCommand, searchPalette } from '../src/renderer/src/sea
 import { openStore, type Person } from '../src/main/store'
 import { searchPeopleIndex } from '../src/main/people'
 import { matchSearchPeople } from '../src/shared/searchPeople'
+import { setLanguage } from '../src/shared/i18n'
 
 const commands = [
   { label: 'Settings', group: 'Go to', synonyms: ['preferences', 'prefs'] },
@@ -57,13 +58,15 @@ describe('search ordering', () => {
     ['mode', ['Dark theme', 'Light theme', 'Match my system', 'meeting']],
     ['appearance', ['Dark theme', 'Light theme', 'Match my system', 'meeting']],
     ['prefs', ['Settings', 'meeting']],
-    ['ark', ['Dark theme', 'Dark planning', 'meeting']],
+    ['ark', ['meeting']],
   ])('orders commands and meetings for %s', (query, expected) => {
     expect(labels(query)).toEqual(expected)
   })
 
-  it('keeps the empty-query order, including whitespace-only queries', () => {
-    for (const query of ['', '   ']) expect(searchPalette(commands, ['1', '2', '3', '4'].map(meetingId => ({ meetingId })), query).rows.map(r => r.kind === 'meeting' && r.meeting.meetingId)).toEqual(['1', '2', '3'])
+  it('keeps only the two most recent meetings before typing, including whitespace-only queries', () => {
+    const meetings = Array.from({ length: 24 }, (_, i) => ({ meetingId: String(i + 1) }))
+    for (const query of ['', '   ']) expect(searchPalette(commands, meetings, query).rows.map(r => r.kind === 'meeting' && r.meeting.meetingId)).toEqual(['1', '2'])
+    expect(searchPalette(commands, meetings, 'launch').rows.map(r => r.kind === 'meeting' && r.meeting.meetingId)).toEqual(['1', '2', '3', '4', '5'])
   })
 
   it('caps matching folders in stable order without reordering the source', () => {
@@ -77,6 +80,115 @@ describe('search ordering', () => {
     expect(searchPalette(commands, meetings, 'ark').rows.slice(-2)).toEqual(meetings.map(meeting => ({ kind: 'meeting', meeting })))
     expect(searchPalette(commands, [], 'prefs').rows).toEqual([{ kind: 'command', command: commands[0] }])
     expect(searchPalette(commands, [], 'unknown').rows).toEqual([])
+  })
+})
+
+describe('short queries and visible relevance', () => {
+  const source = [
+    { id: 'chat', label: 'Ask', group: 'Go to', synonyms: ['chat'] },
+    { id: 'settings', label: 'Settings', group: 'Go to', synonyms: ['preferences', 'prefs'] },
+    { id: 'sidebar', label: 'Hide sidebar', group: 'Go to', synonyms: ['View'] },
+    { id: 'login', label: 'Turn off open at login', group: 'Settings' },
+    { id: 'settings-dictation', label: 'Dictation', group: 'Settings', synonyms: ['Shortcut', 'Type with your voice', 'Custom words'] },
+    { id: 'settings-import', label: 'Import', group: 'Settings', synonyms: ['Granola', 'CSV', 'API key'] },
+    { id: 'theme-light', label: 'Light theme', group: 'Appearance', synonyms: ['theme', 'appearance', 'mode', 'light'] },
+    { id: 'theme-dark', label: 'Dark theme', group: 'Appearance', synonyms: ['theme', 'appearance', 'mode', 'dark'] },
+    { id: 'theme-system', label: 'Match my Mac', group: 'Appearance', synonyms: ['theme', 'appearance', 'mode', 'system'] },
+    { id: 'folder-archive', label: 'Archive', group: 'Folders' },
+  ]
+  const meeting = { meetingId: 'sample', title: 'Vector planning', confident: true }
+  it.each([
+    ['a', [4, 0, 0, 0, 0, 0, 0, 0, 0, 4], ['Ask', 'Archive']],
+    ['v', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], ['Vector planning']],
+    ['as', [4, 0, 0, 0, 0, 0, 0, 0, 0, 0], ['Ask']],
+    ['ask', [5, 0, 0, 0, 0, 0, 0, 0, 0, 0], ['Ask']],
+    ['dict', [0, 0, 0, 0, 4, 0, 0, 0, 0, 0], ['Dictation']],
+    ['set', [0, 4, 0, 2, 2, 2, 0, 0, 0, 0], ['Settings']],
+    ['granola', [0, 0, 0, 0, 0, 2, 0, 0, 0, 0], ['Import']],
+    ['csv', [0, 0, 0, 0, 0, 2, 0, 0, 0, 0], ['Import']],
+    ['hide', [0, 0, 4, 0, 0, 0, 0, 0, 0, 0], ['Hide sidebar']],
+    ['theme', [0, 0, 0, 0, 0, 0, 3, 3, 2, 0], ['Light theme', 'Dark theme']],
+    ['planning', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], ['Vector planning']],
+    ['what did we decide?', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], ['Ask Yogurt']],
+  ] as const)('scores, shows and selects obvious matches for %s', (query, scores, expected) => {
+    expect(source.map(command => scoreCommand(command, query))).toEqual(scores)
+    const palette = searchPalette(source, ['v', 'planning'].includes(query) ? [meeting] : [], query)
+    const labels = palette.rows.map(row => row.kind === 'command' ? row.command.label : row.kind === 'meeting' ? row.meeting.title : 'Ask Yogurt')
+    expect(labels).toEqual(expected)
+    expect(palette.active).toBe(0)
+    expect(labels[palette.active]).toBe(expected[0])
+  })
+
+  it('allows alias word starts from two characters and substrings from three, without a weak-result fallback', () => {
+    expect(scoreCommand(source[2], 'vi')).toBe(2)
+    expect(scoreCommand(source[4], 'vo')).toBe(2)
+    expect(scoreCommand(source[5], 'sv')).toBe(0)
+    expect(scoreCommand(source[5], 'ran')).toBe(1)
+    expect(searchPalette(source, [], 'ran').rows).toEqual([])
+    expect(searchPalette(source, [], 'vi').rows).toEqual([{ kind: 'command', command: source[2] }])
+    expect(scoreCommand(source[5], 'granola v')).toBe(0)
+  })
+
+  it('requires the first label word for one character and meaningful later words from two', () => {
+    expect(scoreCommand({ label: 'Review archive', group: '' }, 'a')).toBe(0)
+    expect(scoreCommand({ label: 'Review archive', group: '' }, 'ar')).toBe(3)
+    expect(scoreCommand({ label: 'At archive', group: '' }, 'a')).toBe(0)
+    expect(scoreCommand(source[0], 'as')).toBe(4)
+    expect(scoreCommand(source[3], 'open at login')).toBe(3)
+    expect(scoreCommand(source[3], 'at the')).toBe(0)
+  })
+
+  it.each('at a an and as by for in of off on or the to with'.split(' '))('does not score the joining word %s as a word start', word => {
+    for (const query of [word, word.slice(0, 2)]) {
+      for (const command of [
+        { label: `Review ${word} planning`, group: '' },
+        { label: `${word} planning`, group: '' },
+        { label: 'Review', group: '', synonyms: [`Planning ${word} review`] },
+      ]) expect(scoreCommand(command, query)).toBeLessThan(2)
+    }
+  })
+
+  it.each([
+    ['fr', 'Ouvrir au démarrage', 'au', 'dé'],
+    ['de', 'Öffnen beim Start mit Hinweis', 'mit', 'sta'],
+    ['es', 'Abrir con aviso', 'con', 'av'],
+    ['pt-BR', 'Abrir com aviso', 'com', 'av'],
+    ['hi', 'नोट के साथ समीक्षा', 'के', 'समी'],
+  ])('ignores joining words in the %s UI', (locale, label, joining, meaningful) => {
+    setLanguage(locale)
+    try {
+      expect(scoreCommand({ label, group: '' }, joining)).toBeLessThan(2)
+      expect(scoreCommand({ label, group: '' }, meaningful)).toBe(3)
+    } finally { setLanguage('en') }
+  })
+
+  it('does not treat English joining words as stop words in another language', () => {
+    setLanguage('fr')
+    try { expect(scoreCommand({ label: 'Couleur or', group: '' }, 'or')).toBe(3) }
+    finally { setLanguage('en') }
+  })
+
+  it.each(['a', 'as'])('keeps only title-word prefixes for short meeting query %s, before capping', query => {
+    const unrelated = Array.from({ length: 6 }, (_, i) => ({ meetingId: `body-${i}`, title: 'Launch review', confident: true }))
+    const title = { meetingId: 'title', title: 'Quarterly assessment' }
+    const joining = { meetingId: 'joining', title: 'Planning as agreed' }
+    const rows = searchPalette([], [...unrelated, title, joining], query).rows
+    expect(rows).toEqual([{ kind: 'meeting', meeting: title }, ...query === 'a' ? [{ kind: 'meeting', meeting: joining }] : []])
+    expect(searchPalette([], unrelated, 'ass').rows).toHaveLength(5)
+    expect(searchPalette([], [{ meetingId: 'article', title: 'A review' }], 'a').rows).toEqual([])
+  })
+
+  it('lets an exact folder, meeting or person beat an action prefix across groups', () => {
+    const actions = [{ id: 'action', label: 'Planning tools', group: 'Go to' }]
+    const folder = { id: 'folder', label: 'Planning', group: 'Folders' }
+    const exact = { meetingId: 'exact', title: 'Planning' }
+    const person = { person: { name: 'Planning', email: null }, start: 0, end: 8 }
+    expect(searchPalette([...actions, { ...folder, id: 'folder-plan' }], [], 'planning').rows[0]).toMatchObject({ command: { id: 'folder-plan' } })
+    expect(searchPalette(actions, [meeting, exact], 'planning').rows[0]).toEqual({ kind: 'meeting', meeting: exact })
+    expect(searchPalette(actions, [], 'planning', 'planning', [person]).rows[0]).toEqual({ kind: 'person', ...person })
+    const email = { ...person, person: { name: 'Sample person', email: 'planning@example.test' } }
+    expect(searchPalette([{ label: 'Schedule', group: 'Go to', synonyms: ['planning'] }], [], 'planning', 'planning', [email]).rows[0])
+      .toEqual({ kind: 'person', ...email })
   })
 })
 
@@ -181,7 +293,7 @@ describe('default selection settling', () => {
       'meeting', 'meeting', 'meeting', 'meeting', 'meeting',
     ])
     expect(searchPalette(actions, meetings, '', '', [], false, actions).rows.map(r => r.kind))
-      .toEqual(['command', 'command', 'command', 'meeting', 'meeting', 'meeting'])
+      .toEqual(['command', 'command', 'command', 'meeting', 'meeting'])
   })
 })
 

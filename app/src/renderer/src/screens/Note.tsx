@@ -1,23 +1,20 @@
-import { useSessionStart } from '../escriba/SessionStart'
-import { PreCallStatus } from '../escriba/PreCallStatus'
-import { StartRecording } from '../components/StartRecording'
 import { PreparedRecording, usePreCall } from '../components/PreparedRecording'
 import { InlineError, ReadError } from '../components/InlineError'
-import { TranscriptionControl, transcriptionNotice } from '../components/Transcription'
-import { incomingTranscriptOpen, transcriptionBusy } from '../../../shared/transcription'
-import { sessionTitleKind } from '../../../shared/sessionTitle'
+import { noteTranscriptNotice, TranscriptionControl } from '../components/Transcription'
+import { transcriptionBusy, type TranscriptionState } from '../../../shared/transcription'
 import { citationTargetIndex } from '../../../shared/citations'
+import { hasText, mdToDoc } from '../../../shared/markdown'
 import { NoteReadingPane } from '../components/NoteReadingPane'
 import type { LibrarySource } from '../../../shared/types'
 import { createPortal, flushSync } from 'react-dom'
 import { Loading } from '../components/Loading'
 import { LoadingContent } from '../components/LoadingContent'
-import { motion, useReducedMotion } from '../motion'
+import { motion, usePopoverPresence, useReducedMotion } from '../motion'
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useBoundaryTime } from '../dates'
 import { resumesNote } from '../../../shared/agendaNote'
-import { useScrollMemory } from '../useScrollMemory'
-import { Lock, RotateCcw, Trash2, X, FileText } from '../components/Icons'
+import { rememberScrollPositions, useScrollMemory } from '../useScrollMemory'
+import { RotateCcw, Trash2, X, FileText } from '../components/Icons'
 import { attendeeMembership } from '../../../shared/people'
 import type { MeetingView, NoteSaveResult, NoteSide, NoteView, SetupState } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
@@ -25,31 +22,31 @@ import { osWords } from '../keys'
 import { Modal, ModalClose } from '../components/Modal'
 import { NotesModelWait } from '../components/NotesModelWait'
 import { SummaryWaiting } from '../components/SummaryWaiting'
-import { Editor } from '../components/Editor'
+import { Editor, type EditorPageUndo } from '../components/Editor'
+import { connectPageUndo, PageUndo } from '../pageUndo'
 import { mergeNoteView } from '../noteMerge'
 import { Transcript } from '../components/Transcript'
 import { Ask } from '../components/Chat'
-import { RecorderContext } from '../recorder'
 import { MicFeedback } from '../components/MicToggle'
 import { useRecordingControls } from '../useRecordingControls'
-import { MedicalContext } from '../escriba/MedicalTools'
+import { RecorderContext } from '../recorder'
 import { ShareMenu } from '../components/ShareMenu'
 import { NoteMenu, summaryAction } from '../components/NoteMenu'
 import { DeleteNote } from '../components/DeleteNote'
 import { openAudioUpload } from '../components/AudioUpload'
 import { moveToTrash, toasts } from '../components/TrashToast'
-import { useSummaryPresentation } from '../summaryPresentation'
+import { summaryActivity, summaryActivityLabel, useSummaryPresentation } from '../summaryPresentation'
 import { useSmoothText } from '../useSmoothText'
 import { NoteAutosave, registerAutosave } from '../noteAutosave'
-import { SessionLink } from '../escriba/SessionDialog'
-import { OptimizeTitle } from '../escriba/OptimizeTitle'
 import { People } from '../components/People'
+import { SessionAccess, TitleAction, useMedicalNote } from '../escriba/MedicalNote'
 import { NoteDate } from '../components/NoteDate'
+import { StartRecording } from '../components/StartRecording'
 import { SpokenMenu } from '../components/SpokenMenu'
+import type { Spoken } from '../../../shared/spoken'
 import { RecordingHint } from '../components/RecordingHint'
 import { FolderChip, FolderPicker, type FolderSuggestion } from '../components/FolderPicker'
 import { FolderName } from '../components/FolderDialogs'
-import { StopIcon } from '../components/StopIcon'
 
 /** A revision is dirty until main acknowledges it; failed text also remains there across navigation/reload. */
 function useAutosave(id: string, side: NoteSide, text: string, saved?: NoteSaveResult) {
@@ -74,6 +71,8 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   folderSuggestion?: FolderSuggestion
   onResumeRequested?: () => void
 }) {
+  const pageUndo = useMemo(() => new PageUndo(), [id])
+  useEffect(() => connectPageUndo(pageUndo), [pageUndo])
   const [meetingReadFailed, setMeetingReadFailed] = useState(false)
   const [notesReadFailed, setNotesReadFailed] = useState(false)
   const retryMeeting = useRef<() => void>(() => {})
@@ -83,27 +82,24 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   useEffect(() => { if (m) onTitleChange({ id: m.id, title: m.title }) }, [m?.id, m?.title, onTitleChange])
   const [retryingStop, setRetryingStop] = useState(false)
   const [starting, setStarting] = useState(false)
-  const preCall = usePreCall(id)
+  const [resumeQueued, setResumeQueued] = useState(false)
+  const resuming = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const session = useContext(RecorderContext)
+  const medicalNote = useMedicalNote(id, m)
+  const { medical, receiving } = medicalNote
   const [pageActions, setPageActions] = useState<HTMLElement | null>(null)
-  useLayoutEffect(() => { setPageActions(document.getElementById('workspace-note-actions')) }, [])
+  useLayoutEffect(() => {
+    setPageActions(document.getElementById('workspace-note-actions'))
+  }, [])
+  const preCall = usePreCall(id)
   const [stopRequested, setFinishing] = useState(false)
-  const [previousStop, setPreviousStop] = useState(session?.stopped)
-  // A resume request can arrive in the same render as the toolbar Stop.
-  const stoppingNow = session?.stopped?.id === id && previousStop !== session.stopped
   const [startFailed, setStartFailed] = useState(false)
   const [resumeConfirm, setResumeConfirm] = useState(false)
   const [resumeFailed, setResumeFailed] = useState(false)
-  const [againConfirm, setAgainConfirm] = useState(false)
   const controls = useRecordingControls(id, m?.state === 'recording' && !stopRequested, !!m?.paused)
   const { pausing, pauseFailed } = controls
-  const beginSession = useSessionStart()
-  const medical = useContext(MedicalContext)
-  const [received, setReceived] = useState(false)
-  useEffect(() => {
-    if (!medical) return
-    void window.escriba.session.details(id).then(s => setReceived(s?.mine === false)).catch(() => {})
-  }, [id, !!medical])
   const [notes, setNotes] = useState<NoteView>()
   const [hasTranscript, setHasTranscript] = useState(false)
   const [setup, setSetup] = useState<SetupState>()
@@ -131,12 +127,20 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const [viewState, setView] = useState<'mine' | 'enhanced'>(() => readingViews.get(id)?.view ?? 'mine')
   const [finishRequested, requestFinish] = useState(false)
   const reducedMotion = useReducedMotion()
-  const summaryState = useSummaryPresentation(notes, reducedMotion)
   const waitingForTranscript = !!m?.transcriptionDeferred && !!m.transcriptionPending
   const manualSummary = !!m?.summaryManual && !m.transcriptionPending && (hasTranscript || !!notes?.mine.trim())
   const hasEnhanced = m?.id === id && m.state !== 'prepared' && m.state !== 'recording' && !!notes && (notes.status !== 'idle' || manualSummary)
-  const finishing = (stopRequested || stoppingNow) && !hasEnhanced
+  const finishing = stopRequested && !hasEnhanced
   const summaryPending = notes?.status === 'waiting' || notes?.status === 'writing'
+  /**
+   * after Stop, until the summary is queued: the transcript is finished and the speakers told apart (still busy). The
+   * page has already moved to Summary at Stop; only the words say so, in place.
+   */
+  const finishingTranscript = notes?.status === 'waiting' && notes.step === 'transcribing'
+  const activity = transcriptionBusy(m?.transcriptionState) ? 'transcribing' : summaryActivity(notes, setup)
+  const summaryLabel = summaryActivityLabel(activity)
+  const modelWaiting = activity === 'model-error' || activity === 'model-download' || activity === 'model-wait'
+  const summaryRunning = activity === 'summarizing'
   // Reduced motion selects Summary in the very render that first exposes its tab.
   const instantSummary = finishRequested && hasEnhanced && !waitingForTranscript && reducedMotion
   const view = instantSummary ? 'enhanced' : viewState
@@ -146,15 +150,11 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const [primaryState, setPrimary] = useState<'transcript' | 'notes'>(() => readingViews.get(id)?.primary ?? 'notes')
   // If recording removes the selected Summary tab, show Transcript in that same render.
   const primary = instantSummary ? 'notes' : view === 'enhanced' && !hasEnhanced ? 'transcript' : primaryState
-  const readingScroll = useScrollMemory<HTMLElement>(`note/${id}/${view}`, !!m && !!notes && primary === 'notes')
+  const readingScroll = useScrollMemory<HTMLDivElement>(`note/${id}/${view}`, !!m && !!notes && primary === 'notes')
   useEffect(() => { if (m && notes) readingViews.set(id, { primary, view }) }, [id, m, notes, primary, view])
   const [transcriptVisited, setTranscriptVisited] = useState(primary === 'transcript')
   useEffect(() => { if (primary === 'transcript') setTranscriptVisited(true) }, [primary])
   const [tabPointer, setTabPointer] = useState(false)
-  const panels = useRef<HTMLDivElement & { startViewTransition?: (update: () => void) => ViewTransition }>(null)
-  const panelTransition = useRef<ViewTransition | null>(null)
-  const tabRequest = useRef(0)
-  useEffect(() => () => { tabRequest.current++; panelTransition.current?.skipTransition() }, [id])
   const primaryTabs = useRef<HTMLDivElement>(null)
   const transcriptButton = useRef<HTMLButtonElement>(null)
   const notesButton = useRef<HTMLButtonElement>(null)
@@ -168,6 +168,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const [transcriptToolbar, setTranscriptToolbar] = useState<HTMLDivElement | null>(null)
   const readingArea = useRef<HTMLDivElement>(null)
   const [chatAnchor, setChatAnchor] = useState<HTMLDivElement | null>(null)
+  const [floating, setFloating] = useState<HTMLElement | null>(null)
   /** the notes as shown, for merging a new view from the app outside a state update */
   const current = useRef<NoteView | undefined>(undefined)
   const changeMine = useRef<(md: string) => void>(() => {})
@@ -190,15 +191,13 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     const next = await controls.togglePause()
     if (next) setM(next)
   }
-  const stopRecording = (pointer: boolean) => { session?.stop(id, pointer) }
-  // Only a Stop while this page is mounted should move it to the summary.
+  const stopRecording = (pointer: boolean) => {
+    session?.stop(id, pointer)
+  }
   useEffect(() => {
-    const stopped = session?.stopped
-    if (previousStop === stopped) return
-    setPreviousStop(stopped)
-    if (stopped?.id !== id) return
-    requestFinish(true); picked.current = true; setView('mine'); setFinishing(true); setTabPointer(stopped.pointer)
-  }, [id, session?.stopped, previousStop])
+    if (session?.stopped?.id !== id) return
+    requestFinish(true); picked.current = true; setView('mine'); setFinishing(true); setTabPointer(session.stopped.pointer)
+  }, [id, session?.stopped])
 
   useEffect(() => {
     let version = 0
@@ -217,9 +216,10 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
 
   useEffect(() => {
     requestFinish(false)
-    setTabPointer(false); setNotes(undefined); current.current = undefined; setView(readingViews.get(id)?.view ?? 'mine'); picked.current = readingViews.has(id); typing.current = false; setEditedHere(false); setRewriteOpen(false); setRenaming(false); setDeleting(false); setResumeConfirm(false); setResumeFailed(false); setAgainConfirm(false)
+    setTabPointer(false); setNotes(undefined); current.current = undefined; setView(readingViews.get(id)?.view ?? 'mine'); picked.current = readingViews.has(id); typing.current = false; setEditedHere(false); setRewriteOpen(false); setRenaming(false); setDeleting(false); setResumeConfirm(false); setResumeFailed(false)
     const show = (v: NoteView) => {
       const first = !current.current
+      if (v.replaced) pageUndo.invalidate(v.replaced.side)
       // what they typed here is newer than any copy from the app; notes written again for new people replace it unless edited (noteMerge.ts)
       const { view, keptEdits, resaveMine } = mergeNoteView(current.current, v)
       if (keptEdits) window.yogurt.notes.keptEdits(id)
@@ -237,7 +237,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     const off = window.yogurt.notes.onChange(v => { if (v.meetingId === id) { version++; setNotesReadFailed(false); show(v) } })
     const load = () => {
       const request = ++version
-      void window.yogurt.notes.get(id, 'open').then(v => { if (request === version) { setNotesReadFailed(false); show(v) } },
+      void medicalNote.open().then(v => { if (request === version) { setNotesReadFailed(false); show(v) } },
         () => { if (request === version) setNotesReadFailed(true) })
     }
     setNotesReadFailed(false); retryNotes.current = load; load()
@@ -249,15 +249,17 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     if (m?.state !== 'recording' && (m?.stopSavePending || m?.summaryManual || waitingForTranscript || notes?.status !== 'idle')) setFinishing(false)
   }, [m?.state, m?.stopSavePending, m?.summaryManual, waitingForTranscript, notes?.status])
   useEffect(() => {
-    if (!finishRequested || !hasEnhanced || waitingForTranscript || renaming) return
+    if (!finishRequested || !hasEnhanced || waitingForTranscript) return
     const enter = () => {
       pickTab('notes', 'enhanced', true)
-      summaryButton.current?.focus({ preventScroll: true })
+      // A delayed summary must leave an open menu or another control's focus alone.
+      const active = document.activeElement
+      if (active === document.body || active?.closest('#workspace-actions') || primaryTabs.current?.contains(active)) summaryButton.current?.focus({ preventScroll: true })
     }
     if (reducedMotion) { enter(); return }
     const timer = setTimeout(enter, motion.micro)
     return () => clearTimeout(timer)
-  }, [id, finishRequested, hasEnhanced, waitingForTranscript, reducedMotion, renaming])
+  }, [id, finishRequested, hasEnhanced, waitingForTranscript, reducedMotion])
   const mineSave = useAutosave(id, 'mine', notes?.mine ?? '', notes?.saves?.mine)
   changeMine.current = mineSave.change
   const enhancedSave = useAutosave(id, 'enhanced', notes?.enhanced ?? '', notes?.saves?.enhanced)
@@ -266,6 +268,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     const tabs = primaryTabs.current
     if (!tabs) return
     const position = () => {
+      tabs.style.setProperty('--note-tools-width', `${tabs.clientWidth}px`)
       const active = (primary === 'transcript' ? transcriptButton : view === 'enhanced' && summaryButton.current ? summaryButton : notesButton).current
       if (!active) return
       const tab = active.getBoundingClientRect(), row = tabs.getBoundingClientRect()
@@ -284,38 +287,68 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const resumeHandled = useRef(false)
   useEffect(() => {
     if (!onResumeRequested) { resumeHandled.current = false; return }
-    if (resumeHandled.current || !m || !notes || summarizing || starting || m.stopSavePending) return
+    if (resumeHandled.current || !m || !notes || starting || m.stopSavePending) return
     resumeHandled.current = true
     onResumeRequested()
     if (m.trashedAt == null && !m.stopSavePending && (m.state === 'stopped' || m.state === 'done')) void resumeRecording()
-  }, [onResumeRequested, m, notes, summarizing, starting])
+  }, [onResumeRequested, m, notes, starting])
+  useEffect(() => {
+    if (!resumeQueued || resuming.current || !m || m.state === 'recording' || transcriptionBusy(m.transcriptionState)) return
+    if (m.stopSavePending || m.trashedAt != null || !resumesNote(m)) {
+      setResumeQueued(false); setStarting(false); setResumeFailed(true); return
+    }
+    resuming.current = true
+    void medicalNote.resume().then(result => {
+      if (!mounted.current) return
+      if ('error' in result) setResumeFailed(true)
+      else { requestFinish(false); setEditedHere(false) }
+    }).catch(() => { if (mounted.current) setResumeFailed(true) }).finally(() => {
+      resuming.current = false
+      if (mounted.current) { setResumeQueued(false); setStarting(false) }
+    })
+  }, [id, resumeQueued, m])
 
   const [hasAudio,setHasAudio]=useState(false)
   useEffect(()=>{let active=true;const load=()=>void window.yogurt.audio.tracks(id).then(tracks=>{if(active)setHasAudio(!!tracks.length)});load();const off=window.yogurt.meetings.onChange(load);return()=>{active=false;off()}},[id])
   const openedTranscription=useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
     if (m?.id !== id) return
-    const stage = incomingTranscriptOpen(m.source) ? id + '/live' : waitingForTranscript || m.state === 'recording' ? id + '/' + m.state : id
+    const live = receiving || m.state === 'recording'
+    const stage = receiving ? id + '/live' : waitingForTranscript || live ? id + '/' + m.state : id
     if (openedTranscription.current === stage) return
     openedTranscription.current = stage
-    if (incomingTranscriptOpen(m.source) || waitingForTranscript || transcriptionBusy(m.transcriptionState) || (m.state === 'recording' && !readingViews.has(id))) setPrimary('transcript')
-  }, [m, id, waitingForTranscript])
+    if (receiving || waitingForTranscript || transcriptionBusy(m.transcriptionState) || live && !readingViews.has(id)) setPrimary('transcript')
+  }, [m, id, receiving, waitingForTranscript])
   const resumeUntil = Math.max(m?.eventEndedAt ?? 0, m?.endedAt == null ? 0 : m.endedAt + 10 * 60_000)
   const recent = useBoundaryTime(resumeUntil) < resumeUntil
-  const finished = !!m && !incomingTranscriptOpen(m.source) && (m.state === 'stopped' || m.state === 'done') && !finishing && !m.stopSavePending && m.trashedAt == null
-  const resumable = !received && finished && resumesNote(m) && !(m.transcriptionAgain && transcriptionBusy(m.transcriptionState))
   const stoppedHere = session?.stopped?.id === id
-  const stoppingHere = stoppedHere && (m?.state === 'recording' || finishing || m?.stopSavePending)
-  const headerResume = !session?.recording && !summaryPending && ((resumable && recent) || (stoppingHere && !received && m?.trashedAt == null))
+  const finished = !!m && !receiving && (m.state === 'stopped' || m.state === 'done' || stoppedHere) && m.trashedAt == null
+  const resumable = finished && !medicalNote.received && m?.source !== 'audio-file'
+  const headerResume = resumable && !session?.recording && (recent || stoppedHere && (m?.state === 'recording' || m?.stopSavePending))
+  const resumeBusy = starting || !!m?.stopSavePending
+  const recording = m?.state === 'recording'
+  const transcribing = transcriptionBusy(m?.transcriptionState)
+  const transcriptWorking = m?.trashedAt == null && !recording && (transcribing || finishingTranscript)
+  const processing: TranscriptionState | 'summarizing' | null = m?.trashedAt == null && (transcribing || finishingTranscript || finishing || stoppedHere && (recording || m?.stopSavePending) || summaryRunning)
+    ? transcribing ? m!.transcriptionState! : !finishingTranscript && !finishing && !recording && summaryRunning ? 'summarizing' : 'transcribing' : null
+  const summaryState = useSummaryPresentation(notes, reducedMotion, !!processing && processing !== 'summarizing')
+  const status = usePopoverPresence(processing, !reducedMotion, motion.surface)
+  const statusShown = useRef<boolean>(undefined), statusArrived = useRef(false)
+  if (m && notes) {
+    if (statusShown.current === false && processing) statusArrived.current = true
+    statusShown.current = !!processing
+  }
   const readFailed = meetingReadFailed || notesReadFailed
-  if (!m || !notes) return <><StartRecording newNote />{readFailed ? <ReadError testId="note-read-error" retry={retryRead} /> : <LoadingContent pending skeleton={<Loading layout="note" />} className="loading-note-frame" />}</>
-  const recording = m.state === 'recording'
+  if (!m || !notes) return readFailed ? <><StartRecording newNote /><ReadError testId="note-read-error" retry={retryRead} /></> : <LoadingContent pending skeleton={<Loading layout="note" />} className="loading-note-frame" />
   /** in the Trash: it can be read and restored, not recorded into */
   const trashed = m.trashedAt != null
-  const minutes = m.endedAt ? Math.max(1, Math.round((m.durationMs ?? (m.endedAt - m.startedAt)) / 60_000)) : null
   const shown = hasEnhanced ? view : 'mine'
 
   const pick = (v: 'mine' | 'enhanced') => { picked.current = true; setView(v); mineSave.flush(); enhancedSave.flush() }
+  const revealEditor = (side: 'mine' | 'enhanced') => {
+    rememberScrollPositions()
+    flushSync(() => { requestFinish(false); picked.current = true; setPrimary('notes'); setView(side); setTabPointer(false) })
+  }
   const pickPrimary = (next: 'transcript' | 'notes', pointer = false) => {
     setTabPointer(pointer)
     if (next === primaryState) return
@@ -325,22 +358,11 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   }
   const pickTab = (next: 'transcript' | 'notes', side?: 'mine' | 'enhanced', pointer = false) => {
     requestFinish(false)
-    const request = ++tabRequest.current
-    panelTransition.current?.skipTransition()
-    const update = () => {
-      if (request !== tabRequest.current) return
-      pickPrimary(next, pointer)
-      if (side) pick(side)
-    }
-    const root = panels.current
-    if ((next === primary && (!side || side === shown)) || !root?.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      update()
-      return
-    }
-    // Snapshot just the reading panels; the live editor, header and Ask keep their own state.
-    panelTransition.current = root.startViewTransition(() => flushSync(update))
-    void panelTransition.current.ready.catch(() => {}) // A newer click or navigation skips this snapshot.
+    rememberScrollPositions()
+    pickPrimary(next, pointer)
+    if (side) pick(side)
   }
+
   const primaryKey = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
     e.preventDefault()
@@ -358,36 +380,21 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     setStarting(true); setStartFailed(false)
     try {
       if (!await saveAll()) return
-      const result = await beginSession(null, undefined, undefined, id)
+      const result = await medicalNote.startPrepared()
       if (!result) return
       setStartFailed('error' in result)
-      if (!('error' in result)) { setPrimary('transcript'); setView('mine') }
+      if (!('error' in result)) { setPrimary(medicalNote.recordingTab); setView('mine') }
     } catch { setStartFailed(true) }
     finally { setStarting(false) }
   }
   const resumeRecording = async (confirmed = false) => {
-    if (starting || summarizing) return
+    if (resumeBusy) return
     if ((notes.edited || editedHere) && !confirmed) { setResumeConfirm(true); return }
     setResumeConfirm(false); setStarting(true); setResumeFailed(false)
     try {
-      if (!await saveAll()) return
-      const info = medical ? await window.escriba.session.details(id) : null
-      if (medical && (!info || !info.mine || info.live)) { setResumeFailed(true); return }
-      const choice = medical && info?.contacts.length ? await medical.choose(undefined, info.contacts) : null
-      if (choice === undefined) return
-      const result = await window.yogurt.meetings.resume(id)
-      if ('error' in result) setResumeFailed(true)
-      else {
-        if (choice?.when === 'live' && result.id === id && !result.alreadyRecording) {
-          try { await window.escriba.session.live(id, choice.recipients) }
-          catch { toasts.add({ title: 'No se pudo confirmar el envío en vivo. Revisá la sesión compartida.' }) }
-        }
-        requestFinish(false); setEditedHere(false)
-        // Al volver a grabar, Resumen deja de estar disponible. Conservá Mis notas si estaba abierta.
-        if (primary === 'notes' && shown === 'enhanced') setPrimary('transcript')
-      }
-    } catch { setResumeFailed(true) }
-    finally { setStarting(false) }
+      if (!await saveAll() || !await medicalNote.askResume()) { setStarting(false); return }
+      if (mounted.current) setResumeQueued(true)
+    } catch { setResumeFailed(true); setStarting(false) }
   }
   const saveStatus = mineSave.status === 'failed' || enhancedSave.status === 'failed' ? 'failed'
     : mineSave.status === 'saving' || enhancedSave.status === 'saving' ? 'saving' : 'saved'
@@ -397,18 +404,19 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     void window.yogurt.notes.writeAgain(id, note)
   }
   const hasSummary = !!notes.enhanced?.trim()
-  const transcribing=transcriptionBusy(m.transcriptionState)
-  const runTranscript=async(again=false,confirmed=false)=>{
-    setAgainConfirm(false)
-    if(!await saveAll())return
-    try{
-      if(again&&!confirmed&&medical&&(await window.escriba.session.details(id))?.textCorrected){setAgainConfirm(true);return}
-      const started=await window.yogurt.transcript.run(id,again);if(started)setPrimary('transcript')
-    }catch{toasts.add({title:t("Yogurt couldn't transcribe this file.")})}
+  const runTranscript=async(again=false,spoken?:Spoken)=>{
+    if(!await saveAll())return false
+    try {
+      const started=await window.yogurt.transcript.run(id,again,spoken)
+      if(started)setPrimary('transcript')
+      else if(spoken!==undefined)toasts.add({ type: 'error',title:t("Yogurt couldn't transcribe this file.")})
+      return started
+    } catch {toasts.add({ type: 'error',title:t("Yogurt couldn't transcribe this file.")});return false}
   }
-  const transcriptReason=recording||m.stopSavePending?t('Available after recording'):transcribing?t('Transcribing…'):summarizing?t('Summarizing…'):!hasAudio?t('Audio is unavailable.'):undefined
-  const generation = summaryAction({ hasSummary, hasContent: hasTranscript || (!medical && !!notes.mine.trim()), recording: recording || incomingTranscriptOpen(m.source), busy: summarizing, downloading: !!(setup?.notesDownloading || setup?.notesError), trashed })
-  if(generation&&transcribing)generation.reason=t('Transcribing…')
+  const transcriptReason=recording||m.stopSavePending?t('Available after recording'):transcribing||finishingTranscript?t('Transcribing…'):summarizing?summaryLabel ?? t('Transcribing…'):!hasAudio?t('Audio is unavailable.'):undefined
+  const generation = summaryAction({ hasSummary, hasContent: hasTranscript || !medical && !!notes.mine.trim(), recording: recording || receiving, busy: summarizing, downloading: !!(setup?.notesDownloading || setup?.notesError), trashed })
+  if (generation && modelWaiting) generation.reason = summaryLabel
+  if(generation&&(transcribing||finishingTranscript))generation.reason=t('Transcribing…')
   const requestRewrite = () => {
     if (!generation || generation.reason) return
     if (hasSummary) setRewriteOpen(true)
@@ -429,48 +437,39 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
           <ModalClose data-dialog-cancel data-testid="resume-cancel" className="workspace-button">{t('Cancel')}</ModalClose>
         </div>
       </Modal>}
-      {againConfirm && <Modal testId="transcribe-again-confirm" role="alertdialog" title="¿Transcribir de nuevo?"
-        description="Vas a perder lo que corregiste en esta transcripción."
-        onCancel={() => setAgainConfirm(false)}>
-        <div className="modal-actions">
-          <button data-testid="transcribe-again-yes" onClick={() => void runTranscript(true, true)} className="modal-button primary">{t('Transcribe again')}</button>
-          <ModalClose data-dialog-cancel data-testid="transcribe-again-cancel" className="workspace-button">{t('Cancel')}</ModalClose>
-        </div>
-      </Modal>}
-      {pageActions && createPortal(<div data-testid="note-topbar" className="note-header-actions no-drag">
-          <NoteMenu key={id} onDivide={medical && finished ? () => medical.open({ kind: 'division', id }) : undefined} recordingActions={recording && !finishing ? { paused: !!m.paused, busy: pausing, pause: () => { void togglePause() }, stop: stopRecording } : undefined} onResume={resumable && !headerResume && !session?.recording ? () => void resumeRecording() : undefined} resumeDisabled={starting || summaryPending}
-            transcription={{reason:transcriptReason,run:()=>void runTranscript(true)}} generation={generation} hasSummary={hasSummary} edited={notes.edited || editedHere} rewriteOpen={rewriteOpen} setRewriteOpen={setRewriteOpen}
+      {medicalNote.dialog}
+      {pageActions && createPortal(<div data-testid="note-topbar" className="note-header-actions">
+        {/* NotesSetup already reports model downloads and failures in the shared title bar. */}
+        {activity === 'model-wait' && !trashed && <span data-testid="note-summary-model-status" className="ghost-btn note-resume-action pointer-events-none">{summaryLabel}</span>}
+        {!modelWaiting && status.value && <TranscriptionControl
+          state={status.value === 'summarizing' ? undefined : status.value} summarizing={status.value === 'summarizing'}
+          arriving={statusArrived.current && !reducedMotion} leaving={!processing}
+          onStop={() => void (transcribing ? window.yogurt.transcript.stop(id) : window.yogurt.notes.stop(id)).catch(() => toasts.add({ type: 'error', title: t("Yogurt couldn't make that change. Try again.") }))} />}
+        <ShareMenu id={id} shown={shown} status={notes.status} summaryLabel={summaryLabel} hasEnhanced={hasSummary} hasNotes={!!notes.mine.trim()} hasTranscript={hasTranscript} trashed={trashed} beforeUse={saveAll} />
+          <NoteMenu key={id} onDivide={medical && finished && !recording && !finishing && !m.stopSavePending ? () => medical.open({ kind: 'division', id }) : undefined} recordingActions={recording && !stoppedHere && !session?.recording ? { paused: !!m.paused, busy: pausing, pause: () => { void togglePause() }, stop: stopRecording } : undefined} onResume={resumable && !headerResume && !m.stopSavePending ? () => void resumeRecording() : undefined} resumeDisabled={resumeBusy}
+            transcription={{reason:transcriptReason,run:()=>void medicalNote.transcribeAgain(() => void runTranscript(true))}} generation={generation} hasSummary={hasSummary} edited={notes.edited || editedHere} rewriteOpen={rewriteOpen} setRewriteOpen={setRewriteOpen}
             onWriteAgain={(note) => { if (!generation || generation.reason) return; pickPrimary('notes'); pick('enhanced'); void writeAgain(note) }} recording={recording} savePending={m.stopSavePending} trashed={trashed} onRename={() => setRenaming(true)} onDelete={() => { void saveAll().then((saved) => { if (!saved) return; if (trashed) setDeleting(true); else void moveToTrash(id, `/note/${id}`) }) }}
             folders={(close) => <FolderPicker testId="note-menu-folders" meetingId={id} onNew={() => { close(); setNamingFolder(true) }} />} />
       </div>, pageActions)}
-      {headerResume ? <StartRecording testId="note-resume" primaryBusy={starting || summarizing || !!stoppingHere} primaryLabel={starting ? t('Preparing…') : t('Resume recording')}
+      {headerResume ? <StartRecording testId="note-resume" primaryBusy={resumeBusy} primaryLabel={t('Resume recording')}
         primaryTitle={t('Resume recording in this note')} onPrimary={() => { void resumeRecording() }} />
         : m.state === 'prepared' && !trashed ? <PreparedRecording state={preCall} starting={starting} onStart={() => { void startPrepared() }}
-          onCancel={() => { void window.yogurt.preCall.cancel(id).then(() => toasts.add({ type: 'info', title: t('Recording won’t start automatically.'), data: { testId: 'pre-call-cancelled' } })).catch(() => setStartFailed(true)) }} />
+        onCancel={() => { void window.yogurt.preCall.cancel(id).then(() => toasts.add({ type: 'info', title: t('Recording won’t start automatically.'), data: { testId: 'pre-call-cancelled' } })).catch(() => toasts.add({ type: 'error', title: t("Yogurt couldn't make that change. Try again.") })) }} />
         : <StartRecording newNote />}
       <div data-testid="note-state" data-state={m.state} data-paused={!!m.paused} className="note-layout relative flex min-w-0 flex-1 flex-col" data-tab-pointer={tabPointer}>
+        <div ref={readingArea} className="note-reading-area">
         <header className="note-header note-page-width">
           <div className="medical-title-row">
-            <Title id={id} title={m.title} editing={renaming} onEdit={setRenaming} />
-            {medical?.license?.allowsUse && finished && !renaming && !m.transcriptionPending && (hasSummary || hasTranscript)
-              && !notes?.titlePending && sessionTitleKind(m) !== 'generated' && <OptimizeTitle key={id + '/' + m.title} id={id} title={m.title}
-                busy={summaryPending || starting || !!session?.recording} />}
+            <Title meeting={m} editing={renaming} onEdit={setRenaming} pageUndo={pageUndo} />
+            <TitleAction meeting={m} notes={notes} ready={finished && !renaming && !finishing && !m.stopSavePending && (hasSummary || hasTranscript)} busy={summaryPending || starting || !!session?.recording} />
           </div>
-          <div className="note-meta-row">
-            <div className="note-metadata" data-testid="note-metadata">
-              <NoteDate m={m} />
-              {medical ? !trashed && <SessionLink id={id} state={m.source === 'escriba-live' ? 'receiving' : m.state} /> : <People m={m} />}
-              <FolderChip meetingId={id} onNew={() => setNamingFolder(true)} suggestion={folderSuggestion} />
-            </div>
-            <div data-testid="note-bar" className="note-header-actions">
-              {finishing && <span data-testid="note-finishing" role="status" className="note-finishing">{t('Stopping…')}</span>}
-              {finished && summaryPending && <div className="note-resume-slot"><button data-testid="note-resume" aria-label={t('Stop summarizing')} title={t('Stop summarizing')} className="ghost-btn note-resume-action"
-                onClick={() => void window.yogurt.notes.stop(id).catch(console.error)}><StopIcon /><span>{t('Stop summarizing')}</span></button></div>}
-              {transcribing&&<TranscriptionControl state={m.transcriptionState!} onStop={()=>void window.yogurt.transcript.stop(id).catch(()=>toasts.add({title:t("Yogurt couldn't transcribe this file.")}))}/>}
-              <ShareMenu id={id} shown={shown} status={notes.status} hasEnhanced={notes.enhanced != null} beforeUse={saveAll} />
-            </div>
-          </div>
-          {m.state === 'prepared' && !trashed && preCall && <PreCallStatus state={preCall} />}
+        </header>
+        <div className="note-details note-page-width">
+          <dl className="note-properties" data-testid="note-metadata">
+            <div><dt>{t('Meeting')}</dt><dd><NoteDate m={m} /></dd></div>
+            {medical ? <SessionAccess meeting={m} /> : <div><dt>{t('People')}</dt><dd><People m={m} /></dd></div>}
+            <div><dt>{t('Folder')}</dt><dd><FolderChip meetingId={id} onNew={() => setNamingFolder(true)} suggestion={folderSuggestion} /></dd></div>
+          </dl>
             {trashed && (
               <div data-testid="note-trashed" role="status" className="mt-5 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card px-4 py-3 text-[13px] leading-relaxed">
                 <Trash2 size={16} aria-hidden="true" className="shrink-0 text-muted" />
@@ -479,54 +478,56 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
               </div>
             )}
 
+        </div>
+        <div className="note-tabs-header note-page-width">
           <div ref={primaryTabs} className="note-primary-tabs" data-summary-arriving={finishRequested && hasEnhanced && !reducedMotion}>
             <div role="tablist" aria-label={t('Meeting view')} className="contents">
             <button ref={transcriptButton} id="note-transcript-tab" data-testid="note-transcript-toggle" role="tab" aria-selected={primary === 'transcript'} aria-controls="note-transcript-panel"
+              aria-describedby={transcriptWorking ? 'note-transcript-phase' : undefined}
               tabIndex={primary === 'transcript' ? 0 : -1} onKeyDown={primaryKey} onClick={(e) => pickTab('transcript', undefined, e.detail > 0)}>
-              {t('Transcript')}
+              <span className="note-tab-label">{t('Transcript')}{transcriptWorking && <span className="note-tab-working-mark" aria-hidden="true" />}</span>
             </button>
             <button ref={notesButton} id="note-notes-tab" data-testid="note-notes-tab" role="tab" aria-selected={primary === 'notes' && shown === 'mine'} aria-controls="note-notes-panel"
               data-version={shown} tabIndex={primary === 'notes' && shown === 'mine' ? 0 : -1} onKeyDown={primaryKey}
               onClick={(e) => pickTab('notes', 'mine', e.detail > 0)}>
-              {t('My notes')}
+              <span className="note-tab-label">{t('My notes')}</span>
             </button>
             {hasEnhanced && <button ref={summaryButton} id="note-summary-tab" data-testid="note-summary-tab" role="tab" aria-selected={primary === 'notes' && shown === 'enhanced'} aria-controls="note-notes-panel"
-              aria-describedby={summaryPending ? 'note-summary-phase' : undefined}
+              aria-describedby={processing || modelWaiting ? 'note-summary-phase' : undefined}
               tabIndex={primary === 'notes' && shown === 'enhanced' ? 0 : -1} onKeyDown={primaryKey}
               onClick={(e) => pickTab('notes', 'enhanced', e.detail > 0)}>
-              {t('Summary')}{summaryPending && <span className="summary-writing-mark" aria-hidden="true" />}
+              <span className="note-tab-label">{t('Summary')}{processing === 'summarizing' && <span className="note-tab-working-mark" aria-hidden="true" />}</span>
             </button>}
             </div>
-            {hasEnhanced && summaryPending && <span id="note-summary-phase" hidden>{notes.status === 'waiting' ? t('Preparing…') : t('Writing the summary')}</span>}
-            {primary === 'transcript' && <div ref={setTranscriptToolbar} className="note-primary-tools" />}
+            {transcriptWorking && <span id="note-transcript-phase" hidden>{t('Transcribing…')}</span>}
+            {hasEnhanced && (processing || modelWaiting) && <span id="note-summary-phase" hidden>{modelWaiting || processing === 'summarizing' ? summaryLabel : t('Transcribing…')}</span>}
+            {primary === 'transcript' && <div className="note-primary-tools">{!trashed && <SpokenMenu id={id} recording={recording} transcribe={spoken => runTranscript(true,spoken)} />}<div ref={setTranscriptToolbar} className="note-transcript-tools" /></div>}
             <span data-testid="note-tab-indicator" className="note-tab-indicator" aria-hidden="true" />
           </div>
-        </header>
+        </div>
+        <div ref={readingScroll} className="note-page-scroll" data-testid="note-page-scroll">
         {readFailed && <InlineError testId="note-read-error" retry={retryRead} />}
-        <div ref={readingArea} className="note-reading-area">
-          <div ref={panels} className="note-panels">
-          <NoteReadingPane active={primary === 'notes'} summary={shown === 'enhanced'} generating={shown === 'enhanced' && ['waiting', 'rewriting', 'handoff', 'reset', 'streaming'].includes(summaryState)} resetting={shown === 'enhanced' && summaryState === 'reset'} writing={shown === 'enhanced' && summaryState === 'streaming'} scroll={readingScroll}>
-                {shown === 'mine' ? <Editor
-                  focus={primary === 'notes' && at?.ms === null ? at : undefined} testId="note-mine" label={t('My notes')} className="min-h-[40vh]" markdown={notes.mine} placeholder={t('You can add notes here to guide the summary.')}
+          <div className="note-panels">
+          <NoteReadingPane active={primary === 'notes'} summary={shown === 'enhanced'} generating={shown === 'enhanced' && ['waiting', 'rewriting', 'handoff', 'reset', 'streaming'].includes(summaryState)} resetting={shown === 'enhanced' && summaryState === 'reset'} writing={shown === 'enhanced' && summaryState === 'streaming'} scroll={readingScroll} floating={floating}>
+                {/* Keep each editor's native history when switching reading tabs. */}
+                <div className="contents" hidden={shown !== 'mine'}><Editor
+                  pageUndo={{ history: pageUndo, field: 'mine', reveal: () => revealEditor('mine') }}
+                  focus={primary === 'notes' && shown === 'mine' && at?.ms === null ? at : undefined} testId="note-mine" label={t('My notes')} className="min-h-[40vh]" markdown={notes.mine} placeholder={t('Add notes to guide the summary')}
                   onChange={(md) => { typing.current = true; const next = { ...current.current!, mine: md }; current.current = next; setNotes(next); mineSave.change(md) }}
                   onBlur={() => { typing.current = false; mineSave.flush() }}
-                /> : manualSummary && notes.status === 'idle' ? <ManualSummary disabled={!generation || !!generation.reason} onGenerate={requestRewrite} /> : <Enhanced key={id} presentation={summaryState} focus={primary === 'notes' && at?.ms === null ? at : undefined} notes={notes} disabled={starting} onChange={(md) => { setEditedHere(true); const next = { ...current.current!, enhanced: md }; current.current = next; setNotes(next); enhancedSave.change(md) }} onBlur={enhancedSave.flush} onRetry={requestRewrite} />}
+                /></div>
+                <div className="contents" hidden={shown !== 'enhanced'}>{manualSummary && notes.status === 'idle' ? <ManualSummary disabled={!generation || !!generation.reason} onGenerate={requestRewrite} /> : <Enhanced key={id} pageUndo={{ history: pageUndo, field: 'enhanced', reveal: () => revealEditor('enhanced') }} presentation={summaryState} activity={activity} setup={setup} focus={primary === 'notes' && shown === 'enhanced' && at?.ms === null ? at : undefined} notes={notes} disabled={starting} onChange={(md) => { setEditedHere(true); const next = { ...current.current!, enhanced: md }; current.current = next; setNotes(next); enhancedSave.change(md) }} onBlur={enhancedSave.flush} onRetry={requestRewrite} />}</div>
           </NoteReadingPane>
           {(primary === 'transcript' || transcriptVisited) && <section hidden={primary !== 'transcript'} id="note-transcript-panel" role="tabpanel" aria-labelledby="note-transcript-tab" className="note-content note-transcript-pane">
-            <Transcript notice={recording && waitingForTranscript ? { kind: m.transcriptionState === 'manual' ? 'manual-call' : 'after-call' } :
-              hasAudio && (m.transcriptionPending || !hasTranscript) || m.transcriptionState === 'waiting-model' || m.transcriptionState === 'waiting-recording'
-                ? transcriptionNotice(m.transcriptionState, () => void runTranscript(), recording || !!m.stopSavePending)
-                : !hasAudio && m.transcriptionState === 'error'
-                  ? { kind: 'upload', run: () => void openAudioUpload() }
-                  : undefined
-            } id={id} processing={transcribing} replacing={!!m.transcriptionAgain} receiving={incomingTranscriptOpen(m.source)} recording={recording || incomingTranscriptOpen(m.source)} active={primary === 'transcript'} inline toolbar={transcriptToolbar} focus={at?.ms != null ? { ...at, ms: at.ms } : undefined} />
+            <Transcript notice={noteTranscriptNotice(m, { recording, hasAudio, hasTranscript, run: () => void runTranscript(), upload: () => void openAudioUpload() })} id={id} processing={transcribing || finishingTranscript} replacing={!!m.transcriptionAgain} receiving={receiving} recording={recording || receiving} active={primary === 'transcript'} inline scroll={readingScroll} floating={floating} toolbar={transcriptToolbar} focus={at?.ms != null ? { ...at, ms: at.ms } : undefined} />
           </section>}
           </div>
         </div>
-        <footer className="note-footer">
+        </div>
+        <footer ref={setFloating} className="note-footer">
             {m.stopSavePending && (
               <InlineError testId="note-stop-unsaved" className="mt-5">
-                <span>{t("Recording stopped. Yogurt couldn't save when it ended. Keep Yogurt open and try again.")}</span>
+                <span>{t("Recording stopped. Yogurt couldn't save when it ended. Keep Yogurt open.")}</span>
                 <button data-testid="note-stop-retry" disabled={retryingStop} className="workspace-button" onClick={() => {
                   setRetryingStop(true)
                   void window.yogurt.meetings.retryStopSave(id).then((saved) => {
@@ -543,38 +544,27 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
               </div>
               <button type="button" className="ghost-btn workspace-icon shrink-0" aria-label={t('Close')} title={t('Close')} onClick={() => {
                 void window.yogurt.notes.dismissPeopleChange(id, attendeeMembership(m.attendees)).catch(() => {
-                  toasts.add({ title: t("Yogurt couldn't make that change. Try again.") })
+                  toasts.add({ type: 'error', title: t("Yogurt couldn't make that change. Try again.") })
                 })
               }}><X size={14} aria-hidden="true" /></button>
             </div>
           )}
           {saveStatus === 'failed' && (
             <InlineError testId="note-save-status" className="pointer-events-auto mx-auto mt-3 w-fit max-w-[calc(100%-32px)]">
-              <span data-testid="note-save-warning">{mineSave.reason === 'too-long' || enhancedSave.reason === 'too-long' ? t('This note is too long to save. Shorten it and try again.') : t("Couldn't save your changes")}</span>
+              <span data-testid="note-save-warning">{mineSave.reason === 'too-long' || enhancedSave.reason === 'too-long' ? t('This note is too long to save. Shorten it.') : t("Couldn't save your changes")}</span>
               <button data-testid="note-save-retry" className="workspace-button" onClick={() => { void saveAll() }}>{t('Try again')}</button>
             </InlineError>
           )}
-          {startFailed && <p role="alert" className="pointer-events-auto mx-auto mt-3 w-fit text-[13px] text-danger">{t("Yogurt couldn't start the notes. Try again in a moment.")}</p>}
-          {resumeFailed && <p data-testid="note-resume-failed" role="alert" className="pointer-events-auto mx-auto mt-3 w-fit max-w-[calc(100%-32px)] text-[13px] text-danger">{t("Couldn't resume recording. Your existing note and audio are kept. Try again.")}</p>}
-          {pauseFailed && recording && <p role="alert" className="pointer-events-auto mx-auto mt-3 w-fit text-[13px] text-danger">{pauseFailed === 'pause' ? t("Couldn't pause the recording. Try again.") : t("Couldn't resume the recording. Try again.")}</p>}
+          {saveStatus !== 'failed' && <p data-testid="note-save-status" data-state={saveStatus} role="status" className="sr-only">
+            {saveStatus === 'saving' ? t('Saving…') : osWords({ mac: t('Saved on this Mac'), other: t('Saved on this computer') })}
+          </p>}
+          {startFailed && <p role="alert" className="pointer-events-auto mx-auto mt-3 w-fit text-[13px] text-danger">{t("Yogurt couldn't start the notes.")}</p>}
+          {resumeFailed && <p data-testid="note-resume-failed" role="alert" className="pointer-events-auto mx-auto mt-3 w-fit max-w-[calc(100%-32px)] text-[13px] text-danger">{t("Couldn't resume recording. Your existing note and audio are kept.")}</p>}
+          {pauseFailed && recording && <p role="alert" className="pointer-events-auto mx-auto mt-3 w-fit text-[13px] text-danger">{pauseFailed === 'pause' ? t("Couldn't pause the recording.") : t("Couldn't resume the recording.")}</p>}
           {recording && recorder?.meetingId === id && <MicFeedback state={recorder.micState} paused={!!m.paused} />}
           {!recording && recorder?.meetingId === id && recorder.micState === 'unconfirmed' && <MicFeedback state="unconfirmed" />}
           {recording && hint && <RecordingHint hint={hint} />}
-          <div className="note-footer-bar">
-          <div className="note-status pointer-events-auto flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-            {(recording || m.state === 'prepared') && <><SpokenMenu /><span aria-hidden="true">·</span></>}
-            {saveStatus !== 'failed' && <>
-              <p data-testid="note-save-status" data-state={saveStatus} role="status" className="flex items-center gap-1.5">
-                <Lock size={10} aria-hidden="true" />
-                <span>{saveStatus === 'saving' ? t('Saving…') : osWords({ mac: t('Saved on this Mac'), other: t('Saved on this computer') })}</span>
-              </p>
-              <span aria-hidden="true">·</span>
-            </>}
-            {minutes != null && <><span data-testid="note-duration">{t('{count} min', { count: minutes })}</span><span aria-hidden="true">·</span></>}
-            {t('Yogurt can make mistakes.')}
-          </div>
-          <Ask id={id} recording={recording} anchor={chatAnchor} onSource={onSource} />
-          </div>
+          {createPortal(<div className="note-floating-ask"><Ask id={id} recording={recording} anchor={chatAnchor} onSource={onSource} /></div>, document.body)}
         </footer>
       </div>
       {deleting && <DeleteNote id={id} title={m.title} onDone={() => setDeleting(false)} />}
@@ -584,30 +574,62 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
 }
 
 /** The note's title: click it to rename; Return or clicking away saves, Escape keeps the old one */
-function Title({ id, title, editing, onEdit }: { id: string; title: string; editing: boolean; onEdit: (on: boolean) => void }) {
-  // An automatic title can arrive with the input open. Only text the person
-  // actually typed should win over the new value on blur.
-  const [draft, setDraft] = useState<string>()
+export function Title({ meeting, editing, onEdit, pageUndo }: { meeting: Pick<MeetingView, 'id' | 'title'>; editing: boolean; onEdit: (on: boolean) => void; pageUndo: PageUndo }) {
+  const { id, title } = meeting
+  const [draft, setDraft] = useState(title)
+  const input = useRef<HTMLInputElement>(null), last = useRef(title), saved = useRef(title), group = useRef(0)
+  const acknowledged = useRef(title), writes = useRef(new Set<string>()), request = useRef(0)
   const cancelled = useRef(false)
+  useLayoutEffect(() => {
+    acknowledged.current = title
+    // Un título automático puede llegar con el campo abierto: gana lo que la persona ya escribió.
+    if (editing && draft !== saved.current && title !== saved.current) { writes.current.clear(); saved.current = title; return }
+    // An older rename acknowledgement must not replace a newer undo or unsaved typing.
+    if (title === saved.current) { writes.current.clear(); return }
+    if (writes.current.delete(title)) return
+    writes.current.clear(); pageUndo.invalidate('title'); saved.current = title; last.current = title; setDraft(title)
+  }, [meeting, pageUndo])
+  useLayoutEffect(() => { if (editing) { cancelled.current = false; input.current?.focus(); input.current?.select() } }, [editing])
+  const save = (value: string) => {
+    const title = value.replace(/\s+/g, ' ').trim().slice(0, 200)
+    if (!title || title === saved.current) return
+    saved.current = title
+    writes.current.add(saved.current)
+    const revision = ++request.current
+    void window.yogurt.meetings.rename(id, value).catch(() => {
+      if (request.current !== revision) return
+      writes.current.clear(); saved.current = acknowledged.current
+      toasts.add({ type: 'error', title: t("Yogurt couldn't make that change. Try again.") })
+    })
+  }
+  useEffect(() => pageUndo.register('title', {
+    read: () => input.current?.value ?? '',
+    focus: () => flushSync(() => onEdit(true)),
+    run: direction => {
+      const changed = document.execCommand(direction)
+      if (changed && input.current) { save(input.current.value); input.current.select(); input.current.scrollIntoView({ block: 'nearest' }) }
+      return changed
+    },
+  }), [id, pageUndo, onEdit])
   const cls = 'note-title-type w-full font-sans'
-  if (!editing) {
-    return (
-      <h1 data-testid="note-title" className={cls}>
-        <button onClick={() => onEdit(true)} title={t('Rename')} className="note-title-btn -mx-1 rounded-lg px-1 text-start">{title}</button>
-      </h1>
-    )
-  }
   const done = () => {
-    onEdit(false)
-    if (!cancelled.current && draft?.trim() && draft.trim() !== title) void window.yogurt.meetings.rename(id, draft).catch(() => toasts.add({ title: 'No se pudo guardar el título. Revisá si hay un cambio pendiente.' }))
-    cancelled.current = false
-    setDraft(undefined)
+    onEdit(false); group.current++
+    if (!cancelled.current && draft.trim()) save(draft)
+    else { pageUndo.invalidate('title'); last.current = saved.current; setDraft(saved.current) }
   }
+  // Hiding the input preserves its native undo history after the title is saved.
   return (
-    <input data-testid="note-title-input" aria-label={t('Title')} autoFocus value={draft ?? title} maxLength={200}
-      onFocus={(e) => e.currentTarget.select()} onChange={(e) => setDraft(e.target.value)} onBlur={done}
+    <><h1 hidden={editing} data-testid="note-title" className={cls}>
+      <button onClick={() => onEdit(true)} title={t('Rename')} className="note-title-btn -mx-1 rounded-lg px-1 text-start">{title}</button>
+    </h1>
+    <input ref={input} hidden={!editing} data-testid="note-title-input" aria-label={t('Title')} value={draft} maxLength={200}
+      onFocus={(e) => e.currentTarget.select()} onChange={(e) => {
+        const value = e.target.value, type = (e.nativeEvent as InputEvent).inputType
+        pageUndo.change('title', last.current, value, group.current, type === 'historyUndo' ? 'undo' : type === 'historyRedo' ? 'redo' : undefined)
+        last.current = value; setDraft(value)
+      }} onBlur={done}
       onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') { cancelled.current = true; e.currentTarget.blur() } }}
-      className={`${cls} -mx-1 rounded-lg bg-transparent px-1 outline-none ring-1 ring-line focus-visible:ring-accent`} />
+      className={`${cls} -mx-1 rounded-lg bg-transparent px-1 outline-none ring-1 ring-line focus-visible:ring-accent`} /></>
   )
 }
 
@@ -624,7 +646,7 @@ export function ManualSummary({ disabled, onGenerate }: { disabled: boolean; onG
   </div>
 }
 
-function Enhanced({ notes, presentation, disabled, onChange, onBlur, onRetry, focus }: { presentation: ReturnType<typeof useSummaryPresentation>; focus?: { match?: string; seq: number }; notes: NoteView; disabled?: boolean; onChange: (md: string) => void; onBlur: () => void; onRetry: () => void }) {
+export function Enhanced({ notes, presentation, activity = summaryActivity(notes), setup, disabled, onChange, onBlur, onRetry, focus, pageUndo }: { pageUndo: EditorPageUndo; presentation: ReturnType<typeof useSummaryPresentation>; activity?: ReturnType<typeof summaryActivity>; setup?: SetupState; focus?: { match?: string; seq: number }; notes: NoteView; disabled?: boolean; onChange: (md: string) => void; onBlur: () => void; onRetry: () => void }) {
   const { status } = notes
   const handoff = presentation === 'handoff' || presentation === 'reset'
   const writing = presentation === 'waiting' || presentation === 'streaming' || handoff
@@ -632,13 +654,18 @@ function Enhanced({ notes, presentation, disabled, onChange, onBlur, onRetry, fo
   const surface = useRef<HTMLDivElement>(null), height = useRef(0)
   const previous = useRef(presentation)
   useLayoutEffect(() => {
-    const pane = surface.current?.closest<HTMLElement>('.note-notes-pane')
+    const pane = surface.current?.closest<HTMLElement>('.note-page-scroll')
     if (status === 'failed' && previous.current === 'streaming' && pane) pane.scrollTop = 0
     previous.current = presentation
   }, [presentation, status])
   useLayoutEffect(() => { if (!handoff) height.current = surface.current?.offsetHeight ?? 0 }, [handoff, rewriting, notes.enhanced])
   // Warm the normal unroll and ink during the fade, so the first words are ready at the handoff.
   const draft = useSmoothText(writing ? notes.draft : '', writing, { minCommitMs: 32 })
+  const started = useRef(false)
+  // The retained smoother can still be empty or a bare Markdown marker when the first chunk arrives.
+  if (presentation !== 'streaming') started.current = false
+  else if (!started.current) started.current = hasText(mdToDoc(draft, { streaming: true, tables: true }))
+  if (presentation === 'transcribing') return <SummaryWaiting transcribing />
   if (presentation === 'failed') {
     return (
       <InlineError testId="note-enhanced-failed">
@@ -647,34 +674,35 @@ function Enhanced({ notes, presentation, disabled, onChange, onBlur, onRetry, fo
       </InlineError>
     )
   }
-  if (presentation === 'stopped') return <div className="summary-stopped">
-    <p role="status">{t('Summary stopped.')}</p>
-    <button type="button" onClick={onRetry} className="summary-generate flex items-center gap-2.5 rounded-xl px-3 py-2 text-start text-sm whitespace-nowrap text-ink hover:bg-[var(--line)] focus-visible:bg-[var(--line)]">{t('Generate summary')}</button>
+  if (presentation === 'stopped') return <div className="note-empty empty-state" data-testid="note-enhanced-stopped">
+    <div className="empty-state-content">
+      <div className="empty-tile"><FileText size={28} aria-hidden="true" /></div>
+      <div className="transcript-empty-notice">
+        <p>{t('No summary yet.')}</p>
+        <button type="button" onClick={onRetry} className="summary-generate workspace-button">{t('Generate summary')}</button>
+      </div>
+    </div>
   </div>
   if (presentation === 'empty') return <p data-testid="note-enhanced-empty" className="text-[15px] text-muted">{t('There is no transcript or typed note to summarize.')}</p>
-  if (presentation === 'waiting') {
-    return (
-      <NotesModelWait downloading={(percent) => (
-        <p data-testid="note-enhanced-model-download" role="status" className="text-[15px] text-muted">{t("Your summary is waiting for Yogurt's AI to download.")} {percent && <span className="whitespace-nowrap">{percent}</span>}</p>
-      )}>
-        <SummaryWaiting part={status === 'writing' ? notes.part : undefined} />
-      </NotesModelWait>
-    )
-  }
+  const modelWait = (activity === 'model-error' || activity === 'model-download' || activity === 'model-wait') && <NotesModelWait setup={setup ?? null} label={summaryActivityLabel(activity)} downloading={percent => (
+    <p data-testid="note-enhanced-model-download" role="status" className="text-[15px] text-muted">{summaryActivityLabel(activity)}{percent && <span className="whitespace-nowrap"> · {percent}</span>}</p>
+  )}><p role="status" className="text-[15px] text-muted">{summaryActivityLabel(activity)}</p></NotesModelWait>
+  if (modelWait && !notes.enhanced) return modelWait
+  if (presentation === 'waiting' || presentation === 'streaming' && !started.current) return <SummaryWaiting part={status === 'writing' ? notes.part : undefined} />
   return (
     <div data-testid="note-enhanced" data-status={status} className={presentation === 'streaming' ? 'streaming' : ''}>
       {status === 'failed' && <InlineError testId="note-enhanced-rewrite-failed" className="mb-6">
         <span>{t("Yogurt couldn't regenerate the summary, so your previous version is still shown.")}</span>
         <button onClick={onRetry} className="workspace-button">{t('Try again')}</button>
       </InlineError>}
-      {rewriting && <SummaryWaiting outline={false} part={status === 'writing' ? notes.part : undefined} />}
+      {rewriting && (modelWait || <SummaryWaiting outline={false} part={status === 'writing' ? notes.part : undefined} />)}
       <div ref={surface} className="summary-rewrite" data-rewriting={rewriting} data-handoff={handoff} data-resetting={presentation === 'reset'} style={handoff ? { minHeight: height.current } : undefined}>
         <div className="summary-result">
-          <Editor focus={focus} testId="note-enhanced-editor" label={t('Summary')} className="enhanced" markdown={handoff ? notes.enhanced ?? '' : writing ? draft : notes.enhanced ?? ''} streaming={writing && !handoff} editable={!writing && !rewriting && !disabled} onChange={onChange} onBlur={onBlur} />
+          <Editor pageUndo={pageUndo} focus={focus} testId="note-enhanced-editor" label={t('Summary')} className="enhanced" markdown={handoff ? notes.enhanced ?? '' : writing ? draft : notes.enhanced ?? ''} streaming={writing && !handoff} editable={!writing && !rewriting && !disabled} onChange={onChange} onBlur={onBlur} />
         </div>
       </div>
       {/* the caret dot and the Summarizing pill show progress; a visible label here would ride the end of the text up and down */}
-      {writing && <p className="sr-only" aria-live="polite">{t('Generating notes…')}</p>}
+      {writing && <p className="sr-only" aria-live="polite">{summaryActivityLabel('summarizing')}</p>}
     </div>
   )
 }

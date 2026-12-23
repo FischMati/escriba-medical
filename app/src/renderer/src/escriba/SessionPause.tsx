@@ -14,6 +14,16 @@ export function pauseLength(ms: number) {
   return hours + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '')
 }
 
+/** Una pausa larga empieza otra intervención, aunque siga hablando la misma persona. */
+export function splitAtPauses<L extends { startMs: number }>(turns: L[][], pauses: ReadonlyMap<number, unknown>): L[][] {
+  if (!pauses.size) return turns
+  return turns.flatMap(turn => turn.reduce<L[][]>((out, line) => {
+    if (!out.length || pauses.has(line.startMs)) out.push([line])
+    else out[out.length - 1].push(line)
+    return out
+  }, []))
+}
+
 export function useSessionPauses(id: string, ready: boolean, count: number) {
   const medical = !!useContext(MedicalContext)
   const [pauses, setPauses] = useState<Map<number, Pause>>(new Map())

@@ -24,10 +24,16 @@ it('keeps a flat face on bordered controls, including selected, paused and proce
 })
 
 it('uses one saturated fill and white ink for controls while standalone accents follow the theme', () => {
-  const values = (token: string) => [...styles.matchAll(new RegExp('(?:^|[;{\\s])' + token + ':\\s*([^;]+);', 'g'))].map(match => match[1])
+  const values = (token: string, source = styles) => [...source.matchAll(new RegExp('(?:^|[;{\\s])' + token + ':\\s*([^;]+);', 'g'))].map(match => match[1])
   expect(values('--primary')).toEqual(['#6F00FF'])
   expect(values('--primary-ink')).toEqual(['#FFFFFF'])
-  expect(values('--accent')).toEqual(['#6F00FF', '#B780FF'])
+  expect(values('--accent')).toEqual(['#6F00FF', '#B780FF', 'var(--ink)'])
+  const palette = styles.split('\n.menu-entry.search-panel {')[1]?.split('}')[0]
+  expect(palette).toBeDefined()
+  expect(values('--accent', palette)).toEqual(['var(--ink)'])
+  expect(values('--accent-soft', palette)).toEqual(['var(--control)'])
+  expect(values('--focus', palette)).toEqual(['var(--ink)'])
+  expect(values('--selected', palette)).toEqual(['var(--control-hover)'])
   // The recording pill is dark in both themes, so its accent never follows the light theme's deep purple.
   expect(values('--pill-accent')).toEqual(['#B780FF'])
 })

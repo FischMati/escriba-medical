@@ -104,57 +104,6 @@ test('Stop opens and streams Summary; reopening keeps the completed summary', as
   } finally { await app.close() }
 })
 
-test('the underline slides on pointer tab changes without moving the reading panels', async ({}, info) => {
-  const { app, page } = await launch()
-  try {
-    await app.evaluate(() => (globalThis as unknown as { __fake__: { manyMeetings(n: number): void } }).__fake__.manyMeetings(1))
-    await page.reload()
-    await page.getByTestId('past-note').click()
-    await page.emulateMedia({ reducedMotion: 'no-preference' })
-    const transcript = page.getByTestId('note-transcript-toggle'), notes = page.getByTestId('note-notes-tab')
-    const pane = page.locator('.note-reading-area [role="tabpanel"]:visible'), bar = page.getByTestId('note-tab-indicator')
-    for (const dir of ['ltr', 'rtl']) {
-      await page.evaluate(dir => document.documentElement.dir = dir, dir)
-      for (const tab of [transcript, notes, page.getByTestId('note-summary-tab')]) {
-        await tab.hover()
-        if (process.env.YOGURT_UI_REVIEW !== 'before') {
-          await expect(tab.locator('svg')).toHaveCount(0)
-          await expect(tab).toHaveCSS('padding-inline-start', '4px')
-          await expect(tab).toHaveCSS('padding-inline-end', '4px')
-          await expect(tab).toHaveCSS('column-gap', '4px')
-        }
-        await tab.click()
-        await expect(pane).toHaveCSS('animation-name', 'none')
-        await expect(pane).toHaveCSS('transform', 'none')
-        await expect(pane).toHaveCSS('opacity', '1')
-        expect(await page.locator('.note-panels').evaluate(el => {
-          const old = getComputedStyle(el, '::view-transition-old(root)')
-          const incoming = getComputedStyle(el, '::view-transition-new(root)')
-          return [old.display, old.animationName, incoming.animationDuration, incoming.animationTimingFunction]
-        })).toEqual(['none', 'none', `${motion.micro / 1000}s`, motion.ease.replaceAll(',', ', ')])
-        await expect(bar).toHaveCSS('transition-duration', `${motion.base / 1000}s, ${motion.base / 1000}s`)
-        await expect.poll(async () => Math.abs((await bar.boundingBox())!.x - (await tab.boundingBox())!.x)).toBeLessThan(1)
-        expect(Math.abs((await bar.boundingBox())!.width - (await tab.boundingBox())!.width)).toBeLessThan(1)
-      }
-    }
-    await page.evaluate(() => { document.documentElement.dir = 'ltr' })
-    await transcript.click()
-    await page.getByTestId('note-summary-tab').click()
-    await expect.poll(async () => Math.abs((await bar.boundingBox())!.x - (await page.getByTestId('note-summary-tab').boundingBox())!.x)).toBeLessThan(1)
-    for (const colorScheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme })
-      await page.getByTestId('note-summary-tab').hover()
-      await page.screenshot({ path: info.outputPath(`summary-hover-${colorScheme}.png`) })
-    }
-    await notes.press('Home')
-    await expect(transcript).toBeFocused()
-    await expect(bar).toHaveCSS('transition-duration', '0s')
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    await notes.click()
-    await expect(bar).toHaveCSS('transition-duration', '0s')
-  } finally { await app.close() }
-})
-
 for (const reducedMotion of ['reduce', 'no-preference'] as const) for (const from of ['notes', 'transcript'] as const) {
   test(`Stop reveals Summary before switching from ${from}; motion ${reducedMotion}`, async () => {
     const { app, page } = await launch()

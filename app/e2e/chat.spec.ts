@@ -75,10 +75,10 @@ test('Ask opens one contained panel, keeps the note usable, and restores focus w
     const reading = (await page.locator('.note-reading-area').boundingBox())!, panelBox = (await panel.boundingBox())!
     const composer = (await panel.locator('.chat-composer').boundingBox())!
     expect(await page.getByTestId('note-title').boundingBox()).toEqual(closed)
-    expect(reading.y + reading.height - panelBox.y - panelBox.height).toBeCloseTo(12, 1)
+    expect(reading.y + reading.height - panelBox.y - panelBox.height).toBeCloseTo(16, 1)
     expect(await page.evaluate(() => innerWidth) - panelBox.x - panelBox.width).toBeCloseTo(24, 1)
     expect(panelBox.y + panelBox.height - composer.y - composer.height).toBeCloseTo(1, 1)
-    await expect(page.locator('.note-footer').getByTestId('chat-open')).toContainText('⌘J')
+    await expect(page.locator('.note-floating-ask').getByTestId('chat-open')).toContainText('⌘J')
     await expect(panel.locator('[data-testid=chat-suggestion]:visible')).toHaveCount(3)
     await expect(page.getByText('Write a follow-up email', { exact: true })).toHaveCount(0)
     await input.fill('A question to come back to')

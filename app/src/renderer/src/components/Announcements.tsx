@@ -76,7 +76,7 @@ export function AnnouncementDeck({ cards, covered }: { cards: Announcement[]; co
       focusNext.current = restoreFocus && (document.activeElement === document.body || !!root.current?.contains(document.activeElement))
       flushSync(() => { setDismissed(ids => [...ids, current.id]); setDeparting(null) })
     } catch {
-      if (alive.current) { setDeparting(null); toasts.add({ title: t("Couldn't save your changes") }) }
+      if (alive.current) { setDeparting(null); toasts.add({ type: 'error', title: t("Couldn't save your changes") }) }
     } finally { transition.current?.cancel(); transition.current = null; busy.current = false }
   }
   if (!deck.length) return null
@@ -111,7 +111,7 @@ export function Announcements({ covered = false }: { covered?: boolean }) {
   const cards: Announcement[] = visible ? [{ id: 'granola', title: t('Use Granola?'), body: t('Connect Granola to bring your meetings into Yogurt.'), action: t('Import now'), art: <ImportAnnouncementArt />,
     open: async () => {
       try { await clear(); window.yogurt.nav.go('/settings/import') }
-      catch { toasts.add({ title: t("Couldn't save your changes") }) }
+      catch { toasts.add({ type: 'error', title: t("Couldn't save your changes") }) }
     }, dismiss: clear,
   }] : []
   return <AnnouncementDeck cards={cards} covered={covered} />

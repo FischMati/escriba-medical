@@ -27,7 +27,7 @@ const files = (dir: string): string[] => readdirSync(dir).flatMap(name => {
 
 it('makes every Yogurt window through newWindow, so a window added later is hidden from sharing too', () => {
   const makers = files(src).filter(f => /new\s+(?:\w+\.)?(?:BrowserWindow|BaseWindow)\b/.test(readFileSync(f, 'utf8')))
-  expect(makers.map(f => relative(src, f).replaceAll('\\', '/')).sort()).toEqual(['main/windows.ts'])
+  expect(makers.map(f => relative(src, f).replaceAll('\\', '/'))).toEqual(['main/windows.ts'])
 })
 
 it.each(['darwin', 'win32'])('hides current and later windows without a restart on %s', os => {

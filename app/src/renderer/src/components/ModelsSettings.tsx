@@ -5,6 +5,7 @@ import { notesPercent } from '../notesSetup'
 import { LoadingContent } from './LoadingContent'
 import { Modal, ModalClose } from './Modal'
 import { InlineError } from './InlineError'
+import { SettingsStatus } from './SettingsKit'
 
 export function modelSize(bytes: number) {
   const unit = bytes >= 1e9 ? 'gigabyte' : bytes >= 1e6 ? 'megabyte' : bytes >= 1e3 ? 'kilobyte' : 'byte'
@@ -42,7 +43,7 @@ export function ModelsSettings() {
       <h2 id="models-heading" className="settings-section-heading">{t('Models')}</h2>
       {inventory && <span className="settings-description settings-model-size">{t('{size} on disk', { size: modelSize(inventory.bytes) })}</span>}
     </div>
-    {failed && <p role="alert" className="settings-description">{t('Yogurt couldn’t read the model files.')}</p>}
+    {failed && <SettingsStatus role="alert">{t('Yogurt couldn’t read the model files.')}</SettingsStatus>}
     <LoadingContent pending={!inventory && !failed} skeleton={<div className="settings-group"><div className="settings-row"><div className="settings-row-copy"><p className="settings-label">{t('Models')}</p><p className="settings-description">{t('Writes summaries and answers questions.')}</p></div></div></div>}>
       {inventory && <div className="settings-group">
         {inventory.models.length ? inventory.models.map(model => {
@@ -52,9 +53,9 @@ export function ModelsSettings() {
             <div className="settings-row-copy">
               <p className="settings-label settings-model-name" title={name}>{name}</p>
               <p className="settings-description">{t(model.purpose)}</p>
-              <p className="settings-description settings-model-size">{modelSize(model.bytes)}{model.inUse ? <> · {t('In use')}</> : model.blocked === 'busy' ? <> · {t('Preparing…')}</> : null}</p>
+              <SettingsStatus className="settings-model-size">{modelSize(model.bytes)}{model.inUse ? <> · {t('In use')}</> : model.blocked === 'busy' ? <> · {t('Preparing…')}</> : null}</SettingsStatus>
               {progress !== undefined && <>
-                <p className="settings-description">{t('Downloading · {percent}', { percent: notesPercent(model.fraction!) })}</p>
+                <SettingsStatus>{t('Downloading · {percent}', { percent: notesPercent(model.fraction!) })}</SettingsStatus>
                 <div className="notes-download-progress" role="progressbar" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
                   <span style={{ width: `${progress}%` }} />
                 </div>

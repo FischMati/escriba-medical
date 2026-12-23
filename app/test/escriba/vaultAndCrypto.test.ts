@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { openStore } from '../../src/main/store'
+import { openStore } from '../../src/escriba/medicalStore'
 import { Library } from '../../src/main/library/store'
 import { exportBackup, importBackup } from '../../src/main/backup'
 import { AUDIO_SCHEME } from '../../src/main/audio'

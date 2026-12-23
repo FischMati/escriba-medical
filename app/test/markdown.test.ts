@@ -73,6 +73,11 @@ describe('markdown', () => {
     expect(mdToDoc(docToMd(doc))).toEqual(doc)
     expect(docToMd(doc)).toBe('one\n\n\ntwo\n')
   })
+  it.each([1, 2, 3])('preserves a cleared level %s heading without turning its marker into text', level => {
+    const doc: PMNode = { type: 'doc', content: [{ type: 'heading', attrs: { level } }] }
+    expect(docRoundTrip(doc)).toEqual(doc)
+    expect(docRoundTrip(para('#'.repeat(level)))).toEqual(para('#'.repeat(level)))
+  })
   it('holds an unfinished list marker until its text arrives, without changing saved literal text', () => {
     for (const marker of ['-', '*', '+', '1.', '2)', '  - ']) {
       const md = `Plan\n${marker}`

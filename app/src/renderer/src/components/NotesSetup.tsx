@@ -33,7 +33,7 @@ export function NotesSetup({ go }: { go: (route: string) => void }) {
     setSkipFailed(false)
     try {
       await window.yogurt.setup.skipUpgrade()
-      const id = toasts.add({
+      const id = toasts.add({ type: 'info',
         title: t('AI upgrade skipped'), timeout: 8000,
         data: { testId: 'notes-skipped-toast' },
         actionProps: { children: t('Settings'), onClick: () => { toasts.close(id); go('/settings/notes-model') } },

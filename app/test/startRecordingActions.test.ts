@@ -7,8 +7,6 @@ import { DirectionProvider } from '@base-ui/react/direction-provider'
 import { StartRecording, RecordingButton } from '../src/renderer/src/components/StartRecording'
 import { PreparedRecording } from '../src/renderer/src/components/PreparedRecording'
 import { MicrophoneSubmenu } from '../src/renderer/src/components/MicMenu'
-import { MedicalContext } from '../src/renderer/src/escriba/MedicalTools'
-import { useRecordingFromMenu, useSessionStart } from '../src/renderer/src/escriba/SessionStart'
 import { recordingChoices } from '../src/renderer/src/agenda'
 import { retryToast, toasts } from '../src/renderer/src/components/TrashToast'
 import { setLanguage } from '../src/shared/i18n'
@@ -18,7 +16,7 @@ import type { AgendaEvent, MicsView, WidgetView } from '../src/shared/types'
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], refs: [] as { current: unknown }[], state: 0, ref: 0,
   effects: [] as (() => (() => void) | void)[], layout: [] as (() => (() => void) | void)[] }))
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
-  useContext: (context: unknown) => context === MedicalContext ? medical : session,
+  useContext: () => session,
   useState: (initial: unknown) => {
     const index = hooks.state++
     if (!(index in hooks.values)) hooks.values[index] = typeof initial === 'function' ? initial() : initial
@@ -26,7 +24,6 @@ vi.mock('react', async original => ({ ...await original<typeof import('react')>(
   },
   useRef: (initial: unknown) => hooks.refs[hooks.ref++] ?? (hooks.refs[hooks.ref - 1] = { current: initial }),
   useCallback: (callback: unknown) => callback,
-  useEffectEvent: (callback: unknown) => callback,
   useEffect: (effect: () => void) => hooks.effects.push(effect),
   useLayoutEffect: (effect: () => void) => hooks.layout.push(effect),
 }))
@@ -35,12 +32,12 @@ vi.mock('../src/renderer/src/dates', () => ({ useDay: () => new Date().toDateStr
 vi.mock('../src/renderer/src/components/TrashToast', () => ({ retryToast: vi.fn(), toasts: { add: vi.fn(), close: vi.fn() } }))
 const now = new Date(2026, 10, 13, 12).getTime()
 const event = (id: string, start = now - 60_000, end = now + 30 * 60_000): AgendaEvent => ({ id, title: `Planning ${id}`, start, end, url: null, attendees: [{ name: 'Robin Vale', email: null }] })
-let medical: { choose: ReturnType<typeof vi.fn> } | null = null
 const start = vi.fn()
 const day = vi.fn()
 const uploaded = vi.fn()
 const gone = vi.fn()
 let calendarChanged: () => void
+let calendarEventsChanged: () => void
 let meetingsChanged: () => void
 const session = { view: null as WidgetView | null, recording: false }
 const widgetChanged = (view: WidgetView | null) => { session.view = view; session.recording = view?.kind === 'recording' }
@@ -67,105 +64,18 @@ async function calendar(events: AgendaEvent[]) {
 }
 beforeEach(async () => {
   vi.useFakeTimers(); vi.setSystemTime(now); vi.clearAllMocks()
-  medical = null
   hooks.values = []; hooks.refs = []; cleanups = []; widgetChanged(null)
   start.mockResolvedValue({ id: 'note' }); day.mockResolvedValue({ status: 'granted', events: [] })
   vi.stubGlobal('document', { getElementById: () => ({ nodeType: 1 }) })
   vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn(), yogurt: {
     capabilities: { calendar: true },
     widget: { state: async () => null, onState: () => vi.fn() },
-    calendar: { day, onChange: (cb: () => void) => { calendarChanged = cb; return vi.fn() } },
+    calendar: { day, onChange: (cb: () => void) => { calendarChanged = cb; return vi.fn() }, onEventsChange: (cb: () => void) => { calendarEventsChanged = cb; return vi.fn() } },
     meetings: { start, onChange: (cb: () => void) => { meetingsChanged = cb; return vi.fn() } },
   } })
   render(); await flush()
 })
 afterEach(() => { cleanups.reverse().forEach(cleanup => cleanup()); setLanguage('en'); vi.useRealTimers(); vi.unstubAllGlobals() })
-
-function withPrivacy(answer: unknown) {
-  medical = { choose: vi.fn().mockResolvedValue(answer) }
-  const live = vi.fn(), plan = vi.fn(), dispatchEvent = vi.fn()
-  Object.assign(window, { escriba: { session: { live, plan } }, dispatchEvent })
-  return { choose: medical.choose, live, plan, dispatchEvent }
-}
-
-it.each(['start-recording', 'recording-meeting', 'recording-unattached', 'empty-start-recording'])('Medical cancels %s before capture or sharing', async action => {
-  const { choose, live, plan } = withPrivacy(undefined)
-  await calendar([event('live')])
-  await click(find(render(document.getElementById('empty')!, 'folder'), action))
-  expect(choose).toHaveBeenCalledOnce()
-  expect(start).not.toHaveBeenCalled()
-  expect(live).not.toHaveBeenCalled()
-  expect(plan).not.toHaveBeenCalled()
-  expect(find(render(), 'start-recording').props.disabled).toBe(false)
-})
-
-it.each(['private', 'live', 'end'])('Medical preserves the selected folder and %s choice from the recording menu', async when => {
-  const { choose, live, plan, dispatchEvent } = withPrivacy(when === 'private' ? null : { when, recipients: ['recipient'] })
-  await calendar([event('current')])
-  await click(find(render(undefined, 'folder'), 'recording-meeting'))
-  await flush()
-  expect(choose).toHaveBeenCalledOnce()
-  expect(start).toHaveBeenCalledExactlyOnceWith('current', 'folder')
-  expect(choose.mock.invocationCallOrder[0]).toBeLessThan(start.mock.invocationCallOrder[0])
-  if (when === 'live') expect(live).toHaveBeenCalledExactlyOnceWith('note', ['recipient'])
-  else expect(live).not.toHaveBeenCalled()
-  if (when === 'end') expect(plan).toHaveBeenCalledExactlyOnceWith('note', 'recipient')
-  else expect(plan).not.toHaveBeenCalled()
-  expect(dispatchEvent).toHaveBeenCalledTimes(when === 'private' ? 0 : 1)
-})
-
-it.each([{ id: 'other', alreadyRecording: true }, { id: 'saved', resumeRequested: true }, { error: 'gone' }])('Medical never shares a previous or failed session from the main control (%#)', async result => {
-  const { live, plan } = withPrivacy({ when: 'live', recipients: ['recipient'] })
-  start.mockResolvedValueOnce(result)
-  await click(find(render(), 'start-recording'))
-  await flush()
-  expect(start).toHaveBeenCalledOnce()
-  expect(live).not.toHaveBeenCalled()
-  expect(plan).not.toHaveBeenCalled()
-  expect(toasts.add).toHaveBeenCalledOnce()
-})
-
-it('Medical retains the chosen contact and never sends a prepared session under a different ID', async () => {
-  const { choose, live, plan } = withPrivacy({ when: 'end', recipients: ['recipient'] })
-  const startPrepared = vi.fn().mockResolvedValue({ id: 'different' })
-  Object.assign(window.yogurt.meetings, { startPrepared })
-  await useSessionStart()(null, undefined, 'recipient', 'prepared')
-  expect(choose).toHaveBeenCalledExactlyOnceWith('recipient')
-  expect(startPrepared).toHaveBeenCalledExactlyOnceWith('prepared')
-  expect(live).not.toHaveBeenCalled()
-  expect(plan).not.toHaveBeenCalled()
-})
-
-it('Medical reports a live sharing failure without restarting the recording or scheduling a different share', async () => {
-  const { live, plan } = withPrivacy({ when: 'live', recipients: ['recipient'] })
-  live.mockRejectedValueOnce(new Error('synthetic failure'))
-  await click(find(render(), 'start-recording'))
-  await flush()
-  expect(start).toHaveBeenCalledOnce()
-  expect(plan).not.toHaveBeenCalled()
-  expect(toasts.add).toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringContaining('No se pudo confirmar el envío') }))
-})
-
-it.each(['cancel', 'private', 'live', 'end', 'existing'])('the native menu and a just-mounted workspace handle one Medical %s request', async mode => {
-  const { choose, plan, live } = withPrivacy(mode === 'cancel' ? undefined : mode === 'private' ? null : { when: mode, recipients: ['recipient'] })
-  const confirmRecording = vi.fn().mockResolvedValue({ id: 'native' })
-  const onRecordingRequest = vi.fn(() => vi.fn())
-  const nav = { onRecordingRequest, confirmRecording, recordingRequest: async () => ({ token: 7, existing: mode === 'existing' }) }
-  Object.assign(window.yogurt, { nav })
-  hooks.effects = []
-  useRecordingFromMenu()
-  run(hooks.effects[0])
-  const callback = vi.mocked(window.yogurt.nav.onRecordingRequest).mock.calls[0][0]
-  callback()
-  await flush(); await flush(); await flush()
-  expect(choose).toHaveBeenCalledTimes(mode === 'existing' ? 0 : 1)
-  expect(confirmRecording).toHaveBeenCalledExactlyOnceWith(7, mode !== 'cancel')
-  expect(start).not.toHaveBeenCalled()
-  if (mode === 'live') expect(live).toHaveBeenCalledExactlyOnceWith('native', ['recipient'])
-  else expect(live).not.toHaveBeenCalled()
-  if (mode === 'end') expect(plan).toHaveBeenCalledExactlyOnceWith('native', 'recipient')
-  else expect(plan).not.toHaveBeenCalled()
-})
 
 it('mounts Resume into an existing toolbar on its first render, before layout effects measure the swap', () => {
   hooks.values = []; hooks.refs = []
@@ -322,7 +232,7 @@ it('starts a new meeting from an old note even when a live calendar event has a 
   await click(find(tree, 'start-recording'))
   expect(start).toHaveBeenCalledExactlyOnceWith(null, undefined)
   await click(find(tree, 'recording-meeting'))
-  expect(start).toHaveBeenLastCalledWith('live', undefined, 'existing-note')
+  expect(start).toHaveBeenLastCalledWith('live', undefined)
 })
 
 it('labels the primary action from the meeting state and names an uploaded note in its tooltip', async () => {
@@ -388,7 +298,6 @@ it('suggests an upcoming meeting but keeps the main action unattached', async ()
   expect(start).toHaveBeenCalledExactlyOnceWith(null, undefined)
 })
 it.each(['stopped', 'done'] as const)('labels a %s note for resume in the title bar and menu without suggesting a new folder', async state => {
-  const { choose } = withPrivacy(null)
   const live = { ...event('live'), note: { id: 'existing', state } }
   const tree = await calendar([live])
   expect(label(tree)).toContain('Resume recording')
@@ -404,8 +313,7 @@ it.each(['stopped', 'done'] as const)('labels a %s note for resume in the title 
   await click(find(tree, 'start-recording'))
   await click(row)
   expect(start).toHaveBeenCalledTimes(2)
-  expect(start).toHaveBeenLastCalledWith(live.id, undefined, 'existing')
-  expect(choose).not.toHaveBeenCalled()
+  expect(start).toHaveBeenLastCalledWith(live.id, undefined)
   expect(uploaded).not.toHaveBeenCalled()
 })
 it('keeps the take-notes label and start path for a prepared note', async () => {
@@ -453,7 +361,7 @@ it('refreshes recording event changes without emptying the menu or changing its 
   await calendar([live])
   let reply!: (value: unknown) => void
   day.mockImplementationOnce(() => new Promise(resolve => { reply = resolve }))
-  meetingsChanged()
+  calendarEventsChanged()
   expect(day).toHaveBeenCalledTimes(2)
   expect(find(render(), 'recording-meeting')).toBeDefined()
   expect(label(render())).toContain('Take notes · Planning live')
@@ -494,20 +402,16 @@ it('reports a removed event, refreshes choices, and never reports a failed or ra
   expect(uploaded).not.toHaveBeenCalled()
   start.mockRejectedValueOnce(new Error('fixture start failure'))
   await click(find(render(), 'start-recording'))
-  expect(toasts.add).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Escriba Medical couldn't start the notes. Try again in a moment." }))
+  expect(toasts.add).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Yogurt couldn't start the notes. Try again in a moment." }))
   expect(find(render(), 'start-recording').props.disabled).toBe(false)
   expect(gone).toHaveBeenCalledOnce()
 })
 
 it('opens an uploaded calendar-linked note without offering to append a recording', async () => {
-  const { choose } = withPrivacy(null)
   const tree = await calendar([{ ...event('imported'), note: { id: 'imported', state: 'done', source: 'audio-file' } }])
   expect(label(tree)).toContain('Open note')
   expect(find(tree, 'start-recording').props.title).toBe('Open Planning imported')
   expect(label(tree)).not.toContain('Resume')
-  await click(find(tree, 'start-recording'))
-  expect(start).toHaveBeenCalledExactlyOnceWith('imported', undefined, 'imported')
-  expect(choose).not.toHaveBeenCalled()
 })
 
 it('opens the upload flow with the current destination callback without starting a recording', async () => {

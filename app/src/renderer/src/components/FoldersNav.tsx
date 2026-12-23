@@ -53,7 +53,7 @@ export function FoldersNav({ folders, route, go }: { folders?: Folder[]; route: 
       if (!await window.yogurt.folders.reorder(next)) throw new Error('Folder list changed')
     } catch {
       setOrder(undefined)
-      toasts.add({ title: t("Yogurt couldn't make that change. Try again.") })
+      toasts.add({ type: 'error', title: t("Yogurt couldn't make that change. Try again.") })
     } finally { setBusy(false) }
   }
   const move = (id: string, step: number) => {
@@ -131,7 +131,7 @@ function FolderItem({ folder, current, go, onRename, onDelete, onAppearance, con
   const [moving, setMoving] = useState(false)
   const [drop, setDrop] = useState(false)
   const [menu, setMenu] = useState<'pointer' | 'keyboard'>()
-  const presence = usePopoverPresence(menu, menu !== 'keyboard')
+  const presence = usePopoverPresence(menu)
   const more = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -170,7 +170,7 @@ function FolderItem({ folder, current, go, onRename, onDelete, onAppearance, con
         const ids = draggedMeetings(e.dataTransfer.getData(MEETING_DRAG))
         if (ids.length) {
           e.preventDefault()
-          void addMeetingsToFolder(folder.id, ids).catch(() => toasts.add({ title: t("Yogurt couldn't add this note to the folder. Try again.") }))
+          void addMeetingsToFolder(folder.id, ids).catch(() => toasts.add({ type: 'error', title: t("Yogurt couldn't add this note to the folder. Try again.") }))
         }
       }}>
       <FolderGlyph appearance={folder} />

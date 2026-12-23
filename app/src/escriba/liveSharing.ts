@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { Store } from '../main/store'
+import type { Store } from './medicalStore'
 import type { EscribaNativeBridge } from './bridge'
 import type { SessionPlans } from './sessionPlans'
 

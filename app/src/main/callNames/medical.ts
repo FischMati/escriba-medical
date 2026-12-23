@@ -1,11 +1,10 @@
-import { matchingEmailAttendee, personEmail } from '../../shared/people'
-import type { Store } from '../store'
+import { personEmail } from '../../shared/people'
 import type { hookCallNames } from './index'
 
 type CallStore = Parameters<typeof hookCallNames>[0]['store']
 
-/** Use the shared reader with Medical's rules for the local transcript and invitees. */
-export function medicalCallStore(store: CallStore & Pick<Store, 'hasPersonDisplayName'>): CallStore {
+/** Use the shared reader with Medical's rules for the local transcript. */
+export function medicalCallStore(store: CallStore): CallStore {
   return {
     meeting: id => store.meeting(id),
     segments: (id, options) => store.segments(id, options),
@@ -30,23 +29,7 @@ export function medicalCallStore(store: CallStore & Pick<Store, 'hasPersonDispla
       if (!meeting?.transcriptionDeferred && !meeting?.transcriptionPending) return
       store.saveRecordingSpeakers(id, samples.map(({ unmuted, ...sample }) => sample))
     },
-    updateMeeting(id, patch) {
-      const meeting = store.meeting(id)
-      if (!meeting || !patch.attendees) return store.updateMeeting(id, patch)
-      // The reader appends names to the original attendees. Medical matches them
-      // here because its store leaves an explicitly edited display name intact.
-      const attendees = [...meeting.attendees]
-      const candidates = attendees.filter(a => a.email && personEmail(a.email) !== personEmail(meeting.ownEmail ?? '') && !store.hasPersonDisplayName(a.email))
-      const claimed = new Set<string>()
-      for (const person of patch.attendees.slice(attendees.length)) {
-        // An earlier match must never make an ambiguous name appear unique.
-        const match = matchingEmailAttendee(person.name, candidates)
-        if (match?.email && !claimed.has(personEmail(match.email))) {
-          attendees[attendees.indexOf(match)] = { ...match, name: person.name }
-          claimed.add(personEmail(match.email))
-        } else attendees.push(person)
-      }
-      store.updateMeeting(id, { ...patch, attendees })
-    },
+    // the store itself puts a name from the call on the invitee it can only be
+    updateMeeting: (id, patch) => store.updateMeeting(id, patch),
   }
 }

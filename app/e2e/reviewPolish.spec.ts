@@ -1,4 +1,4 @@
-import { openFromCorner } from './cornerNavigation'
+import { closeSettings, openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -38,11 +38,13 @@ test('calendar selection persists, filters matching copies, and keeps separate t
     await calendars.click()
     await calendars.press('Enter')
     await expect(page.getByTestId('calendar-choice').filter({ hasText: 'Work' }).getByRole('checkbox')).not.toBeChecked()
-    await page.keyboard.press('ControlOrMeta+1')
+    await closeSettings(page)
+    await expect(page.getByTestId('home')).toBeVisible()
     await expect(page.getByTestId('event')).toHaveCount(1)
-    await page.keyboard.press('Meta+[')
+    await openFromCorner(page, 'settings-open', 'connections')
     await expect(calendars).toHaveAttribute('aria-expanded', 'true')
-    await page.keyboard.press('ControlOrMeta+1')
+    await closeSettings(page)
+    await expect(page.getByTestId('home')).toBeVisible()
     await page.getByTestId('event-details').click()
     await expect(page.getByTestId('event-details-content')).toContainText('Personal')
     await page.reload()

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { audioExts, createAudioHandler, parseRange, playbackFile, trackFile } from '../src/main/audio'
+import { audioExts, createAudioHandler, parseRange, playbackFile, trackFile, hasRecordedAudio } from '../src/main/audio'
 
 const ID = '3f2b8c1e-7d4a-4c9b-9e1f-0a1b2c3d4e5f'
 function setup(o: { known?: (id: string) => boolean; ready?: () => Promise<void> } = {}) {
@@ -141,3 +141,15 @@ describe('the mic without the echo (#166)', () => {
     expect(playbackFile(dir, 'me', ['m4a'])).toBe(join(dir, 'me.m4a'))
   })
 })
+
+ it('finds audio still being recorded without making it playable', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'yogurt-live-audio-'))
+  expect(hasRecordedAudio(dir)).toBe(false)
+  writeFileSync(join(dir, 'me-clean.wav'), 'cache')
+  writeFileSync(join(dir, 'me.wav'), '')
+  expect(hasRecordedAudio(dir)).toBe(false)
+  writeFileSync(join(dir, 'them.2.ogg'), 'recording')
+  expect(hasRecordedAudio(dir)).toBe(true)
+  expect(trackFile(dir, 'them', ['ogg'])).toBeNull()
+  expect(hasRecordedAudio(join(dir, 'missing'))).toBe(false)
+ })

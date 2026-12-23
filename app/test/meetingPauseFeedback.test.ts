@@ -31,9 +31,9 @@ vi.mock('../src/renderer/src/useScrollMemory', () => ({ useScrollMemory: () => l
 let card: MeetingCard, changed: () => void
 const cards = vi.fn(), setPaused = vi.fn()
 const settle = async () => { for (let n = 0; n < 20; n++) await Promise.resolve() }
-function render() {
+function render(enabled = true) {
   hooks.state = 0; hooks.ref = 0; hooks.callback = 0; hooks.effect = 0
-  const past = usePastNotes()
+  const past = usePastNotes(undefined, enabled)
   const control = useRecordingControls('meeting', true, !!past.cards?.[0]?.paused)
   for (const effect of hooks.effects) if (effect.pending) { effect.cleanup?.(); effect.cleanup = effect.run() || undefined; effect.pending = false }
   return { past, control }
@@ -118,4 +118,17 @@ it('uses the same zero-delay 120ms opacity fade on entry, exit, focus and reduce
   expect(transitions.every(value => value!.replace('!important', '') === 'opacity var(--dur-micro) var(--ease-out)')).toBe(true)
   expect(rules.every(match => !/transition-delay:(?!0ms)[^;]+/.test(match[2]))).toBe(true)
   expect(css).toContain('@media (prefers-reduced-motion:reduce) { .row-swap-meta,.row-swap-actions { transition:opacity var(--dur-micro) var(--ease-out)!important;transform:none!important; } }')
+})
+
+it('does not reload the meeting library behind a note, and resumes it on returning to Meetings', async () => {
+  cards.mockClear()
+  render(false)
+  await settle()
+  vi.advanceTimersByTime(1000)
+  await settle()
+  expect(cards).not.toHaveBeenCalled()
+  render(true)
+  await settle()
+  expect(cards).toHaveBeenCalledOnce()
+  expect(render().past.cards?.[0]?.id).toBe(card.id)
 })

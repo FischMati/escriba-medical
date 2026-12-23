@@ -6,7 +6,7 @@ import { relaunchOptions, stripAppImageEnv } from '../main/relaunch'
 import { loadEscribaBridge, type EscribaNativeBridge, type VaultStatusInfo } from './bridge'
 import { openVaultDatabase } from './encryptedDb'
 import { resolveLegacyEscribaDir } from './legacyPaths'
-import type { DbFactory } from '../main/store'
+import type { DbFactory } from './medicalStore'
 
 const DEFAULT_AUTOLOCK_MS = 15 * 60_000
 

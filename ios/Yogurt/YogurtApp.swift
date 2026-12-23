@@ -96,7 +96,8 @@ actor StoreReader {
 /// The phone's meetings and whatever keeps them in sync. One per app, on the main actor like the Store.
 @MainActor @Observable
 final class AppModel {
-    static private(set) weak var current: AppModel?
+    /// held for the life of the process: a recording started from Shortcuts while Yogurt is out of sight needs it
+    static private(set) var current: AppModel?
     var recording: RecordingController?
     /// the real meetings
     let library: Library

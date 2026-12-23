@@ -1,55 +1,105 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { MeetingReminderSetting } from '../src/renderer/src/components/MeetingReminderSetting'
+import { SettingsSelect } from '../src/renderer/src/components/SettingsKit'
 import { PreparedRecording } from '../src/renderer/src/components/PreparedRecording'
-import { PreCallStatus, preCallStatus } from '../src/renderer/src/escriba/PreCallStatus'
-import { RecorderContext } from '../src/renderer/src/recorder'
 import { LOCALES, setLanguage } from '../src/shared/i18n'
 import { preCallCopy, type PreCallState } from '../src/shared/preCall'
 
 const state: PreCallState = { meetingId: 'note', start: 180_000, phase: 'countdown', earlyStart: true }
-// In production the prepared note publishes its props for the persistent button in Workspace.
+vi.mock('react', async original => ({ ...await original<typeof import('react')>(), useContext: () => ({ view: null, recording: false }), useLayoutEffect: vi.fn() }))
 vi.mock('../src/renderer/src/components/StartRecording', async original => {
   const actual = await original<typeof import('../src/renderer/src/components/StartRecording')>()
   return { ...actual, StartRecording: actual.RecordingButton }
 })
-afterEach(() => { setLanguage('en'); vi.useRealTimers() })
-const render = (state: PreCallState | null) => renderToStaticMarkup(createElement(RecorderContext.Provider,
-  { value: { view: null, recording: false, stop: () => false, stopped: undefined } },
-  createElement(PreparedRecording, { state, starting: false, onStart() {}, onCancel() {} })))
-  + (state ? renderToStaticMarkup(createElement(PreCallStatus, { state })) : '')
+vi.mock('react-dom', () => ({ createPortal: (children: unknown) => children }))
+vi.mock('../src/renderer/src/components/SettingsKit', async original => {
+  const actual = await original<typeof import('../src/renderer/src/components/SettingsKit')>()
+  return { ...actual, SettingsSelect: vi.fn(actual.SettingsSelect) }
+})
+vi.mock('../src/renderer/src/components/TrashToast', () => ({ toasts: { add: vi.fn(), close: vi.fn() } }))
+beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(60_000); vi.stubGlobal('document', { getElementById: () => ({ nodeType: 1 }) }) })
+afterEach(() => { setLanguage('en'); vi.useRealTimers(); vi.unstubAllGlobals() })
+const render = (state: PreCallState | null, starting = false) => renderToStaticMarkup(createElement(PreparedRecording, { state, starting, onStart() {}, onCancel() {} }))
 
-it('counts actual seconds without negative time or repeated screen reader announcements', () => {
-  vi.useFakeTimers(); vi.setSystemTime(0)
-  expect(preCallStatus(state, 0)).toBe('Meeting starts in 3m 0s')
-  expect(preCallStatus(state, 1000)).toBe('Meeting starts in 2m 59s')
-  expect(preCallStatus(state, 190_000)).toBe('Waiting for your call.')
-  const html = render(state)
-  expect(html).toContain('role="timer" aria-live="off"')
-  expect(html).toContain('data-testid="recording-choices"')
-  expect(html).toContain('aria-label="Starts in 3:00. Start now"')
+it.each(['countdown', 'waiting'] as const)('shows %s in the split button, with no separate cancellation X or status paragraph', phase => {
+  const html = render({ ...state, phase })
+  expect(html).not.toMatch(/pre-call-status|pre-call-copy|role="timer"|Meeting starts in|Waiting for your call|Recording can start early|Recording waits for/)
+  expect(html).not.toContain('Cancel automatic recording')
+  expect(html).toContain('Start now')
+  expect(html).toContain('recording-split')
+  expect(html).toContain(`More for “${phase === 'countdown' ? 'Starts in 2:00' : 'Starts with call'}”`)
 })
 
-it('keeps the normal prepared note action and makes early-start guidance truthful without Accessibility', () => {
-  vi.useFakeTimers(); vi.setSystemTime(0)
+it.each([
+  ['en', 120_000, 'Starts in 2:00'], ['en', 10_000, 'Starts in 0:10'], ['en', 1, 'Starts in 0:01'],
+  ['en', 0, 'Starts with call'], ['en', -1000, 'Starts with call'],
+  ['de', 120_000, 'Startet in 2:00'], ['de', 10_000, 'Startet in 0:10'], ['de', 0, 'Startet mit Anruf'],
+] as const)('renders the %s countdown with %s ms left as %s', (locale, remaining, label) => {
+  setLanguage(locale)
+  expect(render({ ...state, start: Date.now() + remaining })).toContain(`>${label}</span>`)
+})
+
+it('keeps the normal prepared note action without the duplicate microphone picker or early-start guidance', () => {
   expect(render(null)).toContain('Start recording')
   expect(render(null)).not.toContain('pre-call-status')
-  expect(render({ ...state, earlyStart: false })).toContain('Recording waits for a detected call.')
+  expect(render({ ...state, earlyStart: false })).not.toContain('Recording waits for a detected call.')
   expect(render({ ...state, earlyStart: false })).not.toContain('Recording can start early')
-  expect(render({ ...state, phase: 'cancelled' })).not.toContain('Start now')
+  expect(render(state)).not.toContain('rec-mic-chip')
+  expect(render({ ...state, phase: 'cancelled' })).not.toContain('Cancel automatic recording')
+})
+
+it('keeps a cancelled note quiet with a plain start action', () => {
+  const html = render({ ...state, phase: 'cancelled' })
+  expect(html).toContain('Start recording')
+  expect(html).not.toMatch(/pre-call-status|pre-call-copy|Recording won’t|calendar event changed|role="status"/)
+  expect(html).not.toContain('Cancel automatic recording')
+})
+
+it.each([
+  ['en', 'changed', 'Calendar changed. Start manually.'],
+  ['de', 'changed', 'Termin geändert. Manuell starten.'],
+  ['en', 'failed', "Couldn't start automatically."],
+  ['de', 'failed', 'Autostart fehlgeschlagen.'],
+] as const)('keeps the %s %s manual action without an inline failure notice', (locale, phase, reason) => {
+  setLanguage(locale)
+  const html = render({ ...state, phase })
+  const button = html.match(/<button[^>]*data-testid="note-start"[^>]*>[\s\S]*?<\/button>/)![0]
+  const action = locale === 'en' ? 'Start recording' : 'Aufnahme starten'
+  const encodedReason = reason.replaceAll("'", '&#x27;')
+  expect(button).toContain(`>${action}</span>`)
+  expect(button).toContain(`aria-label="${action}"`)
+  expect(button).not.toContain('role="status"')
+  expect(html).not.toContain(encodedReason)
+  expect(html).not.toMatch(/pre-call-notice|pre-call-warning|role="status"/)
+  expect(html).not.toMatch(/pre-call-copy|<p\b|disabled=""|Starts in|Starts with call/)
+})
+
+it('disables both parts of the split button while Starting', () => {
+  const html = render(state, true)
+  expect(html).toMatch(/data-testid="note-start"[^>]*disabled=""[^>]*aria-busy="true"/)
+  expect(html).toMatch(/<button(?=[^>]*data-testid="recording-choices")(?=[^>]*disabled="")[^>]*>/)
+  expect(html).toContain('Starting…')
 })
 
 it.each(['notDetermined', 'denied', 'error'] as const)('keeps the calendar connection path available for %s', calendar => {
-  const html = renderToStaticMarkup(createElement(MeetingReminderSetting, { value: 'before-calendar', calendar, onChange() {}, onConnect() {} }))
+  const onChange = vi.fn()
+  const html = renderToStaticMarkup(createElement(MeetingReminderSetting, { value: 'before-calendar', calendar, onChange, onConnect() {} }))
   expect(html).toContain('Connect calendar')
   expect(html).toContain('<label for=')
   expect(html).toContain('aria-describedby=')
-  expect(html.match(/<option /g)).toHaveLength(3)
+  expect(html).toContain('role="combobox"')
+  const control = vi.mocked(SettingsSelect).mock.lastCall![0]
+  expect(control.items.map(item => item.value)).toEqual(['off', 'on-call', 'before-calendar'])
+  for (const item of control.items) {
+    control.onValueChange(item.value)
+    expect(onChange).toHaveBeenLastCalledWith(item.value)
+  }
   expect(html).not.toContain('disabled')
 })
 
-it('renders localized setting and countdown text with intact accessible controls in every locale', () => {
+it('renders localized settings and prepared actions with intact accessible controls in every locale', () => {
   vi.useFakeTimers(); vi.setSystemTime(0)
   for (const locale of LOCALES) {
     setLanguage(locale.id)

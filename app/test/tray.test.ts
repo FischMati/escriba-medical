@@ -151,7 +151,7 @@ it('steps aside during a call once, comes back with the current state, and never
   expect(tray.shown()).toBe(false)
 })
 
-it('Quit Escriba Medical is the person quitting, so an AI app won\'t start Yogurt again (#147)', () => {
+it('Quit Yogurt is the person quitting, so an AI app won\'t start Yogurt again (#147)', () => {
   const tray = createTray({ show: true, ...actions() })
   tray.click('quit')
   expect(quitByUser).toHaveBeenCalledOnce()
@@ -179,7 +179,7 @@ it('never creates a native icon in background tests, even when toggled on', () =
   const tray = createTray({ show: false, ...d })
   tray.setVisible(false); tray.setVisible(true)
   expect(state.trays).toHaveLength(0)
-  expect(tray.items()).toContain('Open Escriba Medical')
+  expect(tray.items()).toContain('Open Yogurt')
   tray.click('open'); expect(d.open).toHaveBeenCalledOnce()
 })
 
@@ -190,7 +190,7 @@ it('updates elapsed time in the tooltip each second and dispatches existing acti
   vi.advanceTimersByTime(3000)
   expect(state.trays[0].setTitle).not.toHaveBeenCalled()
   expect(state.trays[0].setToolTip).toHaveBeenCalledTimes(3)
-  expect(state.trays[0].setToolTip).toHaveBeenLastCalledWith('Escriba Medical is recording · 0:03')
+  expect(state.trays[0].setToolTip).toHaveBeenLastCalledWith('Yogurt is recording · 0:03')
   expect(tray.items()[0]).toBe('Recording · Standup · 0:03')
   tray.click('pause'); expect(d.pause).toHaveBeenLastCalledWith('m1', true)
   state.paused = true
@@ -215,7 +215,7 @@ it('shows the recorded calendar event ahead of overlaps, falling back to another
   await tray.refreshCalendar()
   const icon = state.trays[0], title = () => icon.setTitle.mock.lastCall[0]
   expect(title()).toBe('Weekly sync · 8m left')
-  expect(icon.setToolTip).toHaveBeenLastCalledWith('Escriba Medical is recording · 12:03')
+  expect(icon.setToolTip).toHaveBeenLastCalledWith('Yogurt is recording · 12:03')
   expect(tray.items()[0]).toBe('Recording · Weekly sync · 12:03')
   tray.setShowNextMeeting(false)
   expect(title()).toBe('')
@@ -428,7 +428,7 @@ it.each(['darwin', 'linux', 'win32'])('%s applies the switch immediately and ret
   expect(text()).toBe(idle)
   tray.setShowNextMeeting(true)
   state.meeting = { id: 'recording', title: 'Notes' }; state.change()
-  expect(text()).toBe(os === 'darwin' ? '' : os === 'linux' ? 'Escriba Medical is recording' : '● 12:03')
+  expect(text()).toBe(os === 'darwin' ? '' : os === 'linux' ? 'Yogurt is recording' : '● 12:03')
   tray.setShowNextMeeting(false)
   state.paused = true; state.recording({ t: 'paused' })
   const writes = state.trays.at(-1)[os === 'darwin' ? 'setTitle' : 'setToolTip']
@@ -437,7 +437,7 @@ it.each(['darwin', 'linux', 'win32'])('%s applies the switch immediately and ret
   await vi.advanceTimersByTimeAsync(3000)
   expect(writes).not.toHaveBeenCalled()
   state.paused = false; state.recording({ t: 'paused' })
-  expect(text()).toBe(os === 'darwin' ? '' : os === 'linux' ? 'Escriba Medical is recording' : '● 12:03')
+  expect(text()).toBe(os === 'darwin' ? '' : os === 'linux' ? 'Yogurt is recording' : '● 12:03')
   // Linux: the running recording writes nothing more each second, so an open menu isn't sent again and redrawn (#265)
   if (os === 'linux') { writes.mockClear(); await vi.advanceTimersByTimeAsync(3000); expect(writes).not.toHaveBeenCalled() }
   state.meeting = null; state.change()
@@ -517,7 +517,7 @@ it('keeps the recording warning available when the pill is hidden, through pause
   let pill = true
   const tray = createTray({ show: true, showNextMeeting: false, recordingIndicatorVisible: () => pill, ...actions() })
   state.meeting = { id: 'first', title: 'Review' }; state.change()
-  const warning = 'Escriba Medical is falling behind. Some lines may be missing.'
+  const warning = 'Yogurt is falling behind. Some lines may be missing.'
   state.recording({ t: 'warn', code: 'falling-behind' })
   expect(tray.items()).not.toContain(warning)
   pill = false; tray.refresh()
@@ -553,7 +553,7 @@ it.each(['darwin', 'win32', 'linux'])('%s hides names in the title or tooltip wh
   state.meeting = { id: 'm1', title: 'Private planning' }; tray.refresh()
   expect(tray.items()).toContain('Recording · Private planning · 12:03')
   expect(tray.items()).toEqual(expect.arrayContaining(['Today', expect.stringContaining(' · Budget review')]))
-  expect(text()).toBe(os === 'darwin' ? '' : os === 'win32' ? '● 12:03' : 'Escriba Medical is recording')
+  expect(text()).toBe(os === 'darwin' ? '' : os === 'win32' ? '● 12:03' : 'Yogurt is recording')
   state.paused = true; state.recording({ t: 'paused' })
   expect(tray.items()).toContain('Paused · Private planning · 12:03')
   expect(tray.items()).toEqual(expect.arrayContaining(['Today', expect.stringContaining(' · Budget review')]))
@@ -584,7 +584,7 @@ it.each(['darwin', 'linux', 'win32'])('%s: while recording, today’s agenda sta
   const icon = state.trays[0]
   const menu = () => (icon.setContextMenu.mock.lastCall[0] as { type?: string; label?: string; enabled?: boolean }[]).map(i => i.type === 'separator' ? '—' : i.label)
   const next = () => (icon.setContextMenu.mock.lastCall[0] as { label?: string; enabled?: boolean; click?: () => void }[]).find(i => i.label?.endsWith(' · Launch planning'))!
-  expect(menu()).toEqual(['Recording · Standup · 12:03', 'Pause recording', 'Stop recording', '—', 'Today', '9:00 AM · Offsite · 6h 55m left', '10:00 AM · Standup · 10m left', '10:30 AM · Launch planning', '—', 'Ask Escriba Medical', 'Recent', 'Microphone', '—', 'Open Escriba Medical', 'Settings…', '—', 'Quit Escriba Medical'])
+  expect(menu()).toEqual(['Recording · Standup · 12:03', 'Pause recording', 'Stop recording', '—', 'Today', '9:00 AM · Offsite · 6h 55m left', '10:00 AM · Standup · 10m left', '10:30 AM · Launch planning', '—', 'Ask Yogurt', 'Recent', 'Microphone', '—', 'Open Yogurt', 'Settings…', '—', 'Quit Yogurt'])
   expect(next().enabled).toBe(false)
   next().click?.()
   expect(d.event).not.toHaveBeenCalled(); expect(d.newNote).not.toHaveBeenCalled()

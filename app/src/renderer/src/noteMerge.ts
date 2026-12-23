@@ -9,6 +9,12 @@ import { FROM_IPHONE } from '../../shared/companion'
  */
 export function mergeNoteView(cur: NoteView | undefined, v: NoteView): { view: NoteView; /** a rewrite was turned down for edits on screen */ keptEdits?: true; /** My notes on screen took the phone's text under theirs: save them */ resaveMine?: true } {
   if (!cur) return { view: v }
+  if (v.replaced) {
+    const { side, from } = v.replaced
+    const merged = mergeNoteView(cur, { ...v, replaced: undefined })
+    if ((cur[side] ?? '') === from) merged.view = { ...merged.view, [side]: v[side] }
+    return merged
+  }
   // My notes from the iPhone: shown if nothing was typed here since; otherwise what was typed stays and the phone's
   // text goes under it (the same rule as edits made while apart), saved again so neither is lost
   if (v.mineFrom !== undefined) {

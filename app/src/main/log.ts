@@ -17,7 +17,8 @@ export const oldLogFile = (file: string): string => file.replace(/(\.log)?$/, '.
  */
 export function writeLog(file: string, line: string, cap = 4_000_000) {
   mkdirSync(dirname(file), { recursive: true })
-  if (existsSync(file) && statSync(file).size + line.length > cap) renameSync(file, oldLogFile(file))
+  // Windows refuses the rename while another program has main.old.log open: write on, and try again next line (#241)
+  if (existsSync(file) && statSync(file).size + line.length > cap) try { renameSync(file, oldLogFile(file)) } catch { /* next line */ }
   appendFileSync(file, line)
 }
 

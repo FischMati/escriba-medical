@@ -15,4 +15,15 @@ describe('markWords', () => {
   it('marks Chinese inside a run', () => {
     expect(markWords('下周预算会', '预算')).toEqual([{ text: '下周', hit: false }, { text: '预算', hit: true }, { text: '会', hit: false }])
   })
+  it('marks only word prefixes in titles, including non-Latin word boundaries', () => {
+    expect(markWords('Vector discovery review', 'v', true)).toEqual([
+      { text: 'V', hit: true }, { text: 'ector discovery review', hit: false },
+    ])
+    expect(markWords('Discovery review', 'view', true)).toEqual([{ text: 'Discovery review', hit: false }])
+    expect(markWords('Revisión · résumé', 'ré', true)).toEqual([
+      { text: 'Revisión · ', hit: false }, { text: 'ré', hit: true }, { text: 'sumé', hit: false },
+    ])
+    expect(markWords('下周预算会', '预算', true)).toEqual(markWords('下周预算会', '预算'))
+    expect(markWords('İstanbul review', 'review', true)).toEqual([{ text: 'İstanbul review', hit: false }])
+  })
 })

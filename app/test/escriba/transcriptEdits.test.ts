@@ -8,7 +8,7 @@ import { SessionPlans } from '../../src/escriba/sessionPlans'
 import { reconcileVaultIntoStore, registerEscribaIpc } from '../../src/escriba/syncBridge'
 import { createIndexer } from '../../src/main/library/indexer'
 import { Library } from '../../src/main/library/store'
-import { openStore } from '../../src/main/store'
+import { openStore } from '../../src/escriba/medicalStore'
 
 const { handlers } = vi.hoisted(() => ({ handlers: new Map<string, (event: unknown, arg: unknown) => any>() }))
 vi.mock('electron', () => ({ ipcMain: { handle: (name: string, fn: (event: unknown, arg: unknown) => any) => handlers.set(name, fn) } }))

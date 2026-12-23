@@ -5,7 +5,7 @@ import { accessDenied, GranolaDenied, granolaResource, signInAgain } from './gra
 import { granolaDocumentId, type GranolaItem } from './granola'
 import { TEXT_MAX } from './mcp/importMeeting'
 
-const unreadable = () => new Refusal(t("Yogurt couldn't read Granola's response. Try again."))
+const unreadable = () => new Refusal(t("Yogurt couldn't read Granola's response."))
 export class GranolaLimit extends Refusal {
   constructor(readonly retryAt = Date.now() + 3_600_000) { super(t("Granola paused the import. Try again in an hour or choose CSV.")) }
 }

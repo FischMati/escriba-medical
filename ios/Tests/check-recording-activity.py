@@ -18,8 +18,13 @@ with tempfile.TemporaryDirectory(prefix='recording-activity-') as tmp:
   subprocess.run(['xcrun','swiftc','-swift-version','6','-strict-concurrency=complete',*flags,'-module-cache-path',str(out/'cache'),*map(str,files),'-o',str(binary)],check=True)
   subprocess.run([str(binary)],check=True)
 strings=json.loads((root/'Yogurt/Localizable.xcstrings').read_text())['strings']
-for key in ['Stop recording','Pause or resume recording','Open Yogurt','Open Yogurt to start recording.','Allow Live Activities for Yogurt in Settings.','Show transcript on the Lock Screen']:
+for key in ['Stop recording','Pause or resume recording','Open Yogurt','Open Yogurt to start recording.','Allow Live Activities for Yogurt in Settings.','Show transcript on the Lock Screen','Start recording','Start or stop recording']:
  assert set(strings[key]['localizations'])==set(strings['Recording']['localizations']),key
  assert len(strings[key]['localizations'])==32
  assert all(v['stringUnit']['value'] for v in strings[key]['localizations'].values())
-print('PASS: six new Live Activity strings cover all 32 locales')
+print('PASS: Live Activity and shortcut strings cover all 32 locales')
+phrases=json.loads((root/'Yogurt/AppShortcuts.xcstrings').read_text())['strings']
+for key,entry in phrases.items():
+ assert set(entry['localizations'])==set(strings['Recording']['localizations']),key
+ assert all(v['stringUnit']['value'].count('${applicationName}')==1 for v in entry['localizations'].values()),key
+print('PASS: App Shortcut phrases name Yogurt in all 32 locales')

@@ -3,6 +3,7 @@ import { isPhoneDraft, phoneDraftReplaced, phoneLanguage } from './companion/pho
 import type { Track } from './capture'
 import type { RecordedOptions } from './asr'
 import type { TranscriptionState } from '../shared/transcription'
+import { whisperLanguage, type Spoken } from '../shared/spoken'
 import { previousSpeaker } from '../shared/transcriptReplacement'
 import { soundStart } from '../escriba/splitAudio'
 
@@ -33,6 +34,13 @@ export function createSavedTranscriptions(d: {
     /** a meeting held back only by its live transcript: waiting for it is not progress to reschedule on */
     let heldByLive=false
     try {
+      // Keep live writes untouched until the recorder and its last words have settled.
+      for (const meeting of d.store.languageRereads()) {
+        if (d.live?.(meeting.id)) { heldByLive=true; continue }
+        d.store.beginTranscriptionReplacement(meeting.id)
+        d.store.updateMeeting(meeting.id,{transcriptionPending:true,transcriptionState:'queued'})
+        d.changed(meeting.id)
+      }
       // a waiting label on a meeting whose transcript got done some other way would stay up for good (#127)
       for(const id of d.store.clearFinishedTranscriptionStates())d.changed(id)
       for(const meeting of d.store.untranscribedMeetings()) {
@@ -52,8 +60,8 @@ export function createSavedTranscriptions(d: {
           const segments=meeting.transcriptionAgain?d.store.transcriptionDraft(id):d.store.segments(id,{hidden:true})
           const fromMs:Partial<Record<Track,number>>={}
           for(const segment of segments)fromMs[segment.track]=Math.max(fromMs[segment.track]??0,segment.endMs)
-          // a phone recording is heard in the language the phone said; everything else follows the spoken setting
-          const language=phoneLanguage(current)
+          // An explicit re-read keeps its chosen language, including Auto, across waits and restarts.
+          const language=current.transcriptionSpoken ? whisperLanguage(current.transcriptionSpoken) ?? null : phoneLanguage(current)
           // Names given by hand stay with their voice. A migrated recording keeps every voice in the microphone's file.
           // A line told apart between two voices carries both names, and nobody is called that.
           const before=meeting.transcriptionAgain?d.store.segments(id).map(line=>({...line,track:tracks.them?line.track:'me',speaker:line.speaker?.includes(' / ')?null:line.speaker})):[]
@@ -66,7 +74,7 @@ export function createSavedTranscriptions(d: {
             d.draft?.(id)
           } : undefined
           let complete=false,heard=current.language
-          try { complete=await d.transcribe(id,tracks,{signal:job.abort.signal,fromMs,...(language?{language}:{}),...(save?{save}:{})}) }
+          try { complete=await d.transcribe(id,tracks,{signal:job.abort.signal,fromMs,...(language!==undefined?{language}:{}),...(save?{save}:{})}) }
           finally {
             // The engine saves the language it heard even when it stops early: that is the draft's, not the transcript's still in place.
             if(meeting.transcriptionAgain){heard=d.store.meeting(id)?.language??null;d.store.updateMeeting(id,{language:current.language})}
@@ -78,7 +86,6 @@ export function createSavedTranscriptions(d: {
           if(meeting.transcriptionAgain&&!d.store.transcriptionDraft(id).some(line=>!line.hidden&&line.text.trim())){d.store.cancelTranscriptionReplacement(id);d.changed(id);continue}
           if(meeting.transcriptionAgain){d.store.commitTranscriptionDraft(id,startMs());d.store.updateMeeting(id,{language:heard})}
           else d.store.updateMeeting(id,{transcriptionPending:false,transcriptionDeferred:false,transcriptionState:'done'})
-          d.store.clearRecordingSpeakers(id)
           d.changed(id,!!meeting.transcriptionAgain)
           d.transcribed?.(id)
           // Replacing a transcript must not overwrite an existing or edited summary. Completing one adds words that a
@@ -111,10 +118,14 @@ export function createSavedTranscriptions(d: {
     } finally {draining=false;finish();if(!quitting&&!heldByLive&&!d.recording()&&d.ready()&&d.store.untranscribedMeetings().some(m=>m.transcriptionState==='queued'))queueMicrotask(()=>void pump())}
   }
   return {
-    async start(id:string,again=false) {
+    async start(id:string,again=false,spoken?:Spoken) {
       const meeting=d.store.meeting(id)
-      if(!meeting||meeting.trashedAt!=null||meeting.state==='recording'||running?.id===id)return false
-      if(quitting)return false
+      if(quitting||!meeting||meeting.trashedAt!=null||running?.id===id||meeting.state==='prepared')return false
+      if(spoken!==undefined) {
+        if(!again)return false
+        d.store.updateMeeting(id,{transcriptionSpoken:spoken})
+        if(meeting.state==='recording'||d.live?.(id)){d.changed(id);void pump();return true}
+      } else if(meeting.state==='recording')return false
       if(again || (meeting.transcriptionAgain && meeting.transcriptionState==='error')) {
         d.store.beginTranscriptionReplacement(id)
         d.draft?.(id)

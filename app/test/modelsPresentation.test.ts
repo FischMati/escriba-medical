@@ -51,7 +51,7 @@ it('offers Remove only for the removable row in a mixed list', () => {
   expect(html).toContain('aria-label="Remove Example model"')
 })
 it('explains removal and offers it only when the current inventory allows it', () => {
-  expect(render([model], model)).toContain('Your current models keep working, and Escriba Medical downloads this one again if needed.')
+  expect(render([model], model)).toContain('Your current models keep working, and Yogurt downloads this one again if needed.')
   expect(render([model], model)).toContain('modal-button danger')
   for (const blocked of ['in-use', 'downloading', 'busy'] as const) {
     const html = render([{ ...model, blocked }], model)

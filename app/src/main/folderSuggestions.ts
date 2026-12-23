@@ -42,7 +42,8 @@ export function createFolderSuggestions(o: { store: Store; queue: Queue; model: 
     }, 'folder', id).catch(e => console.error('suggesting a folder failed', id, e)).finally(() => { queued.delete(id); if (fingerprint() !== requested) schedule(id) })
   }
   function refresh() {
-    const rows = store.db.prepare("SELECT m.id FROM meetings m JOIN notes n ON n.meeting_id = m.id WHERE m.trashed_at IS NULL AND m.suggestion_state IS NULL AND n.enhanced IS NOT NULL").all()
+    // one tried with these folders gets no new try, so it is not looked at (each look reads every folder: at launch that added up)
+    const rows = store.db.prepare("SELECT m.id FROM meetings m JOIN notes n ON n.meeting_id = m.id WHERE m.trashed_at IS NULL AND m.suggestion_state IS NULL AND n.enhanced IS NOT NULL AND m.suggestion_attempt IS NOT ?").all(fingerprint())
     for (const row of rows) schedule(String(row.id))
   }
   return { schedule, refresh }

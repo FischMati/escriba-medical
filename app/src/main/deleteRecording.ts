@@ -23,7 +23,7 @@ export async function deleteRecording(id: string, p: {
     if (m.state === 'recording' || p.busy(id)) return 'recording'
     // summaries by hand: none may ever be asked for, so the audio does not wait for one
     if (p.keep && (p.keep(m.endedAt) || (!m.summaryManual && !p.store.notes(id).enhanced?.trim()))) return 'kept'
-    if (m.transcriptionPending || !p.store.segments(id).some(s => s.text.trim())) return 'not-transcribed'
+    if (m.transcriptionPending || m.transcriptionSpoken || !p.store.segments(id).some(s => s.text.trim())) return 'not-transcribed'
   }
   try {
     const before = blocked()

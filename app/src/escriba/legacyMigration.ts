@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { Store } from '../main/store'
+import type { Store } from './medicalStore'
 import type { EscribaNativeBridge, LegacyMeetingExport } from './bridge'
 
 const LANG_CODE_TO_WHISPER: Record<string, string> = {
@@ -46,7 +46,7 @@ export async function importLegacySessionsIntoStore(
     else {
       // A half-imported meeting would be skipped on next unlock. Commit its card,
       // transcript and note together, before exporting the optional audio.
-      store.writeAtomically(() => {
+      store.atomically(() => {
         const receiving = !m.isMine && m.recording
         store.createMeeting({
           title: m.title || 'Sesión', startedAt: m.startedAt,

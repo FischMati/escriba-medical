@@ -1,4 +1,4 @@
-import { openFromCorner } from './cornerNavigation'
+import { closeSettings, openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
 import { existsSync, mkdtempSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -36,7 +36,7 @@ test('every meeting goes to one file and into a fresh Yogurt, with notes, transc
     await openFromCorner(b.page, 'settings-open', 'storage')
     await b.page.getByTestId('backup-import').click()
     await expect(b.page.getByTestId('backup-said')).toHaveText('Added 4 meetings.')
-    await b.page.getByTestId('settings-back').click()
+    await closeSettings(b.page)
     // home heard about it without a reload
     await expect(b.page.getByTestId('past-note')).toHaveCount(4)
     expect(existsSync(join(b.userData, 'meetings', id, 'me.wav'))).toBe(true)
@@ -63,6 +63,8 @@ test('every meeting goes to one file and into a fresh Yogurt, with notes, transc
     await fake(b.app, 'go', '/settings/storage')
     await b.page.getByTestId('backup-import').click()
     await expect(b.page.getByTestId('backup-said')).toHaveText('Nothing new in this backup. 4 were already here.')
+    await closeSettings(b.page)
+    await expect(b.page.getByTestId('note')).toBeVisible()
     await b.page.keyboard.press('ControlOrMeta+1')
     await expect(b.page.getByTestId('past-note')).toHaveCount(4)
   } finally { await b.app.close() }
@@ -94,7 +96,7 @@ test('import waits while a meeting records, and an unreadable file reports a ret
   try {
     await openFromCorner(page, 'settings-open', 'storage')
     await page.getByTestId('backup-import').click()
-    await expect(page.getByTestId('backup-said')).toHaveText("Couldn't import that backup. Try again.")
+    await expect(page.getByTestId('backup-said')).toHaveText("Couldn't import that backup.")
     // a new note from the menu bar starts recording
     await fake(app, 'trayClick', 'new')
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
@@ -116,11 +118,11 @@ test('Settings shows rejected backup requests and allows retrying', async () => 
       }
     })
     await page.getByTestId('backup-export').click()
-    await expect(page.getByTestId('backup-said')).toHaveText("Couldn't save the backup. Try again, or pick another place.")
+    await expect(page.getByTestId('backup-said')).toHaveText("Couldn't save the backup. Pick another place.")
     await expect(page.getByTestId('backup-said')).toHaveAttribute('data-kind', 'error')
     await expect(page.getByTestId('backup-export')).toBeEnabled()
     await page.getByTestId('backup-import').click()
-    await expect(page.getByTestId('backup-said')).toHaveText("Couldn't import that backup. Try again.")
+    await expect(page.getByTestId('backup-said')).toHaveText("Couldn't import that backup.")
     await expect(page.getByTestId('backup-import')).toBeEnabled()
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler('backup:import')

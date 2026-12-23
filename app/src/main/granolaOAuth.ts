@@ -10,7 +10,7 @@ export class GranolaDenied extends Refusal {}
 export const accessDenied = () => new GranolaDenied(t("Granola denied access. Choose CSV or ask your workspace admin."))
 export class GranolaReconnect extends Refusal {}
 export const signInAgain = () => new GranolaReconnect(t('Connect Granola again to import your notes.'))
-const badResponse = () => new Refusal(t("Yogurt couldn't read Granola's response. Try again."))
+const badResponse = () => new Refusal(t("Yogurt couldn't read Granola's response."))
 
 export type GranolaConnection = { clientId: string; access: string; refresh?: string; expires?: number }
 

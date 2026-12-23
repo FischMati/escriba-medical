@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -45,6 +45,12 @@ export function encryptedTrackFile(dir: string, track: string, exts: readonly Au
     if (existsSync(enc)) return enc
   }
   return trackFile(dir, track, kinds)
+}
+
+/** `hasRecordedAudio` de Yogurt, contando también las pistas ya cifradas. */
+export function hasSessionAudio(dir: string): boolean {
+  try { return readdirSync(dir).some(file => /^(me|them)(\.\d+)?\.(m4a|ogg|wav)(\.enc)?$/.test(file) && statSync(join(dir, file)).size > 0) }
+  catch { return false }
 }
 
 /** Pista para reproducción: prioriza `me-clean.wav.enc` (mic sin eco), luego `me-clean.wav`, luego pista principal cifrada. */

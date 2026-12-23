@@ -58,6 +58,8 @@ export function createQueue(o: {
   idleMs?: number
   /** a notes model is on the Mac (first run: not until its download lands); nothing runs before */
   modelReady?: () => boolean
+  /** someone is dictating: model work waits, so the dictation reads at once (and on a small Mac has the memory) */
+  dictating?: () => boolean
 }) {
   const waiting: Entry[] = []
   let running: { entry: Entry; abort: AbortController } | undefined
@@ -80,6 +82,7 @@ export function createQueue(o: {
 
   const backlog = () => o.backlogMs?.() ?? 0
   const allowed = (kind: JobKind) => {
+    if (o.dictating?.()) return false
     if (o.smallMac && releasing) return false
     if (kind !== 'voices' && o.modelReady && !o.modelReady()) return false
     if ((kind === 'index' || kind === 'folder') && o.recording()) return false
@@ -200,6 +203,19 @@ export function createQueue(o: {
         for (const e of waiting.filter((x) => x.kind === 'readahead')) { waiting.splice(waiting.indexOf(e), 1); e.resolve() }
         running?.abort.abort()
         void release()
+      }
+      pump()
+    },
+    /**
+     * call when a dictation starts or ends. While someone dictates, the running job stops (it starts over after, as for a
+     * recording) and nothing new starts; a small Mac also lets the notes model go so the speech model has the memory
+     * (an 8 GB laptop can't hold both).
+     */
+    dictationChanged() {
+      if (o.dictating?.()) {
+        disarmIdle()
+        running?.abort.abort()
+        if (o.smallMac) void release()
       }
       pump()
     },

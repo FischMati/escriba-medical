@@ -84,6 +84,28 @@ it('protects the key, rejects other frames, restores the saved key and removes i
   expect(status()).toMatchObject({ hasKey: false, available: null, error: expect.stringContaining('secure storage') })
 })
 
+it('brings Granola folders along with an API key import, and still imports every meeting when folders are out of reach', async () => {
+  const saved: Record<string, unknown>[] = []
+  hookGranola({ settingsFile: file, window: () => ({ webContents: sender }) as never, usedGranola: true, sourceIds: () => [], garbledSourceIds: () => [],
+    recording, previouslyImported, save(args) { saved.push(args); return { id: String(args.source_id) } } })
+  const full = (id: string) => ({ id, title: id, created_at: '2026-01-01T09:00:00Z', summary_markdown: 'Notes' })
+  const answers = (folders: boolean): Record<string, Response> => ({
+    'notes?page_size=30': Response.json({ notes: [{ id: 'not_A', title: 'A' }, { id: 'not_B', title: 'B' }], hasMore: false, cursor: null }),
+    'folders?page_size=30': folders ? Response.json({ folders: [{ id: 'fol_one', name: 'Clients', parent_folder_id: null }], hasMore: false, cursor: null }) : new Response('', { status: 403 }),
+    'notes?folder_id=fol_one&page_size=30': Response.json({ notes: [{ id: 'not_A' }], hasMore: false, cursor: null }),
+    'notes/not_A?include=transcript': Response.json(full('not_A')),
+    'notes/not_B?include=transcript': Response.json(full('not_B')),
+  })
+  for (const folders of [true, false]) {
+    saved.length = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => answers(folders)[url.slice('https://public-api.granola.ai/v1/'.length)] ?? new Response('', { status: 404 })))
+    await call('list', 'fictional-key')
+    await call('api')
+    expect(status()).toMatchObject({ error: null, result: { added: 2, failures: [] } })
+    expect(saved.map(a => a.folders)).toEqual(folders ? [['Clients'], undefined] : [undefined, undefined])
+  }
+})
+
 it('keeps tokens in secure storage, refreshes before import, preserves partial progress and disconnects across restarts', async () => {
   const expired = { clientId:'test-client', access:'fictional-access', refresh:'fictional-refresh', expires:0 }
   vi.mocked(connectGranola).mockResolvedValueOnce(expired)

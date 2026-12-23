@@ -25,10 +25,10 @@ function find(node: ReactNode, id: string): ReactElement<any> {
 }
 
 // Run the real handlers and highlight effects without a browser or Electron.
-function harness(parts?: Parameters<typeof transcriptDom>[0], text = 'test test') {
+function harness(parts?: Parameters<typeof transcriptDom>[0], text = 'test test', pageScroll = false) {
   const states: unknown[] = [], refs: { current: unknown }[] = []
   const effects: { deps?: readonly unknown[]; cleanup?: () => void }[] = []
-  let tree: ReactNode, dirty = false
+  let tree: ReactNode, dirty = false, active = true, toolbar: HTMLElement | null = null
   const dom = transcriptDom(parts)
   let mutated = () => {}
   vi.stubGlobal('MutationObserver', class { constructor(fn: () => void) { mutated = fn } observe() {} disconnect() {} })
@@ -57,10 +57,12 @@ function harness(parts?: Parameters<typeof transcriptDom>[0], text = 'test test'
     })
     vi.mocked(useRef).mockImplementation(initial => refs[ref++] ??= { current: initial })
     vi.mocked(useEffect).mockClear(); vi.mocked(useLayoutEffect).mockClear()
-    tree = TranscriptFind({ lines, list, active: true, playbackInset: 0, onFinding })
-    find(tree, 'transcript-search').props.ref.current = input
-    find(tree, 'transcript-find-open').props.ref.current = trigger
-    find(tree, 'transcript-toolbar').props.ref.current = control
+    tree = TranscriptFind({ lines, list, active, pageScroll, toolbar, playbackInset: 0, onFinding })
+    if (active && tree) {
+      find(tree, 'transcript-search').props.ref.current = input
+      find(tree, 'transcript-find-open').props.ref.current = trigger
+      find(tree, 'transcript-toolbar').props.ref.current = control
+    }
     let effectIndex = 0
     for (const [effect, deps] of [...vi.mocked(useLayoutEffect).mock.calls, ...vi.mocked(useEffect).mock.calls]) {
       const index = effectIndex++, old = effects[index]
@@ -72,9 +74,13 @@ function harness(parts?: Parameters<typeof transcriptDom>[0], text = 'test test'
     return tree
   }
   render()
-  return { render, highlights, trigger, input, onFinding, dom, mutate: () => mutated(),
+  return { render, placeToolbar: (element: HTMLElement) => { toolbar = element; return render() }, activate: (value: boolean) => { active = value; render() }, highlights, trigger, input, onFinding, dom, mutate: () => mutated(),
     get: (id: string) => find(tree, id),
-    escape: () => listeners.get('keydown')!({ key: 'Escape', target: input, preventDefault() {}, stopPropagation() {} }),
+    escape: (target: unknown = input) => {
+      const event = { key: 'Escape', target, preventDefault: vi.fn(), stopPropagation: vi.fn() }
+      listeners.get('keydown')!(event)
+      return event
+    },
   }
 }
 
@@ -104,6 +110,23 @@ it.each(['', 'test', 'absent'])('keeps Close available and clears find for query
     h.get('transcript-find-open').props.onClick(); h.render()
     expect(h.get('transcript-search').props.value).toBe('')
   }
+})
+
+it.each(['menu', 'dialog'])('leaves Escape to a nested %s while transcript find stays open', role => {
+  const h = harness()
+  h.get('transcript-find-open').props.onClick(); h.render()
+  h.get('transcript-search').props.onChange({ target: { value: 'test' } }); h.render()
+  h.dom.list.contains = () => true
+  const closest = vi.fn(selector => selector === '[role="menu"], [role="dialog"]' ? { role } : null)
+  const event = h.escape({ closest })
+  h.render()
+  expect(event.preventDefault).not.toHaveBeenCalled()
+  expect(event.stopPropagation).not.toHaveBeenCalled()
+  expect(h.get('transcript-find-open').props['aria-expanded']).toBe(true)
+  expect(h.get('transcript-search').props.value).toBe('test')
+  expect(h.highlights.get('transcript-find')?.size).toBe(2)
+  h.escape(); h.render()
+  expect(h.get('transcript-find-open').props['aria-expanded']).toBe(false)
 })
 
 it('provides the Close label in every supported language', () => {
@@ -166,4 +189,25 @@ it('reveals the new query rather than consuming its scroll request on stale resu
   h.get('transcript-search').props.onChange({ target: { value: 'test' } }); h.render()
   h.get('transcript-search').props.onChange({ target: { value: 'other' } }); h.render()
   expect(h.dom.list.scrollTo).toHaveBeenLastCalledWith({ top: 1235, behavior: 'smooth' })
+})
+
+it('retains find on tab return without replaying its scroll or stealing focus', () => {
+  const h = harness()
+  h.get('transcript-find-open').props.onClick(); h.render()
+  h.get('transcript-search').props.onChange({ target: { value: 'test' } }); h.render()
+  vi.mocked(h.dom.list.scrollTo).mockClear(); h.input.focus.mockClear()
+  h.activate(false)
+  expect(h.highlights.has('transcript-find')).toBe(false)
+  h.activate(true)
+  expect(h.get('transcript-search').props.value).toBe('test')
+  expect(h.highlights.get('transcript-find')?.size).toBe(2)
+  expect(h.dom.list.scrollTo).not.toHaveBeenCalled()
+  expect(h.input.focus).not.toHaveBeenCalled()
+})
+
+it('waits for the page toolbar without inserting a temporary row above the restored transcript', () => {
+  const h = harness(undefined, 'test test', true)
+  expect(h.render()).toBeNull()
+  h.placeToolbar({} as HTMLElement)
+  expect(h.get('transcript-find-open')).toBeDefined()
 })

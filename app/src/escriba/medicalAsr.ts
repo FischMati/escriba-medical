@@ -1,4 +1,4 @@
-import * as local from '../main/asr'
+import * as local from './transcription'
 import type { AsrBackend } from '../main/asr/recordingBackend'
 
 type LocalOptions = Parameters<typeof local.hookTranscription>[0]

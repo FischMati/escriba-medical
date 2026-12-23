@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { hookTranscription } from '../../src/main/asr'
+import { hookTranscription } from '../../src/escriba/transcription'
 import { aec3, loadAec3 } from '../../src/main/yogurt/aec3'
 
 it('starting the transcription leaves the errors of the process to the app', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { openStore } from '../../src/main/store'
+import { openStore } from '../../src/escriba/medicalStore'
 import type { EscribaNativeBridge } from '../../src/escriba/bridge'
 import { SessionPlans } from '../../src/escriba/sessionPlans'
 

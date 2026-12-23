@@ -7,7 +7,6 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AnnouncementCard, Announcements, type Announcement } from '../src/renderer/src/components/Announcements'
 import { toasts } from '../src/renderer/src/components/TrashToast'
 import { LOCALES, setLanguage, t } from '../src/shared/i18n'
-import { brandText } from '../src/escriba/brand'
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), useState: vi.fn(), useEffect: vi.fn(), useRef: vi.fn() }))
 vi.mock('../src/renderer/src/components/TrashToast', () => ({ toasts: { add: vi.fn() } }))
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); setLanguage('en') })
@@ -40,7 +39,7 @@ it('renders only the eligible real Granola card, with its translated import labe
     expect(table['Granola notes']).toBeUndefined()
     expect(table['Import from Granola']).toBeUndefined()
     expect(cards[0].title).toBe(table['Use Granola?'])
-    expect(cards[0].body).toBe(brandText(table['Connect Granola to bring your meetings into Yogurt.']))
+    expect(cards[0].body).toBe(table['Connect Granola to bring your meetings into Yogurt.'])
     expect(cards[0].action).toBe(table['Import now'])
     const html = renderToStaticMarkup(createElement(AnnouncementCard, { item:cards[0], dismiss:cards[0].dismiss }))
     expect(html).toContain(t('Import now'))

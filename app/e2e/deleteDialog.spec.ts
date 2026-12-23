@@ -79,7 +79,7 @@ test('delete is centered over the whole workspace, traps focus safely and restor
     await page.keyboard.press('Escape')
     await page.mouse.click(10, 100)
     await expect(modal).toBeVisible()
-    await expect(modal).toContainText("Yogurt couldn't finish deleting this note.")
+    await expect(modal).toContainText("Couldn't delete this note.")
     await expect(yes).toBeEnabled()
     await cancel.click()
     await expect(opener).toBeFocused()

@@ -1,0 +1,17 @@
+name: Feature request
+description: Something you'd like Yogurt to do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What would you like to do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why does it matter to you?
+      description: What you do today instead, and where it gets in the way.
+    validations:
+      required: false

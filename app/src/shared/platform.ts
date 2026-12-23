@@ -10,11 +10,6 @@ export type Capabilities = {
   calendar: boolean
   /** the calendar comes from a pasted private calendar address (Windows and Linux: no system calendar to read) */
   calendarLink: boolean
-  /** importing notes from Granola (disabled in Escriba) */
-  granola?: boolean
-  mcp?: boolean
-  autoExport?: boolean
-  companion?: boolean
   /** names of the people in a call, read through Accessibility, and that permission */
   callNames: boolean
   /**
@@ -29,12 +24,10 @@ export type Capabilities = {
   mediaPause: boolean
 }
 
-export function capabilities(platform: string, env?: Record<string, string | undefined>): Capabilities {
+export function capabilities(platform: string): Capabilities {
   const mac = platform === 'darwin'
-  // Escriba desactiva calendario y Granola sin borrar módulos upstream; conserva detección de llamadas y nombres.
-  // Only tests that inject synthetic events can exercise the shared agenda controls.
-  const calendar = env?.YOGURT_FAKE === '1' && env.YOGURT_FAKE_CALENDAR === 'granted'
-  return { calendar, calendarLink: false, granola: false, callNames: mac || platform === 'linux' || platform === 'win32', permissionPrompts: mac, mediaPause: mac }
+  // Linux reads call names through AT-SPI, Windows through UI Automation (yogurt-system call-watch), the same WatchLine JSON as the Mac
+  return { calendar: true, calendarLink: !mac, callNames: mac || platform === 'linux' || platform === 'win32', permissionPrompts: mac, mediaPause: mac }
 }
 
 /** permission kinds Windows has a Settings page for (main/permissions.ts WINDOWS_SETTINGS has their links) */
@@ -82,6 +75,29 @@ export function shortcutLabel(mac: string, platform: string): string {
 /** The key held for commands (⌘K): ⌘ on a Mac, Ctrl on Windows and Linux (without the Windows key, which the system keeps) */
 export const commandKey = (e: { metaKey: boolean; ctrlKey: boolean }, platform: string): boolean =>
   platform === 'darwin' ? e.metaKey : e.ctrlKey && !e.metaKey
+
+const SYMBOL_CODES: Record<string, string> = { '/': 'Slash', '[': 'BracketLeft', ']': 'BracketRight', ',': 'Comma' }
+/**
+ * The key a shortcut press means, named the way KeyboardEvent.code names QWERTY's: 'KeyK', 'Digit1', 'Slash'. It goes by
+ * what the key types, so ⌘K is the K key on Dvorak or AZERTY too (#330: matching e.code, a key's position, made every
+ * shortcut land on the wrong key there). A key that types no Latin letter, digit or symbol of ours keeps its position:
+ * Russian and Greek layouts, dead keys, Alt held on a Mac. So does a symbol's key on a layout with no key of its own for
+ * that symbol (German has none for / or ]), and the number keys where they type symbols (AZERTY). layout: what this layout's keys type unshifted, once it is known. '' is
+ * no shortcut key.
+ */
+export function shortcutKey(e: { key: string; code: string }, layout?: ReadonlySet<string>): string {
+  const k = e.key ?? ''
+  // a named key ("Enter", "Dead") or a letter from another alphabet: its position
+  if (k.length !== 1 || k.charCodeAt(0) > 127) return e.code
+  if (/[a-z]/i.test(k)) return `Key${k.toUpperCase()}`
+  if (/[0-9]/.test(k)) return `Digit${k}`
+  if (SYMBOL_CODES[k]) return SYMBOL_CODES[k]
+  // the number row types symbols without Shift on AZERTY: those keys are still 1, 2, 3
+  if (/^Digit\d$/.test(e.code)) return e.code
+  // another symbol: the position counts only where one of ours sits on QWERTY and this layout has no key for it
+  const ours = Object.keys(SYMBOL_CODES).find((s) => SYMBOL_CODES[s] === e.code)
+  return ours && !layout?.has(ours) ? e.code : ''
+}
 
 /** One sentence's words on each computer: a Mac's as they always were; Windows and Linux share one (other) or have their own */
 export type OsWords = { mac: string } & ({ other: string } | { windows: string; linux: string })

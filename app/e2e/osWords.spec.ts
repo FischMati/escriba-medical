@@ -30,7 +30,7 @@ for (const platform of ['win32', 'linux', 'darwin'] as const) {
       await openFromCorner(page, 'settings-open')
       const settings = page.getByTestId('settings')
       const w = WORDS[platform]
-      await expect(page.getByTestId('settings-theme').locator('option[value="system"]')).toHaveText(w.theme)
+      await expect(page.getByTestId('settings-theme')).toHaveText(w.theme)
       await expect(page.getByTestId(mac ? 'settings-visibility' : 'menu-bar-toggle')).toHaveAccessibleName(w.tray)
       await expect(page.getByTestId(mac ? 'menu-bar-toggle' : 'settings-visibility')).toHaveCount(0)
       await expect(page.getByTestId('login-toggle')).toHaveAccessibleName(w.login)
@@ -39,7 +39,8 @@ for (const platform of ['win32', 'linux', 'darwin'] as const) {
       if (!mac) {
         for (const section of settingsSections) {
           await page.getByTestId('settings-nav-' + section).click()
-          const panel = page.getByTestId('settings-page-' + section)
+          // Shared links is the library page itself, shown in place of the settings rows
+          const panel = page.getByTestId(section === 'shared-links' ? 'shared-links-page' : 'settings-page-' + section)
           await expect(panel).toBeVisible()
           await expect(panel).not.toContainText(/\bMac\b|menu bar|Finder|System Settings/)
         }

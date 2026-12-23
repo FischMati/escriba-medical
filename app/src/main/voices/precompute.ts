@@ -47,7 +47,7 @@ export function roundClips(spans: Span[], known: (key: string) => boolean, audio
 type Session = { audio: Record<Track, RecentAudio>; known: Record<Track, Map<string, Float32Array>>; file: string; timer?: NodeJS.Timeout; running: boolean; recording: boolean; early: number }
 
 export function hookPrecompute(p: {
-  store: Pick<Store, 'segments'>
+  store: Pick<Store, 'segments' | 'meeting'>
   /** telling speakers apart is on, and this computer has the room for it while it records (not a small Mac) */
   on: () => boolean
   /** the voice model's file once it is downloaded and checked */
@@ -80,6 +80,8 @@ export function hookPrecompute(p: {
     const embedding = p.model()
     if (!embedding || !p.on()) return
     const { track, spans } = sideOf(id)
+    // on a call the voices only carry the names Zoom gives by who is unmuted (index.ts due): other calls aren't listened to
+    if (track === 'them' && p.store.meeting(id)?.app !== 'Zoom') return
     const clips = roundClips(spans, key => s.known[track].has(key), s.audio[track]).slice(0, ROUND_WINDOWS)
     if (!clips.length) return
     const skip = skipRound({ running: s.running, backlogMs: p.backlogMs() })

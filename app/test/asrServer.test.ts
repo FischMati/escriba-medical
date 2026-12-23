@@ -22,7 +22,7 @@ function fakeBinary(loadMs = 0, modes: string[] = ['ok']) {
     const ms = fs.readFileSync(dir + '/modes', 'utf8').split('\\n'), mode = ms[Math.min(n, ms.length) - 1]
     const a = process.argv, port = Number(a[a.indexOf('--port') + 1]), host = a[a.indexOf('--host') + 1]
     process.stderr.write('whisper_backend_init_gpu: using Vulkan0 backend\\n')
-    if (mode === 'die-loading') process.exit(1)
+    if (mode === 'die-loading') { process.stderr.write('SENTINEL_SPEECH_ERROR\\n'); process.exit(1) }
     setTimeout(() => require('http').createServer((q, r) => {
       if (q.method !== 'POST') return r.end('ok')
       q.resume()
@@ -59,6 +59,17 @@ describe.skipIf(process.platform === 'win32')('whisper server', () => {
     expect(a).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
     expect(await alive(a)).toBe(true)
     expect(await s.url()).toBe(a)
+  })
+
+  it('keeps child stderr and raw recovery errors out of diagnostics', async () => {
+    const srv = make(fakeBinary(0, ['die-loading']))
+    await expect(srv.url()).rejects.toThrow(/^whisper-server exited \(1\)$/)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      vi.spyOn(srv, 'wedged').mockRejectedValueOnce(new Error('SENTINEL_SPEECH_ERROR'))
+      expect(await recoverer(srv)('gone')).toBe(false)
+      expect(log.mock.calls).toEqual([['ASR server-recovery-failed']])
+    } finally { log.mockRestore() }
   })
 
   it('turns on VAD with the bundled model when there is one, so whisper only reads the stretches with speech', async () => {

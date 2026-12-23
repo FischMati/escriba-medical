@@ -1,4 +1,4 @@
-import { openFromCorner } from './cornerNavigation'
+import { closeSettings, openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -99,6 +99,8 @@ test('switched off in Settings: it asks as before', async () => {
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-checked', 'false')
     await expect.poll(() => JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8')).stopWhenCallEnds).toBe(false)
+    await closeSettings(page)
+    await expect(page.getByTestId('home')).toBeVisible()
     await callAndRecord(app, page)
     await fake(app, 'silence', 60_000)
     await signals(app, { micApps: [], events: [event()] })

@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from 'react'
+import type { ComponentProps, KeyboardEvent } from 'react'
 import { Folder, Star, Heart, Flag, Bookmark, BriefcaseBusiness, FolderPeople, Handshake, FolderChat, Video, CalendarDays, Clock, Target, Lightbulb, Rocket, Code, Palette, Megaphone, GraduationCap, BookOpen, FlaskConical, Coffee, House, Plane } from './Icons'
 import { FOLDER_ICONS, FOLDER_COLORS, type FolderAppearance, type FolderIconId, type FolderColor } from '../../../shared/folderAppearance'
 import { t } from '../../../shared/i18n'
@@ -10,6 +10,13 @@ const icons = { folder: Folder, star: Star, heart: Heart, flag: Flag, bookmark: 
 export function FolderGlyph({ appearance, size = 16 }: { appearance: FolderAppearance; size?: number }) {
   const Icon = icons[appearance.icon] ?? Folder
   return <span className="folder-glyph" data-folder-icon={appearance.icon} data-folder-color={appearance.color} aria-hidden="true"><Icon size={size} /></span>
+}
+
+/** The same filed-folder label in the meeting list and the note's picker button. */
+export function FolderPill({ folder, loading = false, showIcon = false, ...button }: { folder: FolderAppearance & { name: string }; loading?: boolean; showIcon?: boolean } & ComponentProps<'button'>) {
+  const props = { className: 'meeting-folder-pill', 'data-folder-color': folder.color, title: folder.name }
+  const content = <>{showIcon ? <FolderGlyph appearance={folder} size={12} /> : <span className="meeting-folder-dot" aria-hidden="true" />}<span className="meeting-folder-name">{loading ? <span className="loading-bar" style={{ width: 46 }} /> : folder.name}</span></>
+  return button.onClick ? <button {...button} {...props} disabled={loading}>{content}</button> : <span {...props}>{content}</span>
 }
 
 function arrowChoice(e: KeyboardEvent<HTMLDivElement>, columns: number) {

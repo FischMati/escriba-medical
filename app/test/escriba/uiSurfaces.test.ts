@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { capabilities, supportedKinds } from '../../src/shared/platform'
+import { supportedKinds } from '../../src/shared/platform'
+import { medicalCapabilities } from '../../src/escriba/capabilities'
 import { firstRunPlan } from '../../src/shared/onboarding'
 import { MARK, MARK_TILE } from '../../src/shared/logo'
 import { BootScreen, MacLaunch } from '../../src/renderer/src/components/BootScreen'
@@ -25,10 +26,9 @@ const ALL_MISSING = {
 describe('Escriba disabled surfaces (Calendario y Granola)', () => {
   it('desactiva calendar, calendarLink y granola en macOS y Windows', () => {
     for (const os of ['darwin', 'win32', 'linux']) {
-      const caps = capabilities(os)
+      const caps = medicalCapabilities(os)
       expect(caps.calendar).toBe(false)
       expect(caps.calendarLink).toBe(false)
-      expect(caps.granola).toBe(false)
       expect(supportedKinds(caps)).not.toContain('calendar')
     }
     expect(escribaGranolaEnabled()).toBe(false)
@@ -36,9 +36,9 @@ describe('Escriba disabled surfaces (Calendario y Granola)', () => {
 
   it('el onboarding nunca incluye paso de calendario ni de Granola', async () => {
     for (const os of ['darwin', 'win32']) {
-      const caps = capabilities(os)
+      const caps = medicalCapabilities(os)
       const plan = await firstRunPlan({
-        granola: !!caps.granola,
+        granola: escribaGranolaEnabled(),
         ask: true,
         welcomed: false,
         introSeen: false,
@@ -52,7 +52,7 @@ describe('Escriba disabled surfaces (Calendario y Granola)', () => {
 
   it('oculta la opción before-calendar en MeetingReminderSetting cuando calendar está apagado', () => {
     const prev = (globalThis as { window?: unknown }).window
-    ;(globalThis as { window?: unknown }).window = { yogurt: { capabilities: capabilities('darwin') } }
+    ;(globalThis as { window?: unknown }).window = { yogurt: { capabilities: medicalCapabilities('darwin') } }
     try {
       const html = renderToStaticMarkup(
         createElement(MeetingReminderSetting, {
@@ -109,8 +109,8 @@ describe('Escriba paleta dark mode (indice.css) y logo de arranque', () => {
 
   it('usa textos naturales en español al descargar el modelo de resúmenes y mantiene enhance.ts sin plantillas', () => {
     setLanguage('es')
-    const waitCopy = t("Your summary is waiting for Yogurt's AI to download.")
-    expect(waitCopy).toBe('Descargando el modelo de resúmenes…')
+    const waitCopy = t("Your question is waiting for Yogurt's AI to download.")
+    expect(waitCopy).toBe('Descargando el modelo local…')
     expect(waitCopy).not.toContain('espera a que se descargue la IA')
     expect(t('Downloading AI · {percent}', { percent: '21 %' })).toBe('Descargando modelo local · 21 %')
 
@@ -125,7 +125,7 @@ it('el selector de idioma dice que se elige el principal y que otro se reconoce 
   const main = 'Elegí el idioma principal de tus sesiones. Si aparece otro, se reconoce a los pocos segundos.'
   const shown = (file: string, at: RegExp) =>
     t(at.exec(readFileSync(join(import.meta.dirname, '../../src/renderer/src/components', file), 'utf8'))![1])
-  expect(shown('SpokenSetting.tsx', /settings-description">{t\('(.+?)'\)/)).toBe(`${main} Automático sirve cuando no sabés cuál se va a hablar.`)
+  expect(shown('SpokenSetting.tsx', /t\('(Pick the language.+?)'\)/)).toBe(`${main} Automático sirve cuando no sabés cuál se va a hablar.`)
   expect(shown('SpokenMenu.tsx', /const about = t\('(.+?)'\)/)).toBe(main)
 })
 

@@ -38,13 +38,16 @@ async function finished(app: ElectronApplication, page: Page) {
   await page.getByTestId('note-stop').click()
 }
 
-test('once the meeting is over its voices are told apart, and the turns get Speaker 1 and 2', async () => {
+// voices are told apart only in a room on one microphone: on a call the other side is already its own track, and
+// numbering its voices got people wrong
+test('on a call the voices number no one: a meeting whose call app named no one stays Them, with telling speakers apart on', async () => {
   const { app, page } = await launch({ YOGURT_FAKE_AX: 'denied', YOGURT_FAKE_VOICES: '1' })
   try {
     await finished(app, page)
     await page.getByTestId('note-transcript-toggle').click()
-    await expect(whoOf(page, 'The site goes live on Tuesday')).toHaveText('Speaker 1')
-    await expect(whoOf(page, 'She will send a draft')).toHaveText('Speaker 2')
+    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', /^(stopped|done)$/)
+    await expect(whoOf(page, 'The site goes live on Tuesday')).toHaveText('Them')
+    await expect(whoOf(page, 'She will send a draft')).toHaveText('Them')
   } finally { await app.close() }
 })
 
@@ -70,21 +73,17 @@ test('the mic\'s own turns are always You, and no name can be clicked to change 
   } finally { await app.close() }
 })
 
-test('Settings has a Beta section, last in the list, where Tell speakers apart is off until switched on', async () => {
+test('Tell speakers apart is a switch in Recording & notes, and Settings has no Beta section while it has nothing to try', async () => {
   const { app, page } = await launch()
   try {
-    await fake(app, 'go', '/settings/beta')
-    const panel = page.getByTestId('settings-page-beta')
-    await expect(panel).toBeVisible()
-    await expect(page.getByTestId('settings-nav-beta')).toHaveAttribute('aria-current', 'page')
-    await expect(panel.getByTestId('settings-beta-intro')).toHaveText('Try things we’re still working on. They may change or have rough edges.')
-    const toggle = panel.getByTestId('settings-beta-tellSpeakersApart-toggle')
-    await expect(toggle).toHaveAttribute('aria-checked', 'false')
-    await expect(panel.getByTestId('settings-beta-tellSpeakersApart')).toContainText('downloads a small model, about 100 MB')
-    await toggle.click()
-    await expect(toggle).toHaveAttribute('aria-checked', 'true')
-    // and it is no longer under Recording
     await fake(app, 'go', '/settings/recording')
-    await expect(page.getByTestId('settings-page-recording').getByText('Tell speakers apart', { exact: true })).toHaveCount(0)
+    const panel = page.getByTestId('settings-page-recording')
+    await expect(panel).toBeVisible()
+    await expect(page.getByTestId('settings-nav-beta')).toHaveCount(0)
+    const toggle = panel.getByTestId('settings-speakers-apart-toggle')
+    await expect(panel.getByTestId('settings-speakers-apart')).toContainText('For in-person meetings recorded on one microphone')
+    const was = await toggle.getAttribute('aria-checked')
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-checked', was === 'true' ? 'false' : 'true')
   } finally { await app.close() }
 })

@@ -237,7 +237,7 @@ function Ask({ screen, step, leaving, state, progress, onOn, onLater }: {
   const denied = flow.status === 'denied'
   const label = back ? t('Continue') : away || denied ? t('Open System Settings') : t('Allow')
   const note = away ? <GuideNote kind={kind} />
-    : flow.phase === 'failed' ? <p data-testid="step-access-status" role="status" className="ob-note">{t("Couldn't check access. Try again.")}</p>
+    : flow.phase === 'failed' ? <p data-testid="step-access-status" role="status" className="ob-note">{t("Couldn't check access.")}</p>
       : flow.phase === 'idle' && denied ? <p data-testid="step-access-status" role="status" className="ob-note">{t('This was turned off before, so only System Settings can turn it on. Yogurt shows you where.')}</p>
         : null
   // the picture changes only when there is a new thing to show: System Settings, or the screen's own drawing

@@ -2,12 +2,12 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, expect, it, vi } from 'vitest'
 import { medicalAsr } from '../../src/escriba/medicalAsr'
-import { hookTranscription, settleTranscription, transcriptOpen, transcriptionBacklogMs, type RecordedOptions } from '../../src/main/asr'
+import { hookTranscription, settleTranscription, transcriptOpen, transcriptionBacklogMs, type RecordedOptions } from '../../src/escriba/transcription'
 import { Capture, encodeFrame, hookCapture, recordingFinished, type CaptureProc } from '../../src/main/capture'
 import { activeMeeting, initMeetings, onMeetingStart, onMeetingStop, startMeeting, stopMeeting } from '../../src/main/meeting'
 import { continueMeeting } from '../../src/main/recordingContinuity'
 import { createSavedTranscriptions } from '../../src/main/savedTranscription'
-import { openStore } from '../../src/main/store'
+import { openStore } from '../../src/escriba/medicalStore'
 
 vi.mock('../../src/main/yogurt/aec3', () => ({ loadAec3: async () => {}, aec3: () => null }))
 const cleanup: Array<() => void> = []

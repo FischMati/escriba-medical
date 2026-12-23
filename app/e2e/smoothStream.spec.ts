@@ -79,7 +79,8 @@ test('while an answer is written it only ever shows the start of the answer; a s
     await page.reload()
     await page.getByTestId('chat-open').click()
     await expect(page.getByTestId('chat-turn')).toHaveAttribute('data-status', 'stopped')
-    expect(tidy(await page.getByTestId('chat-answer').innerText())).toBe(tidy(settled.text))
+    // the answer is drawn right after the turn says stopped: wait for it rather than reading the frame between the two
+    await expect.poll(async () => tidy(await page.getByTestId('chat-answer').innerText())).toBe(tidy(settled.text))
   } finally { await app.close() }
 })
 

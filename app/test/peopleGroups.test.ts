@@ -5,7 +5,7 @@ const row = (email: string | null, i: number) => ({ p: { name: `Attendee ${i}`, 
 it('groups case-insensitive domains, sorts company labels and preserves original rows and indices', () => {
   const rows = [row('one@zeta.example', 0), row(' TWO@NORTH-LINE.EXAMPLE ', 1), row('three@north-line.example', 2), row('four@north-line.test', 3)]
   const groups = groupPeople(rows)
-  expect(groups.map(g => g.label)).toEqual(['North Line', 'North Line', 'Zeta'])
+  expect(groups.map(g => g.label)).toEqual(['North-Line', 'North-Line', 'Zeta'])
   expect(groups.map(g => g.domain)).toEqual(['north-line.example', 'north-line.test', 'zeta.example'])
   expect(groups[0].people).toEqual([rows[1], rows[2]])
   expect(groups[0].people[0]).toBe(rows[1])
@@ -27,4 +27,7 @@ it('keeps self markers and derives initials from the first and last words', () =
   expect(initials('')).toBe('')
   expect(initials('参会 者')).toBe('参者')
   expect(initials('𐐨 Test')).toBe('𐐀T')
+})
+it('keeps a hyphen in a company name and makes underscores spaces', () => {
+  expect(groupPeople([row('a@q-r.example', 0), row('b@acme.example', 1), row('c@blue_sky.example', 2)]).map(g => g.label)).toEqual(['Acme', 'Blue Sky', 'Q-R'])
 })

@@ -82,10 +82,16 @@ function placeCitations(nodes: PMNode[], pending: boolean, meetings?: Map<number
       out.push(node)
     }
   }
-  const sentences = sourceSentences(out.map(n => n.text ?? '').join(''))
-  let offset = 0
+  const text = out.map(n => n.text ?? '').join(''), sentences = sourceSentences(text)
+  let offset = 0, previousCitation = 0
   for (const node of out) {
-    if (node.type === 'citation') node.attrs!.sentence = sentences.find(s => offset > s.index && offset <= s.end)?.text ?? ''
+    if (node.type === 'citation') {
+      const sentence = sentences.find(s => offset > s.index && offset <= s.end)
+      node.attrs!.sentence = sentence?.text ?? ''
+      // An inline marker supports the preceding claim, not the rest of its sentence.
+      node.attrs!.passage = sentence ? text.slice(Math.max(sentence.index, previousCitation), offset).trim() : ''
+      previousCitation = offset
+    }
     offset += node.text?.length ?? 0
   }
   if (meetings) {

@@ -59,7 +59,7 @@ struct RecordingActivityState: Codable, Hashable, Sendable {
     }
 }
 
-enum RecordingCommand: Sendable { case stop, togglePause }
+enum RecordingCommand: Sendable { case start, stop, toggle, togglePause }
 
 enum RecordingIntentError: LocalizedError {
     case openApp, activitiesOff, failed(String)

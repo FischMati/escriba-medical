@@ -9,7 +9,7 @@ import { ownAudio } from '../../src/escriba/splitAudio'
 import { registerEscribaIpc } from '../../src/escriba/syncBridge'
 import { mergeBackup } from '../../src/main/backup'
 import { createSavedTranscriptions } from '../../src/main/savedTranscription'
-import { openStore } from '../../src/main/store'
+import { openStore } from '../../src/escriba/medicalStore'
 
 const { handlers } = vi.hoisted(() => ({ handlers: new Map<string, (event: unknown, arg: unknown) => any>() }))
 vi.mock('electron', () => ({ ipcMain: { handle: (name: string, fn: (event: unknown, arg: unknown) => any) => handlers.set(name, fn) } }))

@@ -39,8 +39,9 @@ export function useNoteCalendar(m: Meeting) {
       if (active) setDetails({ key, result, colors: Object.fromEntries((list?.calendars ?? []).filter(c => /^#[0-9a-f]{6}$/i.test(c.color ?? '')).map(c => [c.id, c.color!])) })
     })
     const off = window.yogurt.calendar.onChange(refresh)
+    const offEvents = window.yogurt.calendar.onEventsChange(refresh)
     window.addEventListener('focus', refresh)
-    return () => { active = false; off(); window.removeEventListener('focus', refresh) }
+    return () => { active = false; off(); offEvents(); window.removeEventListener('focus', refresh) }
   }, [enabled, key, at, revision, refresh])
   return { details: enabled && details?.key === key ? details : undefined, refresh }
 }

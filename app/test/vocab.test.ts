@@ -88,7 +88,7 @@ describe('respell', () => {
     expect(respell("The Zentric checklist and zentric data, Kentrik's SDK and Zantrik.", w)).toBe("The Zentrik checklist and Zentrik data, Zentrik's SDK and Zentrik.")
     expect(respell('Taran said the North wind sync and northwin are fine.', w)).toBe('Tarun said the North wind sync and Northwind are fine.')
   })
-  it('leaves everyday words alone: a lowercase word is never taken for a name, and short words are never touched', () => {
+  it.skipIf(noDictionary)('leaves everyday words alone: a lowercase word is never taken for a name, and short words are never touched', () => {
     expect(respell('a grand plan, hills and a job for Joe', w)).toBe('a grand plan, hills and a job for Joe')
     expect(respell('Mehar said so.', w)).toBe('Mehra said so.')
     // a company that is an everyday word too: only a capitalised word is taken for it
@@ -96,6 +96,67 @@ describe('respell', () => {
   })
   it('changes nothing with no words to go by', () => {
     expect(respell('Zentric', { title: 'x', names: [], companies: [] })).toBe('Zentric')
+  })
+})
+
+describe('respell: names heard apart, by sound, and what must stay', () => {
+  const none = { title: '', companies: [] }
+  it.skipIf(noDictionary)('joins a name heard as two words, and fixes one spelled the way it sounds', () => {
+    const w = { ...none, names: ['Kaylin Brooks', 'Siobhan Teague'] }
+    expect(respell('Thanks, Kay Lynn. I think Kaylynn is right.', w)).toBe('Thanks, Kaylin. I think Kaylin is right.')
+    expect(respell('Over to Brookes then.', w)).toBe('Over to Brooks then.')
+  })
+  it.skipIf(noDictionary)('joins a brand heard as two words, and splits one heard as one', () => {
+    const w = { ...none, names: [], jargon: ['Quillpad', 'Acme Rocketry'] }
+    expect(respell('We moved the docs to Quill Pad and quill-pad.', w)).toBe('We moved the docs to Quillpad and Quillpad.')
+    expect(respell('The Acmerocketry team.', w)).toBe('The Acme Rocketry team.')
+  })
+  it('leaves an everyday word alone though a name sounds like it', () => {
+    expect(respell('Mark the date. We will mark it.', { ...none, names: ['Marc Dupont'] })).toBe('Mark the date. We will mark it.')
+    expect(respell('I will send it, will you?', { ...none, names: ['Will Ortega'] })).toBe('I will send it, will you?')
+    expect(respell('Get me the file and a copy.', { ...none, names: ['Ana Ruiz'] })).toBe('Get me the file and a copy.')
+  })
+  it('never makes a name of an acronym, and never touches a number', () => {
+    const w = { ...none, names: ['Cuba Reyes', 'Xavier Tran'], jargon: ['X2000', 'QBR'] }
+    expect(respell('The QBR is Tuesday. The X200 ships with the X-200.', w)).toBe('The QBR is Tuesday. The X200 ships with the X-200.')
+  })
+  it.skipIf(noDictionary)('spells an acronym the way the person typed it only when its letters match exactly', () => {
+    expect(respell('Prep the qbr deck and the Q B R notes, not the QPR one.', { ...none, names: [], jargon: ['QBR'] })).toBe('Prep the QBR deck and the QBR notes, not the QPR one.')
+  })
+  it.skipIf(noDictionary)('changes nothing when two names fit equally well', () => {
+    expect(respell('Ask Jaxen about it.', { ...none, names: ['Jaxon Bell', 'Jaxen Moss'] })).toBe('Ask Jaxen about it.')
+    expect(respell('Ask Jaxan about it.', { ...none, names: ['Jaxon Bell', 'Jaxen Moss'] })).toBe('Ask Jaxan about it.')
+  })
+  it('never changes part of a word, or of a web address', () => {
+    expect(respell('The Zentrikify plugin.', { ...none, names: [], companies: ['Zentrik'] })).toBe('The Zentrikify plugin.')
+    expect(respell('Go to demo.zentric.com or mail ops@zentric.example.', { ...none, names: [], companies: ['Zentrik'] })).toBe('Go to demo.zentric.com or mail ops@zentric.example.')
+  })
+  it.skipIf(noDictionary)('finishes a term cut short by a letter or two', () => {
+    expect(respell('We built it at Quillp, and Quill is a word.', { ...none, names: [], jargon: ['Quillpad'] })).toBe('We built it at Quillpad, and Quill is a word.')
+    // the line may end mid-word, the rest on the next line
+    expect(respell('We built it at Quillp', { ...none, names: [], jargon: ['Quillpad'] })).toBe('We built it at Quillp')
+  })
+  it.skipIf(noDictionary)('fixes a short name heard as a longer one it starts like, and d heard as t', () => {
+    expect(respell('Thanks, Keston. Over to Kesty.', { ...none, names: ['Kesty Vale'] })).toBe('Thanks, Kesty. Over to Kesty.')
+    expect(respell('Pricing for Vlegate is set.', { ...none, names: [], jargon: ['Vligade'] })).toBe('Pricing for Vligade is set.')
+  })
+  it.skipIf(noDictionary)("takes a title's own proper nouns, for capitalised words only", () => {
+    const w = { title: 'Weekly sync: Zentrik roadmap and OKRs', names: [], companies: [] }
+    expect(respell('The Zentric roadmap, and zentric too. Our OKRs.', w)).toBe('The Zentrik roadmap, and zentric too. Our OKRs.')
+    expect(respell('Sync on the Roadmap.', w)).toBe('Sync on the Roadmap.')
+    // everyday words that only make up a title's word are left as said
+    expect(respell('Right after Stand Up.', { title: 'Standup', names: [], companies: [] })).toBe('Right after Stand Up.')
+  })
+})
+
+describe('meetingWords from the call', () => {
+  const none = { title: '', companies: [] }
+  it('has the names the call app showed talking, not its notices or numbered voices', () => {
+    const lines = [{ speaker: 'me' }, { speaker: 'Kaylin Brooks' }, { speaker: 'Speaker 2' }, { speaker: null }, { speaker: 'Waiting room (1)' }]
+    expect(meetingWords({ title: '', titleSource: 'generic', attendees: [{ name: 'Tarun Mehra', email: null }] }, lines).names).toEqual(['Tarun Mehra', 'Kaylin Brooks'])
+  })
+  it.skipIf(noDictionary)('never spells with a notice the call app listed as a person', () => {
+    expect(respell('The pannel is opne.', { ...none, names: ['People panel is open', 'Memory usage: 262 MB'] })).toBe('The pannel is opne.')
   })
 })
 
@@ -138,7 +199,6 @@ describe('personal jargon', () => {
   it('leaves everyday words alone, as for names and companies', () => {
     const w = { ...none, jargon: ['Stripe', 'API'] }
     expect(respell('a stripe of paint and a strip of tape, the APO', w)).toBe('a stripe of paint and a strip of tape, the APO')
-    // Yogurt v0.3.123 distinguishes a normal sentence capital from a name in the middle.
     expect(respell('Strip is where we pay, and we pay with Strip.', w)).toBe('Strip is where we pay, and we pay with Stripe.')
   })
 })
@@ -150,3 +210,4 @@ describe('the word list for lowercase respelling', () => {
     expect(dictionaryFiles('linux', '/opt/y/resources')).toEqual([expect.stringMatching(/[\\/]opt[\\/]y[\\/]resources[\\/]dict[\\/]words$/), expect.stringMatching(/resources[\\/]dict[\\/]words$/), '/usr/share/dict/words'])
   })
 })
+

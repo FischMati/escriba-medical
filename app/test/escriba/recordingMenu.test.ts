@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { createRecordingMenu } from '../../src/escriba/recordingMenu'
-import { capabilities } from '../../src/shared/platform'
+import { medicalCapabilities } from '../../src/escriba/capabilities'
 import type { CalEvent } from '../../src/main/calendar'
 
 const event: CalEvent = { id: 'scheduled', title: 'Synthetic event', start: 20, end: 120, attendees: [], url: ' https://example.test/join ' }
@@ -98,9 +98,9 @@ it.each(['close', 'replace'])('invalidates even an in-flight calendar read on %s
 it('keeps the Medical calendar off outside the explicit synthetic agenda fixture', () => {
   const granted = { YOGURT_FAKE_CALENDAR: 'granted' }
   for (const os of ['darwin', 'win32', 'linux']) {
-    expect(capabilities(os).calendar).toBe(false)
-    expect(capabilities(os, granted).calendar).toBe(false)
-    expect(capabilities(os, { YOGURT_FAKE: '1' }).calendar).toBe(false)
-    expect(capabilities(os, { YOGURT_FAKE: '1', ...granted })).toMatchObject({ calendar: true, calendarLink: false })
+    expect(medicalCapabilities(os).calendar).toBe(false)
+    expect(medicalCapabilities(os, granted).calendar).toBe(false)
+    expect(medicalCapabilities(os, { YOGURT_FAKE: '1' }).calendar).toBe(false)
+    expect(medicalCapabilities(os, { YOGURT_FAKE: '1', ...granted })).toMatchObject({ calendar: true, calendarLink: false })
   }
 })

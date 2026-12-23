@@ -4,14 +4,15 @@ import { ChevronDown, ChevronUp, Search, X } from './Icons'
 import { t } from '../../../shared/i18n'
 import { stepTranscriptMatch, transcriptMatchIndex, transcriptFindScrollTop, type TranscriptMatch } from '../../../shared/transcriptFind'
 import { useLanguage } from '../i18n'
-import { command, keys, onMac } from '../keys'
+import { command, keys, onMac, pressed } from '../keys'
 import { scrollBehavior } from '../motion'
 import { transcriptFindRanges } from '../transcriptFindRanges'
 
 type Props = {
   lines: ReadonlyArray<{ track: string; startMs: number; text: string }>
-  list: RefObject<HTMLOListElement | null>
+  list: RefObject<HTMLElement | null>
   active: boolean
+  pageScroll?: boolean
   playbackInset: number
   /** called before find scrolls the list itself, so the player can tell it from the person's own scroll */
   beforeScroll?: () => void
@@ -21,7 +22,7 @@ type Props = {
 }
 
 /** Search owns its state and paints native text ranges; keystrokes never redraw the transcript. */
-export function TranscriptFind({ lines, list, active, playbackInset, beforeScroll, onFinding, toolbar, onClose }: Props) {
+export function TranscriptFind({ lines, list, active, pageScroll = false, playbackInset, beforeScroll, onFinding, toolbar, onClose }: Props) {
   useLanguage()
   const countId = useId(), fieldId = useId()
   const [open, setOpen] = useState(false), [query, setQuery] = useState('')
@@ -94,23 +95,27 @@ export function TranscriptFind({ lines, list, active, playbackInset, beforeScrol
     if (reveal.current && range && el) {
       const r = range.getBoundingClientRect(), box = el.getBoundingClientRect()
       const field = input.current?.getBoundingClientRect()
-      const top = field && field.bottom > box.top && r.right > field.left && r.left < field.right ? field.bottom + 8 : box.top
+      const pinned = box.top + (pageScroll ? parseFloat(getComputedStyle(el).scrollPaddingTop) || 0 : 0)
+      const top = field && field.bottom > pinned && r.right > field.left && r.left < field.right ? field.bottom + 8 : pinned
       const target = transcriptFindScrollTop(r, { top, bottom: box.bottom - playbackInset, scrollTop: el.scrollTop })
       if (r.height && target !== null) { beforeScroll?.(); el.scrollTo({ top: target, behavior: scrollBehavior() }) }
     }
     reveal.current = false
     return () => { if (CSS.highlights.get('transcript-find-current') === highlight) CSS.highlights.delete('transcript-find-current') }
-  }, [ranges, index, selected, navigation, active, playbackInset, list, found.query, query])
+  }, [ranges, index, selected, navigation, active, pageScroll, playbackInset, list, found.query, query])
 
   useEffect(() => {
     if (!active) return
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || document.querySelector('dialog:modal, [aria-modal="true"]')) return
-      if (command(event) && (event.code === 'KeyF' || event.code === 'KeyG')) {
+      const key = pressed(event)
+      if (command(event) && (key === 'KeyF' || key === 'KeyG')) {
         event.preventDefault(); event.stopPropagation()
-        if (event.code === 'KeyF') show()
+        if (key === 'KeyF') show()
         else if (searching) move(event.shiftKey ? -1 : 1)
       } else if (event.key === 'Escape' && open && (controlRef.current?.contains(event.target as Node) || list.current?.contains(event.target as Node))) {
+        // The page scroller also contains metadata menus, which own their Escape.
+        if ((event.target as Element | null)?.closest?.('[role="menu"], [role="dialog"]')) return
         event.preventDefault(); event.stopPropagation(); close()
       }
     }
@@ -148,5 +153,5 @@ export function TranscriptFind({ lines, list, active, playbackInset, beforeScrol
   </div>
     {onClose && <div className="transcript-actions"><button data-testid="transcript-close" onClick={onClose} aria-label={t('Hide transcript')} title={t('Hide transcript')} className="ghost-btn workspace-icon"><ChevronDown size={15} aria-hidden="true" /></button></div>}
   </div>
-  return active ? toolbar ? createPortal(control, toolbar) : control : null
+  return active ? toolbar ? createPortal(control, toolbar) : pageScroll ? null : control : null
 }

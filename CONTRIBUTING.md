@@ -12,7 +12,7 @@ Thanks for wanting to help. A few things make a pull request easy to say yes to.
 
 1. **Screenshots.** For anything a person can see, add screenshots or a short recording, before and after. A change nobody can see (a crash fix, a speed-up) needs none; say so.
 2. **Manual testing.** Run Yogurt with your change and use it the way a person would. Under a "Manual testing" heading, write what you did, on which computer and system, and what happened. Passing tests are not enough, and "should work" is not testing.
-3. **Tests** for the logic you changed, where the code has tests around it.
+3. **Tests** for the logic you changed, where the code has tests around it. End-to-end tests check what a person can do: a control is there and works, the right text shows, a recording saves. Don't check in tests of how something looks or moves (animation timing, fades, pixel positions, "stays centred", screenshots): they break on every design change and slow CI without catching bugs. Keep those local if they help you.
 4. **One thing per pull request**, with a short description in your own words of what changed and why.
 
 ## No AI slop

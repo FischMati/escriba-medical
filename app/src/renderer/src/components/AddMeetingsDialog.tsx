@@ -82,7 +82,7 @@ export function AddMeetingsDialog({ folder, onDone }: { folder: Folder; onDone(a
             <small>{date.format(row.startedAt)}{row.inFolder && <> · {t('In this folder')}</>}</small></span>
         </label>)}
     </div></ScrollFade>
-    {saveFailed && <p className="modal-error" role="alert">{t("Yogurt couldn't make that change. Try again.")}</p>}
+    {saveFailed && <p className="modal-error" role="alert">{t("Couldn't add these meetings.")}</p>}
     <div className="modal-actions">
       <button className="modal-button primary" disabled={busy || loadFailed || !selected.length} onClick={() => void save()}>
         {selected.length ? t('Add {count} meetings to folder', { count: selected.length }) : t('Add meetings')}

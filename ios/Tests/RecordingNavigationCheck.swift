@@ -68,5 +68,18 @@ import Foundation
             assert(RecordingLink.recordingID(in: URL(string: invalid)!) == nil, invalid)
         }
         print("PASS: stale link leaves newer audio untouched; malformed and command-like URLs are ignored")
+        // Shortcuts, the Action Button or the Record control had to open Yogurt: Record once, never again later.
+        let asked = RecordingNavigation()
+        RecordingController.active = nil
+        asked.record()
+        var shown = await asked.destination(model: model)
+        assert(shown == .live && !asked.recordAsked)
+        shown = await asked.destination(model: model)
+        assert(shown == nil)
+        // One of them started a recording out of sight: Yogurt shows it when it opens.
+        RecordingController.active = recording
+        shown = await asked.destination(model: model)
+        assert(shown == .live && recording.starts == 1 && recording.stops == 0)
+        print("PASS: Record asked from outside opens once; a recording started out of sight is shown")
     }
 }

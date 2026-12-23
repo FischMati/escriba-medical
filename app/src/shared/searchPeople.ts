@@ -1,5 +1,6 @@
 import type { CalEvent, Person } from './types'
 import { personEmail } from './people'
+import { matchesEvent } from './calendarIdentity'
 import { parseSearchQuery, searchWords, type SearchOptions } from './searchQuery'
 
 const nameKey = (name: string) => name.trim().toLocaleLowerCase().replace(/\s+/g, ' ')
@@ -16,16 +17,21 @@ export function matchSearchPeople<P extends Person>(query: string, people: P[], 
   const chosenKeys = new Set(chosen.map(searchPersonKey))
   const exact: SearchPersonMatch<P>[] = []
   const withPerson = /\bwith\s+/i.test(query)
+  // In an all-ASCII query a name or email can only be there if each of its ASCII letter and digit runs is (case aside):
+  // only those people get a pattern built. One per person on every key press was most of a search's time (y591).
+  const ascii = /^[\x00-\x7F]*$/.test(query) ? query.toLowerCase() : undefined
+  const mayBeIn = (label: string) => !ascii || (label.match(/[a-z0-9]+/gi) ?? []).every(run => ascii.includes(run.toLowerCase()))
   for (const person of candidates) {
     const selected = chosenKeys.has(searchPersonKey(person))
     const firstName = person.name.trim().split(/\s+/)[0]
     const labels = [person.email?.trim(), ...(selected || person.name.trim().split(/\s+/).length > 1 ? [person.name.trim()] : [])].filter((s): s is string => !!s)
     for (const label of labels) {
+      if (!mayBeIn(label)) continue
       const match = new RegExp(`(?<![\\p{L}\\p{N}@._+-])${escape(label).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}@._+-])`, 'iu').exec(query)
       if (match) { exact.push({ person, start: match.index, end: match.index + match[0].length }); break }
     }
     // A first name after "with" is explicit. Shared first names still go through disambiguation below.
-    if (withPerson && firstName && !exact.some(m => m.person === person)) {
+    if (withPerson && firstName && mayBeIn(firstName) && !exact.some(m => m.person === person)) {
       const match = new RegExp(`\\bwith\\s+(${escape(firstName)})(?![\\p{L}\\p{N}@._+-])`, 'iu').exec(query)
       if (match) exact.push({ person, start: match.index + match[0].length - match[1].length, end: match.index + match[0].length })
     }
@@ -72,7 +78,7 @@ export function matchSearchPeople<P extends Person>(query: string, people: P[], 
 
 /** This event's invitees lead, then recently met people, then other invitees that day. */
 export function attendeeSuggestions(query: string, known: Person[], attendees: Person[], me: string, events: CalEvent[] = [], eventId?: string | null): Person[] {
-  const event = events.find(e => e.id === eventId || e.aliases?.includes(eventId!))
+  const event = events.find(e => matchesEvent(e, eventId ?? null))
   const people = [...(event?.attendees ?? []), ...known, ...events.filter(e => e !== event).flatMap(e => e.attendees)]
   const namedEmails = new Set(people.filter(p => p.email?.trim()).map(p => nameKey(p.name)))
   const excluded = [...attendees, { name: me, email: null }, ...people.filter(p => nameKey(p.name) === nameKey(me))]

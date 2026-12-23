@@ -1,5 +1,6 @@
-# Every push and pull request: typecheck, unit tests, then the end-to-end tests with stand-ins (YOGURT_FAKE), hidden.
-# The Mac job runs everything; Windows and Linux typecheck, unit-test, build their helpers and run the e2e specs that work there.
+# Pull requests: Linux only (typecheck, unit tests, its helpers, the e2e specs that work there), which starts at once.
+# Pushes to main: everything. The Mac job runs all the e2e tests with stand-ins (YOGURT_FAKE); Windows also clicks
+# through the real installer. A release is cut only when main's full run is green.
 name: CI
 
 # Docs, licence text and the iPhone app (ios/, tested with swift test) don't run it. A newer push to the same branch
@@ -7,9 +8,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', '**/*.md', 'LICENSE', 'ios/**']
+    paths-ignore: ['docs/**', '**/*.md', 'LICENSE', 'ios/**', 'share/**']
   pull_request:
-    paths-ignore: ['docs/**', '**/*.md', 'LICENSE', 'ios/**']
+    paths-ignore: ['docs/**', '**/*.md', 'LICENSE', 'ios/**', 'share/**']
   workflow_dispatch:
 
 concurrency:
@@ -21,6 +22,8 @@ jobs:
     # Xcode 26: the helpers use macOS 26's speech APIs. The Mac end-to-end tests are split over 4 machines at once
     # (about 53 min on one); this is a public repo, so the Mac runners cost nothing. Part 1 also typechecks and unit-tests.
     name: test (${{ matrix.shard }}/4)
+    # main only: a PR waited an hour for Mac runners
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -52,14 +55,6 @@ jobs:
         env:
           YOGURT_BACKGROUND: '0'
         run: pnpm -C app e2e --shard=${{ matrix.shard }}/4
-      - name: Keep agenda motion review
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: agenda-motion-${{ matrix.shard }}
-          path: app/test-results/**/agenda-motion/*.webm
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Keep UI review captures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -84,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["windows-latest", "ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

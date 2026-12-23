@@ -32,6 +32,7 @@ export function AnswerText({ md, live, sources, onSource, wordLimit, animate = l
       if (node.type === 'citationPassageTrigger') {
         const cited = (node.attrs!.marks as CitationMark[]).map(mark => sources.find(s => s.n === mark.source)!)
         node.attrs!.payload = { source: cited[0], sources: cited, sentence: String(node.attrs!.sentence ?? '') }
+        node.attrs!.chipPayloads = cited.map(source => ({ source, sources: [source], sentence: String(node.attrs!.sentence ?? '') }))
       }
       node.content?.forEach(prepare)
     }
@@ -90,19 +91,36 @@ function render(node: PMNode, c: Ctx): ReactNode {
   const key = `${node.type}-${c.at.n}`
   if (node.type === 'citationPassageTrigger') {
     const payload = node.attrs!.payload as { source: LibrarySource; sources: LibrarySource[]; sentence: string }
+    const chipPayloads = node.attrs!.chipPayloads as typeof payload[]
     const id = `${c.id}-${key}-passage`
-    const kids = (node.content ?? []).map(n => render(n, c))
-    return <Popover.Trigger key={key} id={id} render={<span />} nativeButton={false} payload={payload}
-      className="citation-passage" data-intent-owner={c.id} data-testid="source-citation" data-sources={payload.sources.map(s => s.meetingId).join(',')} aria-pressed={c.pinned === id}
-      aria-label={`${payload.sentence} ${payload.sources.map(s => t('Open {source}', { source: `${s.title || t('Untitled')} · ${s.atMs !== null ? clock(s.atMs) + ' · ' : ''}${dayLabel(s.startedAt)}` })).join('; ')}`}
-      onFocus={e => c.focus(e.currentTarget)} onBlur={c.blur}
-      onClick={e => { e.preventBaseUIHandler(); c.intent.activate(e.currentTarget, e.detail === 0) }}
-      onKeyDown={e => {
-        if (e.key === 'Escape' && c.dismiss(e.currentTarget)) { e.preventBaseUIHandler(); e.preventDefault(); e.stopPropagation() }
-        if (e.key === 'Enter' || e.key === ' ') { e.preventBaseUIHandler(); e.preventDefault(); if (!e.repeat) c.intent.activate(e.currentTarget, true) }
-      }} onKeyUp={e => { if (e.key === ' ') { e.preventBaseUIHandler(); e.preventDefault() } }}>
-
-      {kids}
+    const before = (node.content ?? []).filter(n => n.type !== 'citationPunctuation'), tail: PMNode[] = []
+    const punctuation = node.content?.find(n => n.type === 'citationPunctuation')?.content ?? []
+    // Do not attach the marker to a partial claim during Improved Ask's word reveal.
+    if (before.map(n => n.text ?? '').join('') !== payload.sentence) return <Fragment key={key}>{before.map(n => render(n, c))}</Fragment>
+    // A final word can cross Markdown marks; glue all of its spans to the chips.
+    while (before.length) {
+      const last = before.at(-1)!, word = /\S+$/.exec(last.text ?? '')
+      if (!word) break
+      before.pop(); tail.unshift({ ...last, text: word[0] })
+      if (word.index) { before.push({ ...last, text: last.text!.slice(0, word.index) }); break }
+    }
+    return <Popover.Trigger key={key} id={id} render={<span />} nativeButton={false} role="group" tabIndex={-1} payload={payload}
+      className="citation-passage citation-claim" data-intent-owner={c.id} aria-label={payload.sentence}
+      onClick={e => { e.preventBaseUIHandler(); if (!(e.target as Element).closest('.citation-chip')) c.intent.activate(e.currentTarget, e.detail === 0) }}
+      onKeyDown={e => e.preventBaseUIHandler()}>
+      <span className="citation-words">{before.map(n => render(n, c))}</span><span className="citation-tail"><span className="citation-words">{tail.map(n => render(n, c))}</span><span className="citation-chips" style={{ width: payload.sources.length * 24 - 2 }}>
+        {payload.sources.map((source, i) => {
+          const chipId = `${id}-${source.n}`
+          return <Popover.Trigger key={chipId} id={chipId} type="button" className="citation-passage citation-chip" style={{ insetInlineStart: i * 24 - 1 }} payload={chipPayloads[i]}
+            data-intent-owner={c.id} data-testid="source-citation" data-sources={source.meetingId} data-source-number={source.n} aria-pressed={c.pinned === chipId}
+            aria-label={t('Open {source}', { source: `${source.n} · ${source.title || t('Untitled')} · ${source.atMs !== null ? clock(source.atMs) + ' · ' : ''}${dayLabel(source.startedAt)}` })}
+            onFocus={e => c.focus(e.currentTarget)} onBlur={c.blur}
+            onClick={e => { e.preventBaseUIHandler(); c.intent.activate(e.currentTarget, e.detail === 0) }}
+            onKeyDown={e => { if (e.key === 'Escape' && c.dismiss(e.currentTarget)) { e.preventBaseUIHandler(); e.preventDefault(); e.stopPropagation() } }}>
+            <span className="citation-chip-face" aria-hidden="true">{source.n}</span>
+          </Popover.Trigger>
+        })}
+      </span>{punctuation.map(n => render(n, c))}</span>
     </Popover.Trigger>
   }
   if (node.type === 'codeBlock') {

@@ -58,7 +58,7 @@ export function createPrompts(d: {
   let view: PromptView | null = null
   let prompt: Prompt | null = null
   let joinRecord: (() => void) | null = null
-  /** the system notification of a recording that stopped by itself, never with the session's title; kept so its click still arrives */
+  /** the call-ended system notification, never with the session's title, while nothing of Yogurt is on screen; kept so its click still arrives */
   let notice: { title: string; click: () => void; n?: Notification } | null = null
 
   const close = () => {
@@ -140,7 +140,7 @@ export function createPrompts(d: {
         notice.n = n
       }
     },
-    /** for tests: that notification (null: none), and a click on it */
+    /** for tests: the call-ended notification (null: none), and a click on it */
     notice: () => (notice ? { title: notice.title } : null),
     clickNotice: () => notice?.click(),
   }

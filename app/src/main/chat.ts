@@ -158,7 +158,8 @@ async function prepare(d: Pick<Deps, 'store'>, llm: Model, m: Meeting, question:
   const total = llm.contextSize - ANSWER_TOKENS - MARGIN_TOKENS
   // the notes take at most a quarter of the room: long ones are cut at a line
   let notes = d.store.notes(m.id)
-  const words = meetingWords(m)
+  const lines = d.store.segments(m.id)
+  const words = meetingWords(m, lines)
   const spelling = spellingLine(words)
   let [tailTokens] = await llm.count([contextTail(m, notes, spelling)])
   if (tailTokens > total / 4) {
@@ -173,7 +174,7 @@ async function prepare(d: Pick<Deps, 'store'>, llm: Model, m: Meeting, question:
   while (recent.length && overhead + tailTokens > total / 2) { recent = recent.slice(1); overhead = await overheadOf() }
   // the turns, heads and tail counted by the model's own tokenizer, so a transcript that fits is read whole
   // lines saved before the meeting had these people get their spellings too
-  const segments = d.store.segments(m.id).map((x) => ({ ...x, text: respell(x.text, words) }))
+  const segments = lines.map((x) => ({ ...x, text: respell(x.text, words) }))
   const tail = contextTail(m, notes, spelling)
   const texts = [...new Set([transcriptHead, excerptHead, tail, ...transcriptText(segments).split('\n')])]
   const counted = await llm.count(texts)

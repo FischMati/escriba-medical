@@ -1,5 +1,5 @@
 import ICAL from 'ical.js'
-import { parseEvents } from '../src/main/calendar'
+import { matchesEvent, parseEvents } from '../src/main/calendar'
 import { describe, expect, it, vi } from 'vitest'
 import { icsEvents, icsFeed, icsName } from '../src/main/calendarLink/ics'
 import { bigCalendar } from './helpers/bigCalendar'
@@ -108,6 +108,22 @@ describe('a calendar link: events from an iCal feed, in the shape the Mac helper
     expect(new Set(syncs.map((e) => e.id)).size).toBe(3)
   })
 
+  // As the Mac helper, so a note keeps its event when it moves
+  it('a moved occurrence keeps the id of its place in the series, and its old one; a one-off event names its uid', () => {
+    const got = icsEvents(feed(sync), at('2026-11-02T00:00:00Z'), at('2026-11-24T00:00:00Z'), link)
+    const moved = got.find((e) => e.title === 'Weekly sync (moved)')!
+    expect(moved).toMatchObject({ id: 'sync-1@example.com|2026-11-16T18:00:00.000Z', aliases: ['sync-1@example.com|2026-11-16T22:00:00.000Z'], start: '2026-11-16T22:00:00.000Z' })
+    expect(got.filter((e) => e.externalId === 'sync-1@example.com').some((e) => e.item)).toBe(false)
+    expect(got.find((e) => e.title === 'Lunch')).toMatchObject({ id: 'lunch@example.com|2026-11-17T20:00:00.000Z', item: 'lunch@example.com' })
+    const [event] = parseEvents([moved])
+    expect(matchesEvent(event, 'sync-1@example.com|2026-11-16T22:00:00.000Z')).toBe(true)
+    expect(matchesEvent(event, 'sync-1@example.com|2026-11-23T18:00:00.000Z')).toBe(false)
+    // a moved occurrence whose series isn't in the feed is still an occurrence, never any time of its uid
+    const lone = icsEvents(feed('BEGIN:VEVENT\nUID:lone@example.com\nRECURRENCE-ID:20261116T170000Z\nSUMMARY:Moved\nDTSTART:20261116T190000Z\nDTEND:20261116T193000Z\nEND:VEVENT'), at('2026-11-16T00:00:00Z'), at('2026-11-17T00:00:00Z'), link)
+    expect(lone).toMatchObject([{ id: 'lone@example.com|2026-11-16T17:00:00.000Z' }])
+    expect(lone[0].item).toBeUndefined()
+  })
+
   it('gives attendees by name and email (an address alone stands for the name), the call link, and the calendar', () => {
     const [first] = icsEvents(feed(sync), at('2026-11-02T00:00:00Z'), at('2026-11-03T00:00:00Z'), link)
     expect(first).toMatchObject({
@@ -205,7 +221,8 @@ END:VEVENT`
           const d = ev.getOccurrenceDetails(next)
           const s = d.startDate.toJSDate().getTime(), e = d.endDate.toJSDate().getTime()
           if (s >= toMs + 30 * 86_400_000) break
-          if (s < toMs && e > fromMs) out.push(`${ev.uid}|${new Date(s).toISOString()}`)
+          // an occurrence is named by its place in the series, moved or not
+          if (s < toMs && e > fromMs) out.push(`${ev.uid}|${d.recurrenceId.toJSDate().toISOString()}`)
         }
       }
       return out.sort()
@@ -289,4 +306,29 @@ END:VCALENDAR`
   const [event] = parseEvents(icsEvents(text, at('2026-12-01T00:00:00Z'), at('2026-12-02T00:00:00Z'), link))
   expect(event).toMatchObject({ url: 'https://meet.google.com/abc-defg-hij', ownEmail: 'self@example.test', attendees: [{ name: 'guest@example.test', email: 'guest@example.test' }] })
   expect(preCallEligible(event)).toBe(true)
+})
+
+it('opts into all-day events without leaking cached entries to call detection, using exclusive local-date ends', () => {
+  const f = icsFeed(`BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:holiday
+SUMMARY:Holiday
+DTSTART;VALUE=DATE:20261211
+DTEND;VALUE=DATE:20261213
+END:VEVENT
+BEGIN:VEVENT
+UID:cancelled
+STATUS:CANCELLED
+DTSTART;VALUE=DATE:20261211
+DTEND;VALUE=DATE:20261212
+END:VEVENT
+END:VCALENDAR`, link)
+  const from = new Date(2026, 11, 11).getTime(), to = new Date(2026, 11, 12).getTime()
+  expect(f.events(from, to)).toEqual([])
+  const rows = f.events(from, to, true)
+  expect(rows).toHaveLength(1)
+  expect(rows[0]).toMatchObject({ title: 'Holiday', allDay: true, start: new Date(from).toISOString(), end: new Date(2026, 11, 13).toISOString() })
+  expect(f.events(from, to)).toEqual([])
+  expect(f.events(new Date(2026, 11, 13).getTime(), new Date(2026, 11, 14).getTime(), true)).toEqual([])
 })

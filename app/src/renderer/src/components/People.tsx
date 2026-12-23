@@ -1,9 +1,10 @@
+import { PopupLayer } from './PopupLayer'
 import { attendeeSuggestions, searchPersonKey } from '../../../shared/searchPeople'
 import { usePopoverPresence } from '../motion'
 import { attendeePrivacy, emailName, groupPeople, initials, personEmail } from '../../../shared/people'
 import { toasts } from './TrashToast'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
-import { useNotePopover } from '../useNotePopover'
+import { useNoteGlyphAlignment, useNotePopover } from '../useNotePopover'
 import { Lock, Pencil, Plus, Trash2, Users } from './Icons'
 import type { CalEvent, Meeting, Person } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
@@ -40,9 +41,9 @@ export function peopleSummary(people: Person[], me: string, limit = 3): string {
   return summarizePeople(people, me, limit, t('Me')).label
 }
 
-/** The header keeps room for the date and folder beside two names. */
+/** The header's dedicated People row has room for five first names. */
 export function peopleChipSummary(people: Person[], me: string) {
-  return summarizePeople(people, me, 2, t('Add attendees'))
+  return summarizePeople(people, me, 5, t('Add attendees'))
 }
 
 /** One settings read per surface, shared by all of its compact attendee labels. */
@@ -60,14 +61,15 @@ export function People({ m }: { m: Meeting }) {
   const me = useMyName()
   const { names, more, label } = peopleChipSummary(m.attendees, me)
   const chip = useRef<HTMLButtonElement>(null)
+  useNoteGlyphAlignment(chip, label)
   const close = useCallback((restore = true) => { setOpen(false); if (restore) chip.current?.focus({ preventScroll: true }) }, [])
 
   return (
     <div className="relative">
-      <button ref={chip} data-testid="note-attendees" aria-label={label} aria-haspopup="dialog" aria-expanded={!!open} onClick={e => setOpen(open ? false : e.timeStamp)}
+      <button ref={chip} data-testid="note-attendees" data-empty={!m.attendees.some(p => !same(p.name, me)) || undefined} aria-label={label} aria-haspopup="dialog" aria-expanded={!!open} onClick={e => setOpen(open ? false : e.timeStamp)}
         title={m.attendees.map(a => a.email ? `${a.name} <${a.email}>` : a.name).join(', ') || undefined}
         className="note-chip flex items-center gap-1.5 rounded-md border border-line px-2.5 text-[13px] text-muted">
-        <span data-testid="note-attendees-summary" className="flex items-center gap-1.5"><Users size={14} aria-hidden="true" /><span>{names}{more > 0 && <> {compactCount(more)}</>}</span></span>
+        <Users size={14} className="note-people-icon" aria-hidden="true" /><span data-testid="note-attendees-summary" className="flex items-center gap-1.5"><span>{names}{more > 0 && <> {compactCount(more)}</>}</span></span>
       </button>
       {presence.value && <Card key={presence.value} m={m} me={me} motionProps={presence.props} chip={chip} onClose={close} />}
     </div>
@@ -95,7 +97,8 @@ function Card({ m, me, motionProps, chip, onClose }: { m: Meeting; me: string; m
     }
     load()
     const offPeople = window.yogurt.meetings.onChange(load), offCalendar = window.yogurt.calendar.onChange(load)
-    return () => { sequence++; offPeople(); offCalendar() }
+    const offEvents = window.yogurt.calendar.onEventsChange(load)
+    return () => { sequence++; offPeople(); offCalendar(); offEvents() }
   }, [m.id, m.startedAt, m.eventStartedAt, m.eventId])
   const input = useRef<HTMLInputElement>(null)
   const card = useRef<HTMLDivElement>(null)
@@ -112,12 +115,12 @@ function Card({ m, me, motionProps, chip, onClose }: { m: Meeting; me: string; m
     // A save can return before the meeting refresh moves or merges the row.
     if (m.attendees !== target.before) focusAfterEdit.current = null
   }, [editing, m.attendees, motionProps.inert])
-  useNotePopover(card, chip, onClose, !motionProps.inert)
+  const mountCard = useNotePopover(card, chip, onClose, !motionProps.inert)
   useEffect(() => { card.current?.querySelector('[role="option"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }) }, [active])
   useEffect(() => { if (adding) input.current?.focus({ preventScroll: true }) }, [adding])
   const change = async (action: 'add' | 'remove', p: Person, index?: number) => {
     try { if (await window.yogurt.meetings.changeAttendee(m.id, action, p, index)) return true } catch { /* show the same retry message */ }
-    toasts.add({ title: t("Yogurt couldn't make that change. Try again.") })
+    toasts.add({ type: 'error', title: t("Yogurt couldn't make that change. Try again.") })
     return false
   }
   const add = async (p = parsePerson(text)) => {
@@ -137,7 +140,7 @@ function Card({ m, me, motionProps, chip, onClose }: { m: Meeting; me: string; m
   const remove = async (p: Person, i: number) => {
     if (!await change('remove', p, i)) return
     addButton.current?.focus({ preventScroll: true })
-    const id = toasts.add({ title: t('{name} removed from meeting', { name: personName(p.name) }), timeout: 8000,
+    const id = toasts.add({ type: 'success', title: t('{name} removed from meeting', { name: personName(p.name) }), timeout: 8000,
       actionProps: { children: t('Undo'), onClick: async () => { if (await change('add', p, i)) toasts.close(id) } },
     })
   }
@@ -150,8 +153,8 @@ function Card({ m, me, motionProps, chip, onClose }: { m: Meeting; me: string; m
   const groups = groupPeople<{ p: Person; i: number; mine?: boolean }>([{ p: { name: me || t('Me'), email: m.ownEmail ?? null }, i: -1, mine: true }, ...others])
 
   return (
-    <div ref={card} data-testid="people-card" {...motionProps} data-anchor="start" role="dialog" aria-label={t('People')} onKeyDown={key}
-      className="people-card menu-entry absolute start-0 top-full z-30 mt-2 w-[min(340px,calc(100vw-48px))] rounded-lg border border-line bg-float text-ink shadow-[var(--shadow)]">
+    <PopupLayer anchor={chip} align="start"><div ref={mountCard} data-testid="people-card" {...motionProps} data-anchor="start" role="dialog" aria-label={t('People')} onKeyDown={key}
+      className="people-card menu-entry w-[min(340px,calc(100vw-48px))] rounded-lg border border-line bg-float text-ink shadow-[var(--shadow)]">
       {editing ? <AttendeeEditor person={editing.p} onSave={save} onCancel={() => showList(editing.p)} /> : <>
         <div data-testid="people-list" className="people-list grouped-people overflow-y-auto p-1.5">
           {groups.map(group => <section key={group.domain} aria-label={group.label || t('Other people')}>
@@ -189,11 +192,11 @@ function Card({ m, me, motionProps, chip, onClose }: { m: Meeting; me: string; m
           </ul>}
         {attendeePrivacy(focused, text) && <p data-testid="people-private" className="mt-2 flex items-start gap-2 text-xs leading-relaxed text-muted">
           <Lock size={12} aria-hidden="true" className="mt-0.5 shrink-0" />
-          <span>{window.escriba ? 'Agregar un nombre no invita a esa persona. El nombre puede aparecer en el resumen.' : t('Nothing is sent. This is only for your notes.')}</span>
+          <span>{t('Nothing is sent. This is only for your notes.')}</span>
         </p>}
         </div>
       </>}
-    </div>
+    </div></PopupLayer>
   )
 }
 
@@ -204,11 +207,11 @@ function Row({ person, index, mine, onEdit, onRemove }: { person: Person; index:
     <li data-testid="people-row" data-me={mine ? '' : undefined} className={`person-row flex ${person.email ? 'min-h-[52px]' : 'min-h-10'} items-center gap-2 rounded-md px-2.5 py-1.5`}>
       <span className="person-initials" aria-hidden="true">{initials(name)}</span>
       <div className="min-w-0 flex-1 text-[13px]" title={person.email ?? undefined}>
-        {onEdit ? <button disabled={removing} data-person-key={searchPersonKey(person)} data-index={index} data-testid="people-name" title={t('Edit attendee')} className="block max-w-full truncate text-start" onClick={onEdit}>{name}</button>
+        {onEdit ? <span data-testid="people-name" className="block w-fit max-w-full cursor-default truncate text-start">{name}</span>
           : <span className="block truncate">{name}{mine && <span className="text-muted"> {t('(me)')}</span>}</span>}
         {person.email && <span data-testid="people-email" className="block truncate text-xs leading-[17px] text-muted">{person.email}</span>}
       </div>
-      {onEdit && <button disabled={removing} data-testid="people-edit" aria-label={t('Edit attendee')} title={t('Edit attendee')} onClick={onEdit} className="ghost-btn workspace-icon person-action"><Pencil size={14} aria-hidden="true" /></button>}
+      {onEdit && <button disabled={removing} data-person-key={searchPersonKey(person)} data-index={index} data-testid="people-edit" aria-label={t('Edit attendee')} title={t('Edit attendee')} onClick={onEdit} className="ghost-btn workspace-icon person-action"><Pencil size={14} aria-hidden="true" /></button>}
       {onRemove && <button disabled={removing} data-testid="people-remove" aria-label={t('Remove from meeting')} title={t('Remove from meeting')}
         className="ghost-btn workspace-icon person-action" onClick={async () => {
           setRemoving(true)
@@ -232,7 +235,7 @@ function AttendeeEditor({ person, onSave, onCancel }: { person: Person; onSave: 
     const data = new FormData(e.currentTarget)
     setBusy(true)
     try { await onSave({ name: String(data.get('name')).trim(), email: String(data.get('email')).trim() || null }) }
-    catch { toasts.add({ title: t("Yogurt couldn't make that change. Try again.") }) }
+    catch { toasts.add({ type: 'error', title: t("Yogurt couldn't make that change. Try again.") }) }
     finally { setBusy(false) }
   }}
     onInput={e => { if (invalid && !e.currentTarget.querySelector('[aria-invalid="true"]:invalid')) setInvalid(null) }}

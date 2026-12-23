@@ -371,14 +371,6 @@ describe('finished meeting notifications', () => {
     await Promise.resolve()
     expect(state.notifications).toHaveLength(1)
   })
-  it('leaves out the title when names are hidden', async () => {
-    vi.resetModules()
-    const { createWidget } = await import('../src/main/widget')
-    widget = createWidget({ open, stop: vi.fn(), foreground: () => false, namesHidden: () => true, platform: 'darwin' })
-    state.start!({ id: 'meeting', title: 'Review', startedAt: 0 })
-    finish(); await Promise.resolve()
-    expect(state.notifications.map(notice => notice.options)).toEqual([{ title: 'Meeting captured', body: '', silent: true }])
-  })
   it('skips the success banner when the person ended it from the pill, but keeps the in-app notice', async () => {
     send('widget:stop')
     finish(); await Promise.resolve()
@@ -401,8 +393,8 @@ describe('finished meeting notifications', () => {
   it('uses the existing save warning and does not notify again when Retry succeeds', async () => {
     state.stopPending = true
     finish(); await Promise.resolve()
-    expect(widget.snapshot().notice?.title).toBe('Recording stopped. Open Escriba Medical to finish saving.')
-    expect(widget.snapshot().view?.note?.text).toBe('Recording stopped. Open Escriba Medical to finish saving.')
+    expect(widget.snapshot().notice?.title).toBe('Recording stopped. Open Yogurt to finish saving.')
+    expect(widget.snapshot().view?.note?.text).toBe('Recording stopped. Open Yogurt to finish saving.')
     state.stopPending = false; state.change!(stopped)
     await Promise.resolve()
     expect(state.notifications).toHaveLength(1)
@@ -470,7 +462,7 @@ it('hides an expanded pill immediately and keeps the note recording and warning 
   indicator = 'off'; widget.visibilityChanged()
   expect(hide).toHaveBeenCalled()
   state.recording!({ t: 'warn', code: 'falling-behind' })
-  expect(widget.snapshot()).toMatchObject({ visible: false, view: { kind: 'recording', note: { text: 'Escriba Medical is falling behind. Some lines may be missing.' } } })
+  expect(widget.snapshot()).toMatchObject({ visible: false, view: { kind: 'recording', note: { text: 'Yogurt is falling behind. Some lines may be missing.' } } })
   expect(win.webContents.send).toHaveBeenCalledWith('widget:reset')
   expect(show).not.toHaveBeenCalled()
   expect(state.notifications).toHaveLength(0)

@@ -20,7 +20,7 @@ Yogurt, mikrofonunuzdan ve görüşmeden gelen sesi kaydeder, ardından konuşma
 
 ## Yogurt’u neden geliştirdik?
 
-Konuştuklarımız bize özel kalmalı. İyi toplantı notları almak için başka bir şirketin sunucularına veya bir hesaba ihtiyaç duymamalıyız. Bu yüzden Yogurt’u görüşmeleri bilgisayarınızda kaydedecek, yazıya dökecek ve özetleyecek şekilde geliştirdik. Yalnızca modelleri indirmek ve güncellemeleri denetlemek için internete bağlanır.
+Konuştuklarımız bize özel kalmalı. İyi toplantı notları almak için başka bir şirketin sunucularına veya bir hesaba ihtiyaç duymamalıyız. Bu yüzden Yogurt’u görüşmeleri bilgisayarınızda kaydedecek, yazıya dökecek ve özetleyecek şekilde geliştirdik. Modelleri indirmek ve güncellemeleri denetlemek için ve bir notu paylaşmayı seçtiğinizde internete bağlanır.
 
 ## Yogurt ile tanışın
 
@@ -61,7 +61,7 @@ https://github.com/user-attachments/assets/da16b894-beb1-491a-89e1-fd10666dc9b8
 2. **Yazıya dökün.** Yogurt, whisper.cpp’yi ve desteklenen Mac’lerde Apple SpeechAnalyzer’ı kullanır.
 3. **Özetleyin ve soru sorun.** Ağırlıkları açık bir model, llama.cpp aracılığıyla bilgisayarınızda çalışır.
 
-Toplantı verileri bilgisayarınızda kalır. Yogurt, modelleri indirmek ve güncellemeleri denetlemek için internete bağlanır.
+Bir notu paylaşmadığınız sürece toplantı verileri bilgisayarınızda kalır. Yogurt, modelleri indirmek ve güncellemeleri denetlemek için internete bağlanır.
 
 <details><summary>Toplantılarınız, kayıtlarınız, ayarlarınız ve modelleriniz nerede saklanır?</summary>
 
@@ -117,7 +117,7 @@ Toplantı verileri bilgisayarınızda kalır. Yogurt, modelleri indirmek ve gün
 
 <br>
 
-> Hayır. Kayıtlarınız, konuşma dökümleriniz ve notlarınız bilgisayarınızda kalır. Yogurt’un bu verileri alan bir sunucusu olmadığı için ekipten kimse bunları okuyamaz. Yapay zekâ modelleri bilgisayarınızda çalışır ve toplantılarınızdan öğrenmez. Yogurt yalnızca modellerini indirmek, güncellemeleri denetlemek ve bir takvim bağlantısı eklediyseniz takviminizi okumak için internete bağlanır.
+> Hayır. Kayıtlarınız, konuşma dökümleriniz ve notlarınız bilgisayarınızda kalır. Yapay zekâ modelleri de orada çalışır ve toplantılarınızdan öğrenmez. Yogurt ekibinden kimse bunları okuyamaz. Bize ulaşabilecek tek şey, oluşturmayı seçtiğiniz bir paylaşım bağlantısıdır. Bu kopya önce bilgisayarınızda şifrelenir ve anahtar hiçbir zaman sunucumuza ulaşmaz. Yogurt ayrıca modellerini indirmek, güncellemeleri denetlemek, bir takvim bağlantısı eklediyseniz takviminizi okumak ve Granola’yı bağladıysanız Granola notlarınızı almak için internete bağlanır.
 
 </details>
 
@@ -125,7 +125,7 @@ Toplantı verileri bilgisayarınızda kalır. Yogurt, modelleri indirmek ve gün
 
 <br>
 
-> Yogurt her şeyi bilgisayarınızda tutar. Ses kayıtları, konuşma dökümleri ve notlar hiçbir zaman bir sunucuya yüklenmez. Yazıya dökme ve özetleme çevrimdışı yapılır. Bu nedenle Yogurt, sesin bulut hizmetlerine gönderilemediği müşteri görüşmeleri, terapi seansları, hukuki çalışmalar ve yönetim kurulu toplantıları için uygundur. **Ayarlar** bölümünden ses kayıtlarının saklanmasını da kapatabilirsiniz. Yogurt açık kaynaklı olduğu için herkes nasıl çalıştığını inceleyebilir. Kayıt izni alırken sizin için geçerli kurallara uyun.
+> Yogurt toplantılarınızı bilgisayarınızda tutar. Ses kayıtları hiçbir zaman bir sunucuya yüklenmez. Yazıya dökme ve özetleme çevrimdışı yapılır. Bir toplantı için paylaşım bağlantısı oluşturmadığınız sürece o toplantıdan hiçbir şey bize ulaşmaz. Bu nedenle Yogurt, sesin bulut hizmetlerine gönderilemediği müşteri görüşmeleri, terapi seansları, hukuki çalışmalar ve yönetim kurulu toplantıları için uygundur. **Ayarlar** bölümünden ses kayıtlarının saklanmasını da kapatabilirsiniz. Yogurt açık kaynaklı olduğu için herkes nasıl çalıştığını inceleyebilir. İnsanları kaydetmeden önce bilgilendirin ve yasaların gerektirdiği durumlarda onaylarını alın. Paylaşım bağlantıları, hasta kayıtları veya mevzuata tabi diğer bilgiler için uygun değildir.
 
 </details>
 
@@ -133,7 +133,7 @@ Toplantı verileri bilgisayarınızda kalır. Yogurt, modelleri indirmek ve gün
 
 <br>
 
-> En az 8 GB. Yogurt kurulum sırasında bilgisayarınızı denetler ve rahatça çalıştırabileceği en iyi yazıya dökme ve not alma modellerini seçer. Belleğiniz 16 GB veya üzeriyse Yogurt genellikle daha iyi notlar yazan, daha büyük bir modeli çalıştırabilir.
+> En az 8 GB. Yogurt kurulum sırasında bilgisayarınızı denetler ve rahatça çalıştırabileceği en iyi yazıya dökme ve not alma modellerini seçer. Belleğiniz 16 GB veya üzeriyse Yogurt genellikle daha iyi notlar yazan, daha büyük bir modeli çalıştırabilir. Ekran kartına gerek yok: ekran kartı olmadan Yogurt işlemcide çalışır.
 
 </details>
 
@@ -208,6 +208,14 @@ Toplantı verileri bilgisayarınızda kalır. Yogurt, modelleri indirmek ve gün
 <br>
 
 > Yogurt mikrofonunuzu ve sistem sesini kaydettiği için her uygulamadaki görüşmeleri kaydedebilirsiniz. Yogurt, Zoom, Teams ve Meet görüşmelerini algılar. Mac’te görüşme uygulaması kimin konuştuğunu gösteriyorsa Yogurt, Erişilebilirlik izniyle konuşmacıların adlarını da okuyabilir.
+
+</details>
+
+<details><summary><strong>Yogurt konuşmacı ayrıştırma ve konuşmacı tanıma (speaker diarization ve speaker recognition) yapıyor mu?</strong></summary>
+
+<br>
+
+> Evet, yüz yüze toplantılarda. Bir odayı tek mikrofonla kaydettiğinde Yogurt, toplantıdan sonra kişileri seslerinden ayırt eder (konuşmacı ayrıştırma) ve onları Speaker 1, Speaker 2 diye etiketler. Görüşmelerde senin tarafın ve karşı taraf zaten ayrı kaydedilir, adlar da Zoom, Teams ve Meet’ten gelir; görüşme uygulaması kimin konuştuğunu göstermezse satır “Diğerleri” olarak görünür. Hepsi bilgisayarında yaklaşık 100 MB’lık küçük bir modelle çalışır ve sesler toplantıdan sonra saklanmaz. **Konuşmacıları ayırt et** seçeneğini **Ayarlar**’dan açıp kapatabilirsin.
 
 </details>
 

@@ -1,3 +1,4 @@
+import ActivityKit
 @preconcurrency import AVFoundation
 import os
 import SwiftUI
@@ -61,6 +62,12 @@ final class RecordingController {
         guard let recording = AppModel.current?.recording,
               recording.state.isLive || recording.state.phase == .starting || recording.state.phase == .stopping else { return nil }
         return recording
+    }
+
+    /// Shortcuts, the Action Button and the Record control start out of sight only when nothing has to be asked on
+    /// screen: the microphone is allowed, and Live Activities are on (iOS stops a recording started that way without one).
+    static var canStartOutOfSight: Bool {
+        AVAudioApplication.shared.recordPermission == .granted && ActivityAuthorizationInfo().areActivitiesEnabled
     }
 
     static func acquire(model: AppModel) -> RecordingController {

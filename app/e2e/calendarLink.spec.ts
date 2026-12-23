@@ -1,4 +1,4 @@
-import { openFromCorner } from './cornerNavigation'
+import { closeSettings, openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test } from '@playwright/test'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -59,7 +59,8 @@ test('@everywhere on win32: the agenda sends you to Settings, a calendar link co
     await expect(enabled).toBeChecked()
     // the address is kept, but never as written in the settings file
     expect(readFileSync(join(profile, 'settings.json'), 'utf8')).not.toContain('/cal.ics')
-    await page.getByTestId('nav-back').click()
+    await closeSettings(page)
+    await expect(page.getByTestId('home')).toBeVisible()
     await expect(page.getByTestId('event').filter({ hasText: 'Launch planning' })).toBeVisible()
     // removed: no calendar, and the form is back
     await openFromCorner(page, 'settings-open', 'connections')
@@ -119,6 +120,9 @@ test('@everywhere a Mac keeps its own calendar and can add a calendar link next 
     await expect(settings.getByTestId('calendar-choice').filter({ hasText: 'Team calendar' }).getByTestId('calendar-link-remove')).toBeVisible()
     // the Mac's own calendars have no Remove: they live in the Mac's Calendar app
     await expect(settings.getByTestId('calendar-link-remove')).toHaveCount(1)
+    await closeSettings(page)
+    await expect(page.getByTestId('home')).toBeVisible()
+    await expect(page.getByTestId('event').filter({ hasText: 'Launch planning' })).toBeVisible()
   } finally { await app.close(); server.close() }
 })
 

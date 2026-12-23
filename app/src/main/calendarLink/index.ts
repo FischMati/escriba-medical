@@ -29,56 +29,36 @@ export function createCalendarLinks(d: {
   now?: () => number
 }) {
   const now = d.now ?? Date.now
-  // Keep the parsed feed (#79: parsing it on every read, each minute, froze the app).
-  type Entry = { at: number; feed: IcsFeed }
-  const cache = new Map<string, Entry>()
-  const pending = new Map<string, Promise<Entry | null>>()
-  const retryOpenAt = new Map<string, number>()
+  // the feed is kept parsed with its text (#79: parsing it on every read, each minute, froze the app)
+  const cache = new Map<string, { text: string; at: number; feed?: IcsFeed }>()
   const stored = (): Stored[] => loadSettings(d.file).calendarLinks ?? []
+  const urlOf = (l: Stored) => { try { return d.open(l.url) } catch { return null } }
 
-  async function refresh(l: Stored): Promise<Entry | null> {
-    let url: string
-    try { url = d.open(l.url) } catch {
-      // A locked keychain must not prompt on every agenda or call-detection read.
-      retryOpenAt.set(l.id, now() + REFRESH_MS)
-      return null
-    }
-    if (!url) return null
-    retryOpenAt.delete(l.id)
-    try {
-      const text = await d.get(url)
-      return { at: now(), feed: icsFeed(text, { id: l.id, name: l.name }) }
-    } catch (e) {
-      console.warn('calendar link: could not read', l.host, e instanceof Error ? e.message : e)
-      return null
-    }
-  }
-
-  /** Use the parsed feed for five minutes, keeping the last good copy when a refresh fails. */
+  /** the feed's text: the cached copy for five minutes, a fresh one after, the last good copy when that fails */
   async function feed(l: Stored, unavailable?: string[]): Promise<IcsFeed | null> {
     const hit = cache.get(l.id)
-    if (hit && now() - hit.at < REFRESH_MS) return hit.feed
-    if (now() >= (retryOpenAt.get(l.id) ?? 0)) {
-      // Share the refresh, never cache the decrypted address.
-      const request = pending.get(l.id) ?? refresh(l)
-      pending.set(l.id, request)
-      const entry = await request
-      if (pending.get(l.id) === request) {
-        pending.delete(l.id)
-        if (entry) cache.set(l.id, entry)
-      }
-      if (entry) return entry.feed
+    const parsed = (c: { text: string; feed?: IcsFeed }) => (c.feed ??= icsFeed(c.text, { id: l.id, name: l.name }))
+    if (hit && now() - hit.at < REFRESH_MS) return parsed(hit)
+    const url = urlOf(l)
+    const last = () => {
+      unavailable?.push(l.name)
+      return hit ? parsed(hit) : null
     }
-    unavailable?.push(l.name)
-    return hit?.feed ?? null
+    if (!url) return last()
+    try {
+      const t = await d.get(url)
+      const entry = { text: t, at: now(), feed: icsFeed(t, { id: l.id, name: l.name }) }
+      cache.set(l.id, entry)
+      return entry.feed
+    } catch (e) {
+      console.warn('calendar link: could not read', l.host, e instanceof Error ? e.message : e)
+      return last()
+    }
   }
 
   return {
     /** Recheck an accepted reminder against its source without losing the agenda's offline copy. */
-    invalidate() {
-      pending.clear()
-      for (const hit of cache.values()) hit.at = -Infinity
-    },
+    invalidate() { for (const hit of cache.values()) hit.at = -Infinity },
     /** the connected calendars, never their addresses */
     list: () => stored().map(({ id, name, host }) => ({ id, name, host })),
     status: (): 'granted' | 'notDetermined' => (stored().length ? 'granted' : 'notDetermined'),
@@ -101,23 +81,21 @@ export function createCalendarLinks(d: {
       const host = url.hostname
       const label = ref.name = f.name ?? host
       updateSettings(d.file, { calendarLinks: [...stored(), { id, name: label, host, url: d.seal(url.toString()) }] })
-      cache.set(id, { at: now(), feed: f })
+      cache.set(id, { text: t, at: now(), feed: f })
       return { ok: true, id, name: label }
     },
     remove(id: string) {
-      pending.delete(id)
-      retryOpenAt.delete(id)
       cache.delete(id)
       updateSettings(d.file, { calendarLinks: stored().filter((l) => l.id !== id) })
     },
     /** one per link, as calendar.ts's calendars() gives the Mac's */
     async calendars() { return stored().map((l) => ({ id: l.id, name: l.name, source: l.host })) },
     /** every link's events between two times; a link that can't be read gives none, never an error */
-    async events(fromMs: number, toMs: number, unavailable?: string[], hidden: string[] = []): Promise<RawEvent[]> {
+    async events(fromMs: number, toMs: number, unavailable?: string[], hidden: string[] = [], includeAllDay = false): Promise<RawEvent[]> {
       const all = await Promise.all(stored().filter(l => !hidden.includes(l.id)).map(async (l) => {
         try {
           const f = await feed(l, unavailable)
-          return f ? f.events(fromMs, toMs) : []
+          return f ? f.events(fromMs, toMs, includeAllDay) : []
         } catch { unavailable?.push(l.name); return [] }
       }))
       return all.flat()

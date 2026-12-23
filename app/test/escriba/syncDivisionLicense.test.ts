@@ -8,7 +8,7 @@ import { openVaultDatabase } from '../../src/escriba/encryptedDb'
 import { SessionPlans } from '../../src/escriba/sessionPlans'
 import { projectSpeakers, reconcileVaultIntoStore, voiceChanges, voiceGroups } from '../../src/escriba/syncBridge'
 import { enhancePrompt, transcriptHead } from '../../src/main/notes/enhance'
-import { openStore } from '../../src/main/store'
+import { openStore } from '../../src/escriba/medicalStore'
 
 function encodeUvarint(n: bigint): number[] {
   const out: number[] = []

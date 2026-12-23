@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ICAL from 'ical.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createCalendarLinks, REFRESH_MS } from '../src/main/calendarLink'
+import { createCalendarLinks } from '../src/main/calendarLink'
 import { CalendarTooBig } from '../src/main/calendarLink/get'
 
 const ics = (name: string) => `BEGIN:VCALENDAR\nVERSION:2.0\nX-WR-CALNAME:${name}\nBEGIN:VEVENT\nUID:a@example.com\nSUMMARY:Standup\nDTSTART:20261117T170000Z\nDTEND:20261117T171500Z\nEND:VEVENT\nEND:VCALENDAR\n`
@@ -77,58 +77,6 @@ describe('calendar links (Windows and Linux): a private calendar address, kept o
     expect(events).toEqual([])
     expect(unavailable).toEqual(['Work'])
   })
-  it('shares a single keychain read across simultaneous calendar consumers', async () => {
-    const r = rig(() => ics('Work'))
-    await r.links.add('https://example.com/work.ics')
-    const open = vi.fn(() => 'https://example.com/work.ics')
-    const get = vi.fn(async () => ics('Work'))
-    const links = createCalendarLinks({ file: r.file, get, open, seal: s => s })
-    const result = await Promise.all([links.events(...day), links.events(...day), links.events(...day)])
-    expect(result.map(events => events.length)).toEqual([1, 1, 1])
-    expect(open).toHaveBeenCalledOnce()
-    expect(get).toHaveBeenCalledOnce()
-  })
-  it('does not replace a fresh reminder check when an older request finishes later', async () => {
-    const r = rig(() => ics('Work'))
-    await r.links.add('https://example.com/work.ics')
-    let finish!: (text: string) => void
-    const older = new Promise<string>(resolve => { finish = resolve })
-    const get = vi.fn(async () => ics('Work').replace('SUMMARY:Standup', 'SUMMARY:Planning'))
-      .mockReturnValueOnce(older)
-    const links = createCalendarLinks({ file: r.file, get, open: () => 'https://example.com/work.ics', seal: s => s })
-    const first = links.events(...day)
-    links.invalidate()
-    expect((await links.events(...day)).map(e => e.title)).toEqual(['Planning'])
-    finish(ics('Work'))
-    await first
-    expect((await links.events(...day)).map(e => e.title)).toEqual(['Planning'])
-    expect(get).toHaveBeenCalledTimes(2)
-  })
-  it('waits one refresh interval after a keychain refusal, reports stale events and recovers', async () => {
-    const r = rig(() => ics('Work'))
-    await r.links.add('https://example.com/work.ics')
-    let now = 0
-    const open = vi.fn(() => 'https://example.com/work.ics')
-    const get = vi.fn(async () => ics('Work'))
-    const links = createCalendarLinks({ file: r.file, get, open, seal: s => s, now: () => now })
-    await links.events(...day)
-    open.mockClear().mockImplementationOnce(() => { throw new Error('locked') })
-    now += REFRESH_MS
-    for (let i = 0; i < 3; i++) {
-      const missing: string[] = []
-      expect(await links.events(...day, missing)).toHaveLength(1)
-      expect(missing).toEqual(['Work'])
-      now += 1_000
-    }
-    expect(open).toHaveBeenCalledOnce()
-    expect(get).toHaveBeenCalledOnce()
-    now += REFRESH_MS
-    const recovered: string[] = []
-    expect(await links.events(...day, recovered)).toHaveLength(1)
-    expect(recovered).toEqual([])
-    expect(open).toHaveBeenCalledTimes(2)
-    expect(get).toHaveBeenCalledTimes(2)
-  })
   it('refreshes an accepted reminder immediately and marks any offline fallback as unavailable', async () => {
     let fail = false, text = ics('Work')
     const r = rig(() => { if (fail) throw new Error('offline'); return text })
@@ -181,4 +129,15 @@ describe('calendar links (Windows and Linux): a private calendar address, kept o
     expect(r.links.status()).toBe('notDetermined')
     expect(await r.links.events(...day)).toEqual([])
   })
+})
+
+it('passes the tray’s all-day request through a cached calendar link', async () => {
+  const text = ics('Work').replace('DTSTART:20261117T170000Z', 'DTSTART;VALUE=DATE:20261117').replace('DTEND:20261117T171500Z', 'DTEND;VALUE=DATE:20261118')
+  const r = rig(() => text)
+  await r.links.add('https://example.com/calendar.ics')
+  const from = new Date(2026, 10, 17).getTime(), to = new Date(2026, 10, 18).getTime()
+  expect(await r.links.events(from, to)).toEqual([])
+  expect(await r.links.events(from, to, undefined, [], true)).toEqual([expect.objectContaining({ allDay: true, title: 'Standup' })])
+  expect(await r.links.events(from, to)).toEqual([])
+  expect(r.fetched).toHaveLength(1)
 })

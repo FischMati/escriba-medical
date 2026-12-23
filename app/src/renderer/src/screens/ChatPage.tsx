@@ -1,7 +1,8 @@
-import { BackButton } from '../components/BackButton'
 import { InlineError } from '../components/InlineError'
-import { useEffect, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal, flushSync } from 'react-dom'
+import { Tooltip } from '@base-ui/react/tooltip'
+import { ActionTooltipPopup } from '../components/ActionTooltipPopup'
 import { Popover } from '@base-ui/react/popover'
 import { Clock } from '../components/Icons'
 import type { ConversationSummary, ConversationView, LibrarySource } from '../../../shared/types'
@@ -23,6 +24,8 @@ export function ChatPage({ id, go, openSource }: { id: string | null; go: (route
   const [listFailed, setListFailed] = useState(false)
   const [listAttempt, setListAttempt] = useState(0)
   const [failedTarget, setFailedTarget] = useState<{ id: string | null }>()
+  const [actions, setActions] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => { setActions(document.getElementById('workspace-note-actions')) }, [])
   const [recent, setRecent] = useState(false)
   const recentButton = useRef<HTMLButtonElement>(null)
   const [editing, setEditing] = useState<{ id: string; title: string; kind: 'rename' | 'delete' }>()
@@ -70,7 +73,6 @@ export function ChatPage({ id, go, openSource }: { id: string | null; go: (route
     const read = navigate(cid), request = navigation.current
     void read.catch(() => { if (request === navigation.current) setFailedTarget({ id: cid }) })
   }
-  const back = () => open(null)
   const deleted = (cid: string) => {
     if (cid === selected) { setCurrent(undefined); setRevision(n => n + 1); setRecent(false); go('/chat') }
   }
@@ -80,14 +82,16 @@ export function ChatPage({ id, go, openSource }: { id: string | null; go: (route
     return new Intl.RelativeTimeFormat(language(), { numeric: 'auto' }).format(-Math.floor(minutes / (unit === 'minute' ? 1 : unit === 'hour' ? 60 : 1440)), unit)
   }
   return <div ref={page} data-testid="chat-page" className={`chat-page ask-page${id ? ' ask-full-thread' : ' ask-home'}`}>
-    {!id && <StartRecording />}
-    <div className="ask-page-toolbar">
-      {id && <BackButton label={t('Ask')} onClick={back} />}
-      <Popover.Root open={recent} onOpenChange={next => { setRecent(next); if (!next) setShowAll(false) }}>
-        <Popover.Trigger ref={recentButton} data-testid="chat-recent" className="ghost-btn"><Clock size={14} aria-hidden="true" />{t('Recent')}</Popover.Trigger>
+    <StartRecording />
+    {actions && createPortal(<Popover.Root open={recent} onOpenChange={next => { setRecent(next); if (!next) setShowAll(false) }}>
+        <Tooltip.Root disabled={recent}>
+          <Popover.Trigger ref={recentButton} data-testid="chat-recent" className="ghost-btn workspace-icon" aria-label={t('Recent conversations')}
+            render={<Tooltip.Trigger delay={180} />}><Clock size={16} aria-hidden="true" /></Popover.Trigger>
+          <ActionTooltipPopup label={t('Recent conversations')} />
+        </Tooltip.Root>
         <Popover.Portal>
           <Popover.Positioner side="bottom" align="end" sideOffset={8} collisionPadding={16} className="ask-recent-positioner">
-            <Popover.Popup data-testid="chat-recent-list" className="menu-entry ask-history" aria-label={t('Conversations')}>
+            <Popover.Popup data-testid="chat-recent-list" className="menu-entry ask-history" aria-label={t('Conversations')} finalFocus={editing ? false : recentButton}>
               <ScrollFade><div className="ask-history-scroll">
               {listFailed && <InlineError testId="chat-history-error"><span>{t("Couldn't load your conversations.")}</span>
                 <button className="workspace-button" onClick={() => setListAttempt(n => n + 1)}>{t('Try again')}</button>
@@ -109,8 +113,7 @@ export function ChatPage({ id, go, openSource }: { id: string | null; go: (route
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>
-      </Popover.Root>
-    </div>
+      </Popover.Root>, actions)}
     {editing && <ConversationDialog {...editing} onClose={() => { setEditing(undefined); recentButton.current?.focus({ preventScroll: true }) }} onDeleted={() => deleted(editing.id)} />}
     {(failedTarget || (!id && homeFailed)) && <InlineError testId="chat-page-load-error"><span>{t("Couldn't load this conversation.")}</span>
       <button className="workspace-button" onClick={() => failedTarget ? open(failedTarget.id) : setRevision(n => n + 1)}>{t('Try again')}</button>

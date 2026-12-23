@@ -41,6 +41,8 @@ final class WatchRecorder: NSObject, AVAudioRecorderDelegate {
     @ObservationIgnored private var observer: NSObjectProtocol?
     @ObservationIgnored private var spaceCheck: Task<Void, Never>?
     @ObservationIgnored private var savedConfirmation: Task<Void, Never>?
+    @ObservationIgnored private var speech = SpeechWave()
+    @ObservationIgnored private var heard = Date.distantPast
     @ObservationIgnored var changed: () -> Void = {}
     private var journal: URL { outbox.folder.appending(path: "active.json") }
 
@@ -55,10 +57,16 @@ final class WatchRecorder: NSObject, AVAudioRecorderDelegate {
     }
     var needsRecovery: Bool { recorder == nil && FileManager.default.fileExists(atPath: journal.path) }
     func elapsed(at date: Date) -> Int { Int(screen == .recording ? recorder?.currentTime ?? heldDuration : heldDuration) }
-    func audioBands(at date: Date) -> SIMD3<Double> {
-        guard screen == .recording, let recorder else { return .zero }
-        recorder.updateMeters()
-        return SIMD3(repeating: min(1, max(0, pow(10, Double(recorder.averagePower(forChannel: 0)) / 20) * 3)))
+    /// The recording wave at `date`, from the mic read about ten times a second as desktop's capture sends it. None
+    /// while paused or saving: the mic is off, so the screen shows no waves.
+    func wave(at date: Date) -> SpeechWave.State? {
+        guard screen == .recording, let recorder else { return nil }
+        if date.timeIntervalSince(heard) >= 0.1 {
+            heard = date
+            recorder.updateMeters()
+            speech.hear(Double(recorder.averagePower(forChannel: 0)), at: date.timeIntervalSinceReferenceDate)
+        }
+        return speech.state(at: date.timeIntervalSinceReferenceDate)
     }
     static func time(_ seconds: Int) -> String { String(format: "%d:%02d", seconds / 60, seconds % 60) }
 
@@ -101,7 +109,7 @@ final class WatchRecorder: NSObject, AVAudioRecorderDelegate {
             step = "record"
             guard recorder.record() else { throw RecorderError.recordFailed }
             self.recorder = recorder
-            heldDuration = 0
+            heldDuration = 0; speech = SpeechWave(); heard = .distantPast
             withAnimation(.easeInOut(duration: 0.24)) { screen = .recording }
             spaceCheck = Task { [weak self] in
                 while !Task.isCancelled {

@@ -53,18 +53,18 @@ export function FinishSetup({ onOpenChange }: { onOpenChange?: (open: boolean) =
       await window.yogurt.onboarding.dismissNudge()
       setOpen(false); setItems([])
       let restoring = false
-      const id = toasts.add({ title: t('Setup checklist hidden'), timeout: 8000,
+      const id = toasts.add({ type: 'success', title: t('Setup checklist hidden'), timeout: 8000,
         data: { testId: 'setup-hidden', actionTestId: 'setup-undo' },
         actionProps: { children: t('Undo'), onClick: async () => {
           if (restoring) return
           restoring = true
           ++readRevision.current
           try { await window.yogurt.onboarding.restoreNudge(); ++readRevision.current; reload(); toasts.close(id) }
-          catch { toasts.update(id, { title: t("Yogurt couldn't make that change. Try again."), timeout: 0 }) }
+          catch { toasts.update(id, { type: 'error', title: t("Yogurt couldn't make that change."), timeout: 0 }) }
           finally { restoring = false }
         } },
       })
-    } catch { toasts.add({ title: t("Yogurt couldn't make that change. Try again.") }) }
+    } catch { toasts.add({ type: 'error', title: t("Yogurt couldn't make that change. Try again.") }) }
     finally { hiding.current = false }
   }
   useEffect(() => {

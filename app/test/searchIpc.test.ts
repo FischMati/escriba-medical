@@ -95,6 +95,27 @@ it('caps the palette at five while the full search counts every match and hydrat
   }
 })
 
+it('uses title-word prefixes for short palette queries before the limit, then admits content at three characters', async () => {
+  const title = make(1)
+  store.updateMeeting(title.id, { title: 'Quarterly assessment' })
+  const bodies = Array.from({ length: 7 }, (_, i) => make(i + 2))
+  for (const meeting of bodies) store.setNotes(meeting.id, { mine: 'Assess the launch' })
+  const transcript = make(10)
+  store.addSegments([{ meetingId: transcript.id, track: 'them', startMs: 0, endMs: 1, text: 'Assess the launch', speaker: null }])
+  const joining = make(11)
+  store.updateMeeting(joining.id, { title: 'A review as planned' })
+  for (const query of ['a', 'as', ' AS ']) {
+    expect(await call('search:query', query)).toMatchObject([{ meetingId: title.id, confident: true, parts: [] }])
+  }
+  expect((await call('search:query', 'ass') as { meetingId: string }[]).map(hit => hit.meetingId))
+    .toEqual([title.id, transcript.id, bodies[6].id, bodies[5].id, bodies[4].id])
+  const folder = store.createFolder('Scoped')
+  store.addToFolder(folder.id, transcript.id)
+  expect(await call('search:query', 'as', folder.id)).toEqual([])
+  expect(await call('search:query', 'ass', folder.id)).toMatchObject([{ meetingId: transcript.id }])
+  expect(call('search:page', { text: 'as' })).toMatchObject({ total: 10 })
+})
+
 it('combines people, company, folder, date and field before ranking and names the matching passage', () => {
   const folder = store.createFolder('Fictional studio')
   const notes = make(20), summary = make(30), transcript = make(40), outside = make(50), hidden = make(45), trashed = make(42)

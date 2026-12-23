@@ -1,3 +1,4 @@
+import { closeSettings } from './cornerNavigation'
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,10 +32,18 @@ async function setSetup(app: ElectronApplication, state: SetupState) {
 }
 
 async function go(page: Page, route: string) {
+  if (route.startsWith('/settings')) {
+    const behind = await page.evaluate(() => window.yogurt.nav.current())
+    await page.evaluate(route => window.yogurt.nav.go(route), route)
+    await expect(page.getByTestId('settings-dialog')).toBeVisible()
+    await expect.poll(() => page.evaluate(() => window.yogurt.nav.current())).toBe(behind)
+    return
+  }
+  if (await page.getByTestId('settings-dialog').count()) await closeSettings(page)
   await page.evaluate(route => window.yogurt.nav.go(route), route)
   await expect.poll(() => page.evaluate(() => window.yogurt.nav.current())).toBe(route)
   const screen = route.startsWith('/note/') ? 'note-menu-button' : route.startsWith('/folder/') ? 'folder-page'
-    : route.startsWith('/chat') ? 'chat-page' : route === '/trash' ? 'trash-empty' : route.startsWith('/settings') ? 'settings' : 'home'
+    : route.startsWith('/chat') ? 'chat-page' : route === '/trash' ? 'trash-empty' : 'home'
   await expect(page.getByTestId(screen)).toBeVisible()
 }
 
@@ -42,13 +51,18 @@ async function expectClear(page: Page) {
   await expect.poll(() => page.getByTestId('notes-setup-open').evaluate(el => {
     const box = el.getBoundingClientRect()
     const others = document.querySelectorAll('.workspace-sidebar-toggle, [data-testid="recording-return"], [data-testid="note-menu-button"], .workspace-toolbar-actions button')
-    return box.width >= 44 && box.x >= 0 && box.right <= innerWidth && [...others].every(other => {
+    const blocked = [...others].flatMap(other => {
       const rect = other.getBoundingClientRect()
-      return rect.width > 0 && rect.x >= 0 && rect.right <= innerWidth
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      const clear = rect.width > 0 && rect.x >= 0 && rect.right <= innerWidth
         && (box.right <= rect.x || box.x >= rect.right)
-        && other.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
-    }) && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
-  })).toBe(true)
+        && other.contains(hit)
+      return clear ? [] : [{ control: other.getAttribute('data-testid') ?? other.getAttribute('aria-label'), rect: rect.toJSON(), hit: hit?.getAttribute('data-testid') ?? hit?.className }]
+    })
+    const statusClear = box.width >= 44 && box.x >= 0 && box.right <= innerWidth
+      && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    return { statusClear, blocked }
+  })).toEqual({ statusClear: true, blocked: [] })
 }
 
 async function expectQuietLayout(page: Page, upgrading: boolean, failed: boolean) {
@@ -99,7 +113,7 @@ test('both AI stages live beside recording, open below, retry failures and disap
       const status = (await trigger.boundingBox())!
       expect(status.height).toBe(30)
       expect(status.y + status.height / 2).toBe(start.y + start.height / 2)
-      expect(start.x - status.x - status.width).toBeCloseTo(16, 0)
+      expect(start.x - status.x - status.width).toBeCloseTo(12, 0)
       expect(await trigger.evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-app-region'))).toBe('no-drag')
       await expect(page.locator('.workspace-breadcrumb')).toHaveCSS('-webkit-app-region', 'drag')
       for (const control of ['nav-back', 'nav-forward', 'new-note']) {
@@ -180,9 +194,13 @@ test('AI status stays on every workspace page and clears recording and More in n
     const trigger = page.getByTestId('notes-setup-open')
     for (const route of ['', '/chat', `/chat/${chat}`, '/trash', '/settings', `/folder/${folder!.id}`, `/note/${other}`]) {
       await go(page, route)
+      if (route === '/settings') {
+        await closeSettings(page)
+        await expect(page.getByTestId('trash-page')).toBeVisible()
+      }
       await expect(trigger).toHaveCount(1)
       await expect(page.locator('.workspace-toolbar').getByTestId('notes-setup-open')).toBeVisible()
-      await expect(page.locator('.note-footer-bar').getByTestId('notes-setup-open')).toHaveCount(0)
+      await expect(page.locator('.note-footer').getByTestId('notes-setup-open')).toHaveCount(0)
       if (route === '/trash') await expect(page.locator('.workspace-toolbar').getByTestId('trash-empty')).toBeVisible()
     }
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('#'))!.setSize(720, 600))
@@ -207,7 +225,7 @@ test('AI status stays on every workspace page and clears recording and More in n
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
     const recording = await page.evaluate(() => window.yogurt.nav.current())
     await expect(trigger).toBeVisible()
-    await expect(page.locator('.note-footer-bar').getByTestId('notes-setup-open')).toHaveCount(0)
+    await expect(page.locator('.note-footer').getByTestId('notes-setup-open')).toHaveCount(0)
     for (const locale of ['en', 'de', 'ar']) {
       await page.evaluate(locale => window.yogurt.settings.setLanguage(locale), locale)
       await expect(page.locator('html')).toHaveAttribute('lang', locale)
@@ -239,20 +257,27 @@ test('AI status stays on every workspace page and clears recording and More in n
         }
       }
     }
-    // Reserve a Windows/Linux control strip as well; RTL must keep More on the status's end.
+    // Reserve a Windows/Linux control strip in both directions, including the grid toolbar on Home.
     await page.evaluate(() => {
       document.documentElement.dataset.chrome = 'overlay'
       document.documentElement.style.setProperty('--controls-end', '138px')
     })
-    for (const collapsed of [false, true]) {
-      const toggle = page.locator('.workspace-sidebar-toggle')
-      if (await toggle.getAttribute('aria-expanded') !== String(!collapsed)) await toggle.click()
-      for (const route of ['', '/trash', `/note/${other}`]) {
-        await go(page, route)
-        await expectClear(page)
-        if (route.startsWith('/note/')) {
-          const menu = (await page.getByTestId('note-menu-button').boundingBox())!
-          expect(menu.x + menu.width).toBeLessThanOrEqual((await trigger.boundingBox())!.x)
+    for (const locale of ['en', 'ar']) {
+      await page.evaluate(locale => window.yogurt.settings.setLanguage(locale), locale)
+      await expect(page.locator('html')).toHaveAttribute('lang', locale)
+      for (const collapsed of [false, true]) {
+        const toggle = page.locator('.workspace-sidebar-toggle')
+        if (await toggle.getAttribute('aria-expanded') !== String(!collapsed)) await toggle.click()
+        for (const route of ['', '/trash', `/note/${other}`]) {
+          await test.step(`native controls: ${locale}, collapsed=${collapsed}, route=${route || 'Home'}`, async () => {
+            await go(page, route)
+            await expectClear(page)
+            if (route.startsWith('/note/')) {
+              const menu = (await page.getByTestId('note-menu-button').boundingBox())!, status = (await trigger.boundingBox())!
+              if (locale === 'ar') expect(menu.x + menu.width).toBeLessThanOrEqual(status.x)
+              else expect(menu.x).toBeGreaterThanOrEqual(status.x + status.width)
+            }
+          })
         }
       }
     }
@@ -321,7 +346,8 @@ test('skipping from the popover confirms only success, opens Settings, and dismi
       if (dismiss === 'settings') {
         await toast.getByRole('button', { name: 'Settings', exact: true }).click()
         await expect(page.getByTestId('settings')).toBeVisible()
-        await expect.poll(() => page.evaluate(() => window.yogurt.nav.current())).toBe('/settings/notes-model')
+        await expect(page.getByTestId('settings-page-recording')).toBeVisible()
+        await expect(page.getByTestId('settings-notes-model')).toBeVisible()
       } else if (dismiss === 'close') {
         await toast.hover()
         await toast.getByRole('button', { name: 'Close', exact: true }).click()
@@ -426,8 +452,12 @@ test('Settings download, Skip, restart and Remove use the real setup controller'
     const restarted = page.getByTestId('settings-notes-model-action')
     await expect(restarted).toHaveText(/^Download \([\d.]+ GB\)$/)
     await restarted.click()
+    await closeSettings(page)
+    await expect(page.getByTestId('home')).toBeVisible()
     await expect(page.getByTestId('notes-setup-open')).toBeVisible()
-    await expect(restarted).toHaveText('Remove', { timeout: 10_000 })
+    await expect(page.getByTestId('notes-setup-open')).toHaveCount(0, { timeout: 10_000 })
+    await go(page, '/settings/recording')
+    await expect(restarted).toHaveText('Remove')
     await restarted.click()
     await expect(restarted).toHaveText(/^Download \([\d.]+ GB\)$/)
     expect(await page.evaluate(async () => (await window.yogurt.setup.state()).notesUpgradeSkipped)).toBe(true)

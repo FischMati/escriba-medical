@@ -68,6 +68,14 @@ it('none is not retried on reopen, but a changed folder set permits one new atte
   store.renameFolder(f.id, 'Clients'); jobs.refresh(); await settled()
   expect(chat).toHaveBeenCalledTimes(2)
 })
+it('at launch, a meeting already tried with these folders is not looked at again', async () => {
+  const { store, m, chat, jobs, settled } = setup()
+  chat.mockResolvedValue('{"folder":null,"confidence":0.1}')
+  jobs.schedule(m.id); await settled()
+  const look = vi.spyOn(store, 'meeting')
+  jobs.refresh(); await settled()
+  expect(look).not.toHaveBeenCalled()
+})
 it('does not save a result if the person files or trashes the meeting during inference', async () => {
   for (const action of ['file', 'trash']) {
     const { store, m, f, chat, jobs, settled } = setup()

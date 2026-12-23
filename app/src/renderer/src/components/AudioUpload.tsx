@@ -64,7 +64,7 @@ export async function openAudioUpload(onCreated?: (id: string) => void) {
   try {
     const file = await window.yogurt.audioUpload.pick()
     if (file) document.dispatchEvent(new CustomEvent('audio-upload-open', { detail: { file, onCreated } }))
-  } catch { toasts.add({ title: t("Yogurt couldn't read this audio file.") }) }
+  } catch { toasts.add({ type: 'error', title: t("Yogurt couldn't read this audio file.") }) }
 }
 export function AudioUploadHost() {
   const [request, setRequest] = useState<{ file: AudioUploadFile; onCreated?: (id: string) => void }>()

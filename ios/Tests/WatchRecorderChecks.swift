@@ -1,16 +1,17 @@
-// Compiled by check-watch-recorder.py with the unmodified recorder and real WatchOutbox.
+// Compiled by check-watch-recorder.py with the unmodified recorder, its level meter and real WatchOutbox.
 import Foundation
 import Observation
+import SwiftUI
 
 enum Failure { case none, category, activate, create, prepare, record }
 @MainActor enum AudioFixture {
     static var failure: Failure = .none
     static var allowed = true
     static var instances: [AVAudioRecorder] = []
-    static func reset() { failure = .none; allowed = true; instances = [] }
+    /// the mic's level in dBFS
+    static var power = -30.0
+    static func reset() { failure = .none; allowed = true; instances = []; power = -30 }
 }
-struct Animation { static func easeInOut(duration: Double) -> Animation { Animation() } }
-func withAnimation(_ animation: Animation, _ body: () -> Void) { body() }
 @MainActor struct WKInterfaceDevice {
     enum Haptic { case start, success }
     static func current() -> Self { Self() }
@@ -77,7 +78,7 @@ protocol AVAudioRecorderDelegate: AnyObject {
         delegate?.audioRecorderDidFinishRecording(self, successfully: true)
     }
     func updateMeters() {}
-    func averagePower(forChannel channel: Int) -> Float { -30 }
+    func averagePower(forChannel channel: Int) -> Float { Float(AudioFixture.power) }
 }
 struct AVAudioFile {
     struct Format { let sampleRate = 16000.0 }
@@ -107,6 +108,21 @@ struct AVAudioFile {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
+    }
+    /// The tallest column the recording screen's meter paints, in points: 0 is nothing drawn, 4 a resting stub.
+    @MainActor static func meterHeight(_ model: WatchRecorder) -> Int {
+        let meter = LevelMeter(wave: { model.wave(at: $0) }, still: model.screen != .recording, color: .white)
+        let renderer = ImageRenderer(content: meter.frame(width: 44, height: 20))
+        renderer.scale = 1
+        guard let image = renderer.cgImage else { fatalError("The meter did not render") }
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { bytes in
+            let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return (0..<width).map { x in (0..<height).filter { pixels[($0 * width + x) * 4 + 3] > 32 }.count }.max() ?? 0
     }
     static func seed(_ root: URL, content: String) throws -> URL {
         let id = UUID(), now = Date()
@@ -273,6 +289,60 @@ struct AVAudioFile {
             model.action(.stop); await settle { model.screen == .saved }
         }
         print("PASS: failed journal deletion retains the header; recovery can be retried after the I/O error")
+
+        do {
+            var wave = SpeechWave()
+            wave.hear(-25, at: 0)
+            precondition(abs(wave.state(at: 0.15).drive - 0.5) < 1e-9 && wave.state(at: 0.3).drive == 1, "The wave did not rise in 300 ms")
+            wave.hear(-60, at: 0.3)
+            precondition(abs(wave.state(at: 0.56).drive - 0.5) < 1e-9 && wave.state(at: 0.82).drive < 1e-9, "The wave did not fall in 520 ms")
+            var held = SpeechWave()
+            held.hear(-25, at: 0); held.hear(-47, at: 0.1)
+            precondition(abs(held.state(at: 0.3).drive - 1) < 1e-9, "A quieter syllable inside the gate dropped the wave")
+            var room = SpeechWave()
+            // a room between -45 and -38 dB, louder than the fixed -44.4 dB gate
+            for i in 0..<100 { room.hear(i % 2 == 1 ? -45 : -38, at: Double(i) / 10) }
+            precondition(room.state(at: 10).drive == 0, "A noisy room kept the wave moving")
+            room.hear(-25, at: 10)
+            precondition(abs(room.state(at: 10.3).drive - 1) < 1e-9, "A voice over a noisy room did not open the wave")
+            precondition(SpeechWave.State().heights(reduced: false) == [0, 0, 0, 0, 0])
+            let full = SpeechWave.State(drive: 1, phase: 0)
+            precondition(full.heights(reduced: true) == SpeechWave.State(drive: 1, phase: 0.6).heights(reduced: true), "Reduce Motion lets the crest travel")
+            precondition(abs(full.heights(reduced: false)[4] - 0.7) < 1e-9 && SpeechWave.State(drive: 1, phase: 0.18).heights(reduced: false).firstIndex(of: 0.7) == 3,
+                         "The crest does not roll one bar left every 180 ms")
+        }
+        print("PASS: the wave rises in 300 ms, falls in 520 ms, holds through a quieter syllable, stays still over a noisy room and rolls left; Reduce Motion keeps it centred")
+
+        do {
+            AudioFixture.reset()
+            let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }
+            let model = WatchRecorder(outbox: try WatchOutbox(folder: root))
+            precondition(model.wave(at: .now) == nil && meterHeight(model) == 0, "Waves show before recording")
+            await start(model)
+            let now = Date.now
+            func hear(_ db: Double, from: Int, to: Int) -> SpeechWave.State {
+                AudioFixture.power = db
+                // eight readings a second, ending just before the meter draws at the real time
+                return (from..<to).map { model.wave(at: now.addingTimeInterval(Double($0 - 24) / 8))! }.last!
+            }
+            let quiet = hear(-60, from: 0, to: 16)
+            precondition(quiet.drive == 0 && quiet.heights(reduced: false).max() == 0, "Silence moved the wave")
+            let speech = hear(-30, from: 16, to: 24)
+            precondition(speech.energy > 0.999 && speech.alpha > 0.999 && speech.heights(reduced: false).max()! > 0.6, "-30 dBFS barely moved the wave")
+            let drawn = meterHeight(model)
+            precondition(drawn >= 12, "A voice at -30 dBFS drew bars only \(drawn) pt tall")
+            model.action(.pause)
+            precondition(model.screen == .paused && model.wave(at: .now) == nil, "Paused still has a wave")
+            precondition(meterHeight(model) == 0, "Paused still draws waves")
+            model.action(.resume)
+            AudioFixture.power = -60
+            precondition(model.wave(at: .now) != nil && meterHeight(model) > 0, "Resume did not bring the waves back")
+            try await Task.sleep(for: .milliseconds(900))
+            precondition((1...5).contains(meterHeight(model)), "Silence drew more than resting stubs")
+            model.action(.stop); await settle { model.screen == .saved }
+            precondition(model.wave(at: .now) == nil && meterHeight(model) == 0, "Waves show after saving")
+        }
+        print("PASS: -30 dBFS draws a clearly visible wave, silence settles to resting stubs, paused and saved draw no waves, and Resume brings them back")
 
         AudioFixture.reset(); AudioFixture.allowed = false
         let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }

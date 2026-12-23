@@ -92,8 +92,8 @@ export function CornerMenu({ visible, section, recording, go, shortcuts }: { vis
     else if (next !== 'settings' || section !== '/settings') go('/' + next)
   }
   const labels = {
-    news: t("What's new"), github: t('Star us on GitHub'), tutorials: 'Tutoriales',
-    shortcuts: t('Keyboard shortcuts'), settings: t('Settings'), trash: t('Trash'),
+    news: t("What's new"), github: t('Star us on GitHub'), discord: t('Join Discord'), tutorials: 'Tutoriales',
+    shortcuts: t('Keyboard shortcuts'), feedback: t('Send feedback'), settings: t('Settings'), trash: t('Trash'),
   }
   const glyphs = { news: Megaphone, shortcuts: Keyboard, tutorials: ListChecks, settings: Settings, trash: Trash2 }
   const shortcutKeys = { shortcuts: '⌘/', settings: '⌘,', trash: '⌘3' }
@@ -117,7 +117,7 @@ export function CornerMenu({ visible, section, recording, go, shortcuts }: { vis
         </Tooltip.Root>
         <Menu.Portal>
           <Menu.Positioner side="top" align="start" sideOffset={8} collisionPadding={8} positionMethod="fixed" className="corner-position">
-            <Menu.Popup aria-label={t('Yogurt menu')} data-testid="corner-menu" data-motion="instant" className="menu-entry corner-menu"
+            <Menu.Popup aria-label={t('Yogurt menu')} data-testid="corner-menu" className="menu-entry workspace-menu corner-menu"
               data-suppress-hover={entering || undefined} onPointerMove={event => {
                 if (entering && (event.movementX || event.movementY)) setEntering(false)
               }}
@@ -137,12 +137,11 @@ export function CornerMenu({ visible, section, recording, go, shortcuts }: { vis
                   {icon}<span>{labels[id]}</span>{unreadNews && rowDot}
                 </Menu.LinkItem>
               })}
-              {showRestart && <Menu.Item closeOnClick={false} data-testid="update-restart" disabled={restart !== 'ready' || pending} onClick={() => void install()}>
-                <RotateCw size={15} aria-hidden="true" /><span>{updateVersion ? t('Restart to update · {version}', { version: updateVersion }) : t('Restart')}
-                  {recording && <span className="corner-detail">{t('You can restart after recording')}</span>}</span>
+              {showRestart && <Menu.Item closeOnClick={false} data-testid="update-restart" title={recording ? t('You can restart after recording') : undefined} aria-description={recording ? t('You can restart after recording') : undefined} disabled={restart !== 'ready' || pending} onClick={() => void install()}>
+                <RotateCw size={15} aria-hidden="true" /><span>{updateVersion ? t('Restart to update · {version}', { version: updateVersion }) : t('Restart')}</span>
                 {rowDot}
               </Menu.Item>}
-              {restart === 'ready' && failed && <p className="corner-detail" role="alert">{t("Yogurt couldn't restart. Try again.")}</p>}
+              {restart === 'ready' && failed && <p className="corner-detail" role="alert">{t("Yogurt couldn't restart.")}</p>}
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>

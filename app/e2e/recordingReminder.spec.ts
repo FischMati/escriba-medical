@@ -1,4 +1,4 @@
-import { openFromCorner } from './cornerNavigation'
+import { closeSettings, openFromCorner } from './cornerNavigation'
 import { expectBesideAsk } from './toastPosition'
 import { _electron as electron, expect, test } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
@@ -63,12 +63,15 @@ for (const theme of ['light', 'dark'] as const) test(`standard recording reminde
     await page.reload()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
     await expect(toast).toHaveCount(0)
+    await page.waitForTimeout(320)
     await page.getByTestId('note-stop').click()
     await expect(page.getByTestId('note-resume')).toHaveAccessibleName('Resume recording', { timeout: 30_000 })
     await expect(page.getByTestId('note-resume')).toBeEnabled()
+    await page.waitForTimeout(320) // The replacement action ignores Stop's double click.
     await page.getByTestId('note-resume').click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
     await expect(toast).toHaveCount(0)
+    await page.waitForTimeout(320)
     await page.getByTestId('note-stop').click()
     await openFromCorner(page, 'settings-open', 'notifications')
     const notifications = page.getByTestId('settings-page-notifications')
@@ -77,17 +80,25 @@ for (const theme of ['light', 'dark'] as const) test(`standard recording reminde
     await expect(notifications.getByText('Show a brief reminder when recording starts.', { exact: true })).toBeVisible()
     await toggle.click()
     await page.reload()
+    await expect(page.getByTestId('note')).toBeVisible()
+    await expect(page.getByTestId('settings-dialog')).toHaveCount(0)
+    await openFromCorner(page, 'settings-open', 'notifications')
     await expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await closeSettings(page)
+    await expect(page.getByTestId('note')).toBeVisible()
     await page.keyboard.press('ControlOrMeta+1')
     await page.locator('#workspace-actions').getByRole('button', { name: 'Record', exact: true }).click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
     await expect(toast).toHaveCount(0)
     await openFromCorner(page, 'settings-open', 'notifications')
     await toggle.click()
-    await page.getByTestId('recording-return').click()
+    await closeSettings(page)
+    await expect(page.getByTestId('note')).toBeVisible()
     await expect(toast).toHaveCount(0)
+    await page.waitForTimeout(320)
     await page.getByTestId('note-stop').click()
     await page.getByTestId('nav-home').click()
+    await page.waitForTimeout(320)
     await page.locator('#workspace-actions').getByRole('button', { name: 'Record', exact: true }).click()
     await expect(toast).toBeVisible()
   } finally { await app.close() }

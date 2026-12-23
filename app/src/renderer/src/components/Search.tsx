@@ -1,5 +1,6 @@
-import { settingsRoute } from '../../../shared/routes'
-import { sections, visibleSections } from '../settingsSections'
+import { ShortcutKeys } from './ShortcutKeys'
+import { settingsRoute, settingsSections } from '../../../shared/routes'
+import { sections } from '../settingsSections'
 import { useDialogFocus } from '../useDialogFocus'
 import { InlineError } from './InlineError'
 import { Dialog } from '@animate-ui/react/primitives/base-ui/dialog'
@@ -7,7 +8,7 @@ import { MotionPopup } from './MotionPopup'
 import { motion } from '../motion'
 import { FolderGlyph } from './FolderAppearance'
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { Search as SearchIcon, AudioLines, CalendarDays, FileText, Folder as FolderIcon, Keyboard, LogIn, MessageCircle, Monitor, Moon, PanelLeft, Settings, Sun, Trash2, UserRound, X } from './Icons'
+import { Search as SearchIcon, CalendarDays, Keyboard, UserRound, X } from './Icons'
 import type { MeetingSearch, SearchPerson, SearchResult, SnippetPart, Folder, Person } from '../../../shared/types'
 import { t, language } from '../../../shared/i18n'
 import { command, keys, osWords } from '../keys'
@@ -25,6 +26,7 @@ const DEBOUNCE_MS = 120
 export function Marked({ parts }: { parts: SnippetPart[] }) {
   return <>{parts.map((p, i) => (p.hit ? <mark key={i} className="search-mark">{p.text}</mark> : <span key={i}>{p.text}</span>))}</>
 }
+
 
 type GroupHint = { key: string; label: string }
 function MeetingGroupRow({ name, email, count, hint }: { name: string; email?: string | null; count: number; hint?: GroupHint }) {
@@ -138,40 +140,43 @@ export function Search({ onSearchAll, initial, recent, inSettings = false, folde
   const filtered = !!shown.date || shown.people.length > 0
   const navigate = (route: string) => { onNavigate(route) }
   const settingsAction = async (run: () => Promise<void>) => { await run(); onSettingsChange() }
-  const sectionCommands = inSettings ? visibleSections.map(id => ({
+  // Inside Settings, sections are places to go; elsewhere, settings found by name or by what's in them.
+  const sectionCommands = settingsSections.map(id => ({
     id: 'settings-' + id, label: sections[id].label(),
-    group: t('Go to'), Icon: sections[id].icon, run: () => navigate(settingsRoute(id)),
-  })) : []
+    ...inSettings ? { group: t('Go to') } : { group: t('Settings'), synonyms: sections[id].synonyms() },
+    run: () => navigate(settingsRoute(id)),
+  }))
   const allCommands: {
-    id: string; label: string; group: string; Icon: typeof Settings; run(): void | Promise<void>
+    id: string; label: string; group: string; run(): void | Promise<void>
     query?: string; synonyms?: string[]; shortcut?: string; folder?: Folder
   }[] = [
-    { id: 'meetings', label: t('Meetings'), group: t('Go to'), Icon: FileText, run: () => navigate(''), shortcut: keys('⌘1') },
-    { id: 'chat', synonyms: ['chat'], label: t('Ask'), group: t('Go to'), Icon: MessageCircle, run: () => navigate('/chat'), shortcut: keys('⌘2') },
-    { id: 'trash', label: t('Trash'), group: t('Go to'), Icon: Trash2, run: () => navigate('/trash'), shortcut: keys('⌘3') },
-    { id: 'settings', synonyms: ['preferences', 'prefs'], label: t('Settings'), group: t('Go to'), Icon: Settings, run: () => navigate('/settings'), shortcut: keys('⌘,') },
-    ...sectionCommands,
-    { id: 'shortcuts', label: t('Keyboard shortcuts'), group: t('Go to'), Icon: Keyboard, run: onShortcuts, shortcut: keys('⌘/') },
-    ...(onToggleSidebar ? [{ id: 'sidebar', label: sidebarCollapsed ? t('Show Sidebar') : t('Hide Sidebar'), group: t('Go to'), synonyms: [t('View')], Icon: PanelLeft, run: onToggleSidebar, shortcut: keys('⌃⌘S') }] : []),
-    ...[...folders ?? []].sort(byMeetings).map((f) => ({ id: `folder-${f.id}`, label: f.name, group: t('Folders'), synonyms: [t('Folders')], Icon: FolderIcon, folder: f, run: () => navigate(`/folder/${f.id}`) })),
-    { id: 'theme-light', synonyms: ['theme', 'appearance', 'mode', 'light'], label: t('Light theme'), group: t('Appearance'), Icon: Sun, run: () => settingsAction(() => window.yogurt.settings.setTheme('light')) },
-    { id: 'theme-dark', synonyms: ['theme', 'appearance', 'mode', 'dark'], label: t('Dark theme'), group: t('Appearance'), Icon: Moon, run: () => settingsAction(() => window.yogurt.settings.setTheme('dark')) },
-    { id: 'theme-system', synonyms: ['theme', 'appearance', 'mode', 'system'], label: osWords({ mac: t('Match my Mac'), windows: t('Match Windows'), linux: t('Match my system') }), group: t('Appearance'), Icon: Monitor, run: () => settingsAction(() => window.yogurt.settings.setTheme('system')) },
+    { id: 'meetings', label: t('Meetings'), group: t('Go to'), run: () => navigate(''), shortcut: keys('⌘1') },
+    { id: 'chat', synonyms: ['chat'], label: t('Ask'), group: t('Go to'), run: () => navigate('/chat'), shortcut: keys('⌘2') },
+    { id: 'trash', label: t('Trash'), group: t('Go to'), run: () => navigate('/trash'), shortcut: keys('⌘3') },
+    { id: 'settings', synonyms: ['preferences', 'prefs'], label: t('Settings'), group: t('Go to'), run: () => navigate('/settings'), shortcut: keys('⌘,') },
+    ...inSettings ? sectionCommands : [],
+    { id: 'shortcuts', label: t('Keyboard shortcuts'), group: t('Go to'), run: onShortcuts, shortcut: keys('⌘/') },
+    ...(onToggleSidebar ? [{ id: 'sidebar', label: sidebarCollapsed ? t('Show sidebar') : t('Hide sidebar'), group: t('Go to'), synonyms: [t('View')], run: onToggleSidebar, shortcut: keys('⌃⌘S') }] : []),
+    ...[...folders ?? []].sort(byMeetings).map((f) => ({ id: `folder-${f.id}`, label: f.name, group: t('Folders'), synonyms: [t('Folders')], folder: f, run: () => navigate(`/folder/${f.id}`) })),
+    { id: 'theme-light', synonyms: ['theme', 'appearance', 'mode', 'light'], label: t('Light theme'), group: t('Appearance'), run: () => settingsAction(() => window.yogurt.settings.setTheme('light')) },
+    { id: 'theme-dark', synonyms: ['theme', 'appearance', 'mode', 'dark'], label: t('Dark theme'), group: t('Appearance'), run: () => settingsAction(() => window.yogurt.settings.setTheme('dark')) },
+    { id: 'theme-system', synonyms: ['theme', 'appearance', 'mode', 'system'], label: osWords({ mac: t('Match my Mac'), windows: t('Match Windows'), linux: t('Match my system') }), group: t('Appearance'), run: () => settingsAction(() => window.yogurt.settings.setTheme('system')) },
     ...(prefs ? [
-      { id: 'login', label: prefs.openAtLogin ? t('Turn off open at login') : t('Open Yogurt at login'), group: t('Settings'), Icon: LogIn, run: () => settingsAction(() => window.yogurt.settings.setOpenAtLogin(!prefs.openAtLogin)) },
-      { id: 'auto-stop', label: prefs.stopWhenCallEnds ? t('Keep recording when the call ends') : t('Stop recording when the call ends'), group: t('Settings'), Icon: AudioLines, run: () => settingsAction(() => window.yogurt.settings.setStopWhenCallEnds(!prefs.stopWhenCallEnds)) },
+      { id: 'login', label: prefs.openAtLogin ? t('Turn off open at login') : t('Open Yogurt at login'), group: t('Settings'), run: () => settingsAction(() => window.yogurt.settings.setOpenAtLogin(!prefs.openAtLogin)) },
+      { id: 'auto-stop', label: prefs.stopWhenCallEnds ? t('Keep recording when the call ends') : t('Stop recording when the call ends'), group: t('Settings'), run: () => settingsAction(() => window.yogurt.settings.setStopWhenCallEnds(!prefs.stopWhenCallEnds)) },
     ] : []),
+    ...inSettings ? [] : sectionCommands,
   ].filter(c => (!c.id.startsWith('theme-') || !!prefs) && (c.id !== 'auto-stop' || prefs?.detectMeetingsAutomatically !== false))
   const rank = (search: typeof request, list: SearchResult[]) => {
     const date = searchDateCommand(search.jumpAt, search.q)
-    const commands: typeof allCommands = date ? [{ ...date, Icon: CalendarDays, run: () => onNavigate('', date.at) }, ...allCommands] : allCommands
-    const defaults: typeof allCommands = sectionCommands
+    const commands: typeof allCommands = date ? [{ ...date, run: () => onNavigate('', date.at) }, ...allCommands] : allCommands
+    const defaults: typeof allCommands = inSettings ? sectionCommands : []
     const matches = searchPalette(commands, list, search.q, search.q, search.suggestions, !!search.date || !!search.people.length, defaults)
     if (!search.q.trim() && !inSettings) {
       matches.rows.push(...commands.filter(c => c.id === 'settings').map(command => ({ kind: 'command' as const, command })))
     }
     if (search.q.trim()) matches.rows.push({ kind: 'command', command: {
-      id: 'all-meetings', label: t("Search all meetings for '{query}'", { query: search.q.trim() }), group: '', Icon: SearchIcon,
+      id: 'all-meetings', label: t("Search all meetings for '{query}'", { query: search.q.trim() }), group: '',
       run: () => onSearchAll({ text: search.text.replace(/\s+/g, ' '), people: search.people, folders: search.scope ? [search.scope.id] : [], date: search.date }),
     } })
     return matches
@@ -282,8 +287,7 @@ export function Search({ onSearchAll, initial, recent, inSettings = false, folde
     if (row.kind === 'ask') return <Fragment key="ask">
       <li role="presentation" className="command-section">{t('Ask')}</li>
       <li id="search-ask" data-testid="search-ask" role="option" aria-selected={activeIndex === i} aria-disabled={running}
-        onMouseMove={(e) => hover(e, i)} onClick={() => void ask(row.query)} className="search-row command-row search-ask">
-        <MessageCircle size={16} aria-hidden="true" />
+        onMouseMove={(e) => hover(e, i)} onClick={() => void ask(row.query)} className="workspace-menu-row search-row command-row search-ask">
         <span className="shrink-0">{t('Ask Yogurt')}</span><span aria-hidden="true">·</span><span className="command-label">{row.query}</span>
         {returnKey}
       </li>
@@ -291,8 +295,7 @@ export function Search({ onSearchAll, initial, recent, inSettings = false, folde
     if (row.kind === 'person') return <Fragment key={searchPersonKey(row.person)}>
       {previous?.kind !== 'person' && <li role="presentation" className="command-section">{t('People')}</li>}
       <li id={`search-person-${encodeURIComponent(searchPersonKey(row.person))}`} data-testid="search-person" role="option" aria-selected={activeIndex === i}
-        onMouseMove={(e) => hover(e, i)} onClick={() => pickPerson(row)} className="search-row command-row">
-        <UserRound size={16} aria-hidden="true" />
+        onMouseMove={(e) => hover(e, i)} onClick={() => pickPerson(row)} className="workspace-menu-row search-row command-row">
         <MeetingGroupRow name={row.person.name || row.person.email || ''} email={row.person.email}
           count={row.person.count} hint={activeIndex === i ? groupHint : undefined} />
       </li>
@@ -304,16 +307,14 @@ export function Search({ onSearchAll, initial, recent, inSettings = false, folde
         <li
           id={`search-${r.meetingId}`} data-testid="search-result" role="option" aria-selected={i === activeIndex}
           onMouseMove={(e) => hover(e, i)} onClick={() => onOpen(r.meetingId)}
-          className="search-row search-meeting"
+          className="workspace-menu-row search-row search-meeting"
         >
-          <span className="search-meeting-dot" aria-hidden="true" data-folder-color={r.folder?.color} title={r.folder?.name} />
           <span className="min-w-0 flex-1">
-            <span data-testid="search-result-title" className="search-meeting-title"><Marked parts={markWords(r.title, typed)} /></span>
-            {r.attendees.length > 0 && <span className="search-attendees">{r.attendees.map(p => p.name || p.email).filter(Boolean).join(', ')}</span>}
+            <span data-testid="search-result-title" className="search-meeting-title" title={r.title}><Marked parts={markWords(r.title, typed, true)} /></span>
             {typed && !r.confident && r.parts.length > 0 && <span className="search-snippet"><Marked parts={r.parts} /></span>}
           </span>
           {r.folder && <span className="sr-only">{r.folder.name}</span>}
-          <time className="search-metadata" dateTime={new Date(r.startedAt).toISOString()}>{dayLabel(r.startedAt)} · {timeOf(r.startedAt)}</time>
+          <time className="search-metadata" dateTime={new Date(r.startedAt).toISOString()} title={`${dayLabel(r.startedAt)} · ${timeOf(r.startedAt)}`}>{dayLabel(r.startedAt)}</time>
           {returnKey}
         </li>
       </Fragment>
@@ -324,12 +325,13 @@ export function Search({ onSearchAll, initial, recent, inSettings = false, folde
     return <li key={c.id} role="presentation">
       {c.group && (previous?.kind !== 'command' || previous.command.group !== c.group) && <p className="command-section">{c.group}</p>}
       <div id={`command-${c.id}`} data-testid={`command-${c.id}`} role="option" aria-selected={activeIndex === i} aria-current={current || undefined} aria-disabled={running}
-        onMouseMove={(e) => hover(e, i)} onClick={() => void runCommand(c)} className="search-row command-row">
-        {folder ? <FolderGlyph appearance={folder} /> : <c.Icon size={16} aria-hidden="true" />}
+        onMouseMove={(e) => hover(e, i)} onClick={() => void runCommand(c)} className="workspace-menu-row search-row command-row">
+        {folder && <FolderGlyph appearance={folder} />}
+        {c.id === 'all-meetings' && <SearchIcon size={15} aria-hidden="true" />}
         {folder ? <MeetingGroupRow name={c.label} count={folder.count} hint={activeIndex === i ? groupHint : undefined} />
           : <span className="command-label">{c.label}{current && <span aria-hidden="true"> ✓</span>}</span>}
         {!folder && activeIndex === i && (c.shortcut
-          ? <kbd className="search-key search-shortcut">{c.shortcut}</kbd> : returnKey)}
+          ? <ShortcutKeys value={c.shortcut} /> : returnKey)}
       </div>
     </li>
   }
@@ -341,9 +343,10 @@ export function Search({ onSearchAll, initial, recent, inSettings = false, folde
       <MotionPopup ref={popupRef} initialFocus={input} finalFocus={false} data-testid="search" role="dialog" aria-modal="true" aria-label={t('Search and commands')} onKeyDown={onKeyDown}
         // a click anywhere in the panel keeps typing, arrows and Esc in the search box
         onMouseDown={(e) => { if (e.target !== input.current) { e.preventDefault(); input.current?.focus() } }}
-        className="search-panel flex w-full flex-col overflow-hidden rounded-2xl border border-line bg-float">
+        className="menu-entry workspace-menu search-panel flex w-full flex-col overflow-hidden" data-suppress-hover>
         <div className="search-header">
           <div className="search-field">
+            <SearchIcon className="search-field-icon" size={20} strokeWidth={1.5} aria-hidden="true" />
             <div ref={highlight} className="search-input-highlight" aria-hidden="true">
               <span>{searchFilterHighlights(q, personQuery.matches, parsed.dateSpan).map((part, i) => part.kind
                 ? <mark key={i} data-testid={`search-${part.kind}-highlight`}>{part.text}</mark> : <Fragment key={i}>{part.text}</Fragment>)}</span>
@@ -391,18 +394,18 @@ export function Search({ onSearchAll, initial, recent, inSettings = false, folde
           </ul>
           <ul role="presentation" className="search-all">{rows.slice(end).map((row, index) => renderRow(row, end + index))}</ul>
         </div>
-        {error && <p role="alert" className="px-5 pb-3 text-xs text-danger">{t("Yogurt couldn't make that change. Try again.")}</p>}
+        {error && <p role="alert" className="px-5 pb-3 text-xs text-danger">{t("Yogurt couldn't make that change.")}</p>}
         <div className="search-footer">
           {enterAsks
-            ? <button className="search-ask-hint" data-testid="search-primary-hint" onClick={() => void ask(q.trim())}><kbd>↵</kbd>{t('Ask')}</button>
+            ? <button className="search-ask-hint" data-testid="search-primary-hint" onClick={() => void ask(q.trim())}><kbd className="search-key">↵</kbd>{t('Ask')}</button>
             : groupHint ? <>
-              <span className="search-group-navigation"><kbd>↑↓</kbd>{t('Navigate')}</span>
-              <span className="search-group-compact" data-testid="search-primary-hint"><kbd>{groupHint.key}</kbd>{groupHint.label}</span>
-            </> : primaryHint && <span data-testid="search-primary-hint"><kbd>↵</kbd>{primaryHint}</span>}
+              <span className="search-group-navigation"><kbd className="search-key">↑↓</kbd>{t('Navigate')}</span>
+              <span className="search-group-compact" data-testid="search-primary-hint"><kbd className="search-key">{groupHint.key}</kbd>{groupHint.label}</span>
+            </> : primaryHint && <span data-testid="search-primary-hint"><kbd className="search-key">↵</kbd>{primaryHint}</span>}
           {!!typed && primaryHint !== t('Ask')
-            ? <button className="search-ask-hint" data-testid="search-secondary-hint" onClick={() => void ask(q.trim())}><kbd>{keys('⌘↵')}</kbd>{t('Ask')}</button>
-            : count > 1 && <span><kbd>↑↓</kbd>{t('Navigate')}</span>}
-          <span><kbd>esc</kbd>{t('Close')}</span>
+            ? <button className="search-ask-hint" data-testid="search-secondary-hint" onClick={() => void ask(q.trim())}><ShortcutKeys value={keys('⌘↵')} />{t('Ask')}</button>
+            : count > 1 && <span><kbd className="search-key">↑↓</kbd>{t('Navigate')}</span>}
+          <span><kbd className="search-key">esc</kbd>{t('Close')}</span>
           <button className="ghost-btn workspace-icon" data-testid="search-shortcuts" onClick={onShortcuts} aria-label={t('Keyboard shortcuts')} title={`${t('Keyboard shortcuts')} ${keys('⌘/')}`}><Keyboard size={15} aria-hidden="true" /></button>
         </div>
       </MotionPopup>

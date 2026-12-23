@@ -15,14 +15,26 @@ describe('source tabs', () => {
     const sources = Array.from({ length: count }, (_, i) => source(i + 1)), tree = render(sources)
     const tabs = tree.filter(e => e.props.role === 'tab'), panels = tree.filter(e => e.props.role === 'tabpanel')
     expect(tabs).toHaveLength(count === 1 ? 0 : Math.min(count, 3))
-    expect(tree.filter(e => e.props['data-testid'] === 'citation-open')).toHaveLength(count)
+    const links = tree.filter(e => e.props['data-testid'] === 'citation-open')
+    expect(links).toHaveLength(count)
+    expect(links.every(e => e.type === 'button' && e.props.className === 'citation-heading citation-source-link')).toBe(true)
+    expect(tree.filter(e => e.props.className === 'citation-title')).toHaveLength(count === 1 ? 1 : 0)
+    expect(links.map(e => e.props['aria-label'])).toEqual(sources.map(s => `Open ${s.title}`))
+    for (const link of links) {
+      const row = elements(link.props.children as ReactNode)
+      expect(row.filter(e => e.props.className === 'citation-date')).toHaveLength(1)
+      expect(row.filter(e => e.props.className === 'citation-moment')).toHaveLength(1)
+      expect(row.filter(e => e.props.children === '·')).toHaveLength(count === 1 ? 2 : 1)
+    }
+    expect(tree.some(e => e.props.title || e.props.className === 'citation-footer')).toBe(false)
+    expect(tree.filter(e => e.props.className === 'citation-source').map(e => e.props['data-citation-number'])).toEqual(sources.map(s => s.n))
     if (count === 1) return
     expect(tabs.map(e => e.props.tabIndex)).toEqual(count === 2 ? [0, -1] : [0, -1, -1])
     expect(panels.map(e => e.props.inert)).toEqual(count === 2 ? [false, true] : [false, true, true])
     for (const [i, tab] of tabs.entries()) {
       expect(tab.props['aria-controls']).toEqual(panels[i].props.id)
       expect(panels[i].props['aria-labelledby']).toEqual(tab.props.id)
-      expect(tab.props.title).toEqual(tab.props['aria-label'])
+      expect(tab.props.title).toBeUndefined()
     }
     if (count === 5) {
       expect(elements(tabs[2].props.children as ReactNode)[0].props).toMatchObject({ dir: 'ltr', children: '+3' })
@@ -30,12 +42,24 @@ describe('source tabs', () => {
       expect(tabs[2].props['data-overflow']).toBe(true)
       expect(elements(panels[2]).filter(e => e.props['data-testid'] === 'citation-open')).toHaveLength(3)
       for (const s of sources.slice(2)) expect(tabs[2].props['aria-label']).toContain(s.title)
-    } else expect(tabs.map(e => e.props['aria-label'])).toEqual(sources.map(s => s.title))
+    } else {
+      expect(tabs.map(e => e.props['aria-label'])).toEqual(sources.map(s => `${s.n} ${s.title}`))
+      expect(tabs.map(e => e.props.children)).toEqual(sources.map(s => `${s.n} ${s.title}`))
+    }
   })
-  it('uses moment labels for multiple moments of the same meeting and retains its full name', () => {
+  it('uses source numbers for multiple moments of the same meeting and retains accessible names', () => {
     const first = source(1), second = { ...source(2), meetingId: first.meetingId, title: first.title }
     const tabs = render([first, second]).filter(e => e.props.role === 'tab')
-    expect(tabs.map(e => e.props.children)).toEqual(['1:00', '2:00'])
-    expect(tabs[1].props['aria-label']).toBe(`${first.title} · 2:00`)
+    expect(tabs.map(e => e.props.children)).toEqual([`1 ${first.title}`, `2 ${first.title}`])
+    expect(tabs[1].props['aria-label']).toBe(`2 ${first.title} · 2:00`)
   })
+})
+
+it.each([2025, 2026, 2027])('includes the year for a citation outside the current year (%i)', year => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date(2026, 11, 11))
+  try {
+    const tree = render([{ ...source(1), startedAt: new Date(year, 11, 10).getTime() }])
+    const date = tree.find(node => node.props.className === 'citation-date')!
+    expect(date.props.children).toBe(year === 2026 ? 'Dec 10' : `Dec 10, ${year}`)
+  } finally { vi.useRealTimers() }
 })

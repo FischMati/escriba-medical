@@ -76,6 +76,11 @@ describe('keepFrontMatter', () => {
     const kept = keepFrontMatter('---\nproject: Atlas\nyogurt-id: m1\nstatus: draft\n---\n\n# Old\n', generated)
     expect(kept).toBe('---\nyogurt-id: m1\nproject: Atlas\nstatus: draft\n---\n\n# Roadmap\n')
   })
+  it('the folders in the file are Yogurt’s too: the generated ones take their place', () => {
+    const kept = keepFrontMatter('---\nyogurt-id: m1\nfolders:\n  - "Old"\n  - "Older"\nstatus: draft\n---\n\n# Old\n', '---\nyogurt-id: m1\nfolders:\n  - "New"\n---\n\n# Roadmap\n')
+    expect(kept).toBe('---\nyogurt-id: m1\nfolders:\n  - "New"\nstatus: draft\n---\n\n# Roadmap\n')
+    expect(keepFrontMatter('---\nfolders: [Old]\nyogurt-id: m1\ntags:\n  - work\n---\n\n# Old\n', generated)).toBe('---\nyogurt-id: m1\ntags:\n  - work\n---\n\n# Roadmap\n')
+  })
   it('takes the generated body and the generated id when the file had none', () => {
     expect(keepFrontMatter('# Notes\n', generated)).toBe(generated)
     expect(keepFrontMatter('---\nproject: Atlas\n---\n\n# Old\n', generated)).toBe(generated)
@@ -104,6 +109,11 @@ describe('exportMarkdown', () => {
     expect(out).toContain('just mine')
     expect(out).not.toContain('## My notes')
     expect(out).not.toContain('## Transcript')
+  })
+  it('names the meeting’s folders under the id, each as text whatever it holds, and has no such lines without any', () => {
+    const out = exportMarkdown(meeting(), { mine: 'x', enhanced: null, edited: false }, [], false, {}, ['Client work', 'a: "b"\n---'])
+    expect(out.startsWith('---\nyogurt-id: m1\nfolders:\n  - "Client work"\n  - "a: \\"b\\"\\n---"\n---\n\n# Roadmap\n')).toBe(true)
+    expect(exportMarkdown(meeting(), { mine: 'x', enhanced: null, edited: false }, [], false).startsWith('---\nyogurt-id: m1\n---\n\n# Roadmap\n')).toBe(true)
   })
   it('adds the credit when the setting is on, like Export Markdown', () => {
     expect(exportMarkdown(meeting(), { mine: '', enhanced: null, edited: false }, [], true)).toContain('Recorded with')
@@ -332,6 +342,23 @@ describe('createAutoExporter', () => {
     x.start()
     await x.saveEarlier()
     expect(files()).toEqual(['2026-03-07 0905 Mine.md'])
+  })
+
+  it('keeps the folders named in a file up as the meeting moves between them and as they are renamed or deleted', async () => {
+    const head = () => readFileSync(join(folder, '2026-03-07 0905 Plan.md'), 'utf8').split('\n---\n')[0]
+    let x = make(); x.start()
+    const m = add('Plan'); await settle(x)
+    expect(head()).not.toContain('folders')
+    const a = store.createFolder('Acme'), b = store.createFolder('Client work')
+    store.addToFolder(a.id, m.id); store.addToFolder(b.id, m.id); await settle(x)
+    expect(head()).toContain('folders:\n  - "Acme"\n  - "Client work"')
+    store.renameFolder(a.id, 'Acme Corp'); await settle(x)
+    expect(head()).toContain('folders:\n  - "Acme Corp"\n  - "Client work"')
+    x = make()
+    store.removeFromFolder(a.id, m.id); await settle(x)
+    expect(head()).toContain('folders:\n  - "Client work"')
+    store.deleteFolder(b.id); await settle(x)
+    expect(head()).not.toContain('folders')
   })
 
   describe('with recordings saved too', () => {

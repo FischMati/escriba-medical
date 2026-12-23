@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { CLEAN_MIC } from './asr/cleanMic'
@@ -37,6 +37,12 @@ export function audioExts(platform: string, fake: boolean): AudioExt[] {
 export function trackFile(dir: string, track: string, exts: readonly AudioExt[]): string | null {
   for (const ext of exts) { const f = join(dir, `${track}.${ext}`); if (existsSync(f)) return f }
   return null
+}
+
+/** Includes open recording parts; availability does not make them safe to play or transcribe yet. */
+export function hasRecordedAudio(dir: string): boolean {
+  try { return readdirSync(dir).some(file => /^(me|them)(\.\d+)?\.(m4a|ogg|wav)$/.test(file) && statSync(join(dir, file)).size > 0) }
+  catch { return false }
 }
 
 /**

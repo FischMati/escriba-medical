@@ -1,0 +1,24 @@
+# A bug report's Computer field becomes its mac, windows or linux label, so issues can be filtered by computer
+name: Issue labels
+on:
+  issues:
+    types: [opened, edited]
+permissions:
+  issues: write
+jobs:
+  computer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Label the computer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          BODY: ${{ github.event.issue.body }}
+        run: |
+          # the form writes "### Computer" then a blank line, then the choice
+          choice=$(printf '%s\n' "$BODY" | awk '/^### Computer$/{f=1;next} f&&NF{print;exit}')
+          case "$choice" in
+            Mac) label=mac ;; Windows) label=windows ;; Linux) label=linux ;; *) exit 0 ;;
+          esac
+          gh issue edit "$ISSUE" -R "$REPO" --add-label "$label"

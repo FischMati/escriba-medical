@@ -11,7 +11,7 @@ import { retrieve, type Item } from './retrieve'
 import { withoutPreamble } from '../../shared/answerPreamble'
 import { byMeeting, libraryPrompt, type History } from './prompt'
 import { citedIn, tidyCitations, tidyAgentCitations } from '../../shared/citations'
-import { runAgent } from './agent'
+import { AGENT_CPU_MS, runAgent } from './agent'
 import { createAskTools } from './agentTools'
 import { recordAgentStep } from '../../shared/askAgent'
 import { attachContext } from '../../shared/askContext'
@@ -33,6 +33,8 @@ export const titleOf = (q: string) => {
 type Deps = {
   store: Pick<Store, 'meeting' | 'notes' | 'segments' | 'segmentHits' | 'speakerOrder' | 'search' | 'folders' | 'folderMeetingIds'>; library: Library; indexer: Pick<Indexer, 'ensure' | 'vectors'>; embedder: Pick<Embedder, 'query' | 'ready'>
   queue: Pick<Queue, 'enqueue'>; model: Pick<NotesModel, 'llm'> & Partial<Pick<NotesModel, 'needsLoad'>>
+  /** the notes model runs without the graphics card: Ask gets AGENT_CPU_MS */
+  onProcessor?: () => boolean
   send: (v: ConversationView) => void
   sendList: (l: ConversationSummary[]) => void
   /** a small Mac is recording: answers wait for the meeting to end */
@@ -44,7 +46,7 @@ type Deps = {
   onAgentRead?: (trace: import('./agent').AgentReadTrace) => void
   betaEnabled?: () => boolean
   agentEnabled?: () => boolean
-  locale?: () => string
+  locale?: () => string | undefined
   now?: () => number
 }
 
@@ -184,7 +186,7 @@ export function hookConversations(p: Deps) {
           const got = await runAgent({
             tools: createAskTools(p, { now: now(), scope, locale: p.locale?.() }),
             model: { contextSize: llm.contextSize, count: llm.count, turn: llm.agent },
-            question, history, follow: followOn(done.at(-1)), now: now(), signal,
+            question, history, follow: followOn(done.at(-1)), now: now(), signal, ...(p.onProcessor?.() ? { budgetMs: AGENT_CPU_MS } : {}),
             onRead: p.onAgentRead,
             onStep: step => { if (!over) { turn.steps = recordAgentStep(turn.steps ?? [], step); flush() } },
             onSources: sources => { turn.sources = sources; later() },

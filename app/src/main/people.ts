@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { Person } from './store'
-import { attendeeMembership, medicalCompanyDomain as companyDomain, isRoom, personEmail, resolvedPersonName } from '../shared/people'
+import { attendeeMembership, companyDomain, isRoom, personEmail, resolvedPersonName } from '../shared/people'
 import { searchPersonKey, uniqueSearchPeople } from '../shared/searchPeople'
 type PersonRow = { display_name: string | null; seen_names: string; first_seen: number; last_seen: number }
 export function rememberPeople(db: DatabaseSync, people: Person[], at = Date.now()) {

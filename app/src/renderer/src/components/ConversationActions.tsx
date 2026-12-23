@@ -60,7 +60,7 @@ export function ConversationDialog({ id, title, kind, container, onClose, onDele
         <input data-dialog-focus data-testid="chat-rename-input" aria-label={t('Conversation name')} value={draft} maxLength={200}
           className="h-full min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted" disabled={busy} onChange={e => setDraft(e.target.value)} />
       </div>}
-      {error && <p className="chat-error" role="alert">{t("Couldn't save your changes")}</p>}
+      {error && <p className="modal-error" role="alert">{kind === 'delete' ? t("Couldn't delete this conversation.") : t("Couldn't rename this conversation.")}</p>}
       <div className="modal-actions">
         <button type="submit" data-testid={kind === 'delete' ? 'chat-delete-yes' : 'chat-rename-save'} disabled={busy || kind === 'rename' && !draft.trim()}
           className={`modal-button ${kind === 'delete' ? 'danger' : 'primary'}`}>{kind === 'delete' ? t('Delete') : t('Save')}</button>

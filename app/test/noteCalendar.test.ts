@@ -37,9 +37,9 @@ const listValue = { status: 'granted', calendars: [{ id: 'work', color: '#438879
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 function deferred() { let resolve!: (value: any) => void; const promise = new Promise<any>(done => { resolve = done }); return { promise, resolve } }
 function setup(day = vi.fn().mockResolvedValue(dayValue), list = vi.fn().mockResolvedValue(listValue)) {
-  const changes = new Set<() => void>(), focus = new Set<() => void>()
-  vi.stubGlobal('window', { yogurt: { capabilities: { calendar: true }, calendar: { day, list, onChange: (fn: () => void) => { changes.add(fn); return () => changes.delete(fn) } } }, addEventListener: (_event: string, fn: () => void) => focus.add(fn), removeEventListener: (_event: string, fn: () => void) => focus.delete(fn) })
-  return { day, list, change: () => [...changes].forEach(fn => fn()), focus: () => [...focus].forEach(fn => fn()) }
+  const changes = new Set<() => void>(), eventsChanged = new Set<() => void>(), focus = new Set<() => void>()
+  vi.stubGlobal('window', { yogurt: { capabilities: { calendar: true }, calendar: { day, list, onChange: (fn: () => void) => { changes.add(fn); return () => changes.delete(fn) }, onEventsChange: (fn: () => void) => { eventsChanged.add(fn); return () => eventsChanged.delete(fn) } } }, addEventListener: (_event: string, fn: () => void) => focus.add(fn), removeEventListener: (_event: string, fn: () => void) => focus.delete(fn) })
+  return { day, list, change: () => [...changes].forEach(fn => fn()), eventsChanged: () => [...eventsChanged].forEach(fn => fn()), focus: () => [...focus].forEach(fn => fn()) }
 }
 beforeEach(() => vi.resetModules())
 afterEach(() => { cleanups.forEach(fn => fn()); cleanups.clear(); vi.unstubAllGlobals() })
@@ -57,6 +57,22 @@ it('prefetches a complete linked event and color together before the popover is 
   expect(note.render(meeting).details).toMatchObject({ result: dayValue, colors: { work: '#438879' } })
   expect(note.render(meeting).details!.colors).not.toHaveProperty('invalid')
   expect(api.day).toHaveBeenCalledOnce()
+})
+it('refreshes linked event changes in place without discarding calendar colors', async () => {
+  const next = deferred()
+  const api = setup(vi.fn().mockResolvedValueOnce(dayValue).mockReturnValueOnce(next.promise))
+  const { useNoteCalendar } = await import('../src/renderer/src/useNoteCalendar')
+  const note = renderer(useNoteCalendar)
+  note.render(meeting); await flush()
+  const ready = note.render(meeting).details
+  api.eventsChanged()
+  expect(note.render(meeting).details).toBe(ready)
+  expect(api.day).toHaveBeenCalledTimes(2)
+  next.resolve({ ...dayValue, events: [{ ...event, title: 'Updated meeting' }] }); await flush()
+  expect(note.render(meeting).details).toMatchObject({ result: { events: [{ title: 'Updated meeting' }] }, colors: { work: '#438879' } })
+  expect(api.list).toHaveBeenCalledOnce()
+  note.unmount(); api.eventsChanged()
+  expect(api.day).toHaveBeenCalledTimes(2)
 })
 it('shares pending and completed calendar lists across notes and invalidates on calendar changes and focus', async () => {
   const api = setup()

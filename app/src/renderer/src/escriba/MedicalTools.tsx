@@ -12,6 +12,9 @@ export const MedicalContext = createContext<{
   license: EscribaLicenseStatus | null
 } | null>(null)
 
+/** Null outside the unlocked vault, where every screen stays as Yogurt's. */
+export const useMedical = () => useContext(MedicalContext)
+
 /** Apagada en Contactos. Hasta la primera vuelta también figura así, pero sin hora: todavía no se sabe. */
 export const syncOff = (sync?: EscribaSyncStatus | null) => !!sync?.disabled && !!sync.at
 

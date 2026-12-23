@@ -26,6 +26,7 @@ export function Ask({ id, recording, anchor, onSource }: { id: string; recording
   const animateOpen = useRef(false)
   const closing = useRef(false)
   useEffect(() => { setOpen(false); setConversationId(undefined); setError(false); closing.current = false }, [id])
+  useLayoutEffect(() => { if (!open) setToastDialog(null) }, [open, id])
   useEffect(() => {
     const media = window.matchMedia('(max-width: 999px)')
     const change = () => setNarrow(media.matches)
@@ -46,7 +47,8 @@ export function Ask({ id, recording, anchor, onSource }: { id: string; recording
     setToastDialog(dialog, expand && !narrow, animate)
     const running = animations.current.some(animation => animation.playState === 'running')
     const style = getComputedStyle(shell)
-    const interrupted = running ? { '--ask-left': style.left, '--ask-top': style.top, width: style.width, height: style.height, borderRadius: style.borderRadius } : undefined
+    // Computed radii retain values like 999px; animate the radius the box can actually paint.
+    const interrupted = running ? { '--ask-left': style.left, '--ask-top': style.top, width: style.width, height: style.height, borderRadius: `${Math.min(parseFloat(style.borderRadius), parseFloat(style.width) / 2, parseFloat(style.height) / 2)}px` } : undefined
     const was = { shell: style.opacity,
       dialog: getComputedStyle(dialog).opacity, body: getComputedStyle(body).opacity, button: getComputedStyle(button).opacity }
     animations.current.forEach(animation => animation.cancel()); animations.current = []
@@ -59,7 +61,7 @@ export function Ask({ id, recording, anchor, onSource }: { id: string; recording
       return fade
     }
     const from = button.getBoundingClientRect(), to = dialog.getBoundingClientRect()
-    const buttonRadius = parseFloat(getComputedStyle(button).borderRadius)
+    const buttonRadius = Math.min(parseFloat(getComputedStyle(button).borderRadius), from.width / 2, from.height / 2)
     const collapsed = { '--ask-left': `${from.x - to.x - 1}px`, '--ask-top': `${from.y - to.y - 1}px`, width: `${from.width}px`, height: `${from.height}px`, borderRadius: `${buttonRadius}px` }
     const expanded = { '--ask-left': '-1px', '--ask-top': '-1px', width: 'calc(100% + 2px)', height: 'calc(100% + 2px)', borderRadius: '12px' }
     shell.style.overflow = 'clip'
@@ -89,11 +91,15 @@ export function Ask({ id, recording, anchor, onSource }: { id: string; recording
       return
     }
     const dialog = panel.current
+    const footer = anchor.parentElement?.querySelector<HTMLElement>('.note-footer')
     const position = () => {
       const bounds = anchor.getBoundingClientRect()
-      dialog.style.setProperty('--chat-bottom', `${Math.max(16, innerHeight - bounds.bottom + 12)}px`)
+      const playerInset = parseFloat(footer?.style.getPropertyValue('--playback-inset') || '0')
+      const bottom = Math.max(16, innerHeight - bounds.bottom + 12,
+        playerInset ? innerHeight - footer!.getBoundingClientRect().bottom + playerInset : 0)
+      dialog.style.setProperty('--chat-bottom', `${bottom}px`)
       // Reminders and download notices must not push Ask over the recording controls.
-      dialog.style.setProperty('--chat-height', `${narrow ? 440 : Math.max(0, bounds.height - 24)}px`)
+      dialog.style.setProperty('--chat-height', `${narrow ? 440 : Math.max(0, innerHeight - bottom - bounds.top - 12)}px`)
     }
     position()
     // Native modal behavior makes the covered note inert at narrow widths; desktop stays editable.
@@ -103,8 +109,11 @@ export function Ask({ id, recording, anchor, onSource }: { id: string; recording
     animateOpen.current = false
     const observer = new ResizeObserver(position)
     observer.observe(anchor)
+    // The player can appear or change rows while chat is open.
+    const playerObserver = new MutationObserver(position)
+    if (footer) playerObserver.observe(footer, { attributes: true, attributeFilter: ['style'] })
     window.addEventListener('resize', position)
-    return () => { observer.disconnect(); window.removeEventListener('resize', position); setToastDialog(null); dialog.close() }
+    return () => { observer.disconnect(); playerObserver.disconnect(); window.removeEventListener('resize', position); setToastDialog(null); dialog.close() }
   }, [open, narrow, anchor])
   const close = (animate = true) => {
     if (closing.current) return

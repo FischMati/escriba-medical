@@ -20,7 +20,7 @@ Yogurt enregistre le son de votre micro et de l’appel, puis transcrit et résu
 
 ## Pourquoi Yogurt ?
 
-Nos conversations ne regardent que nous. Prendre de bonnes notes ne devrait nécessiter ni serveurs tiers ni compte. Nous avons donc conçu Yogurt pour enregistrer, transcrire et résumer vos réunions sur votre ordinateur. Yogurt se connecte à Internet uniquement pour télécharger les modèles et vérifier si des mises à jour sont disponibles.
+Nos conversations ne regardent que nous. Prendre de bonnes notes ne devrait nécessiter ni serveurs tiers ni compte. Nous avons donc conçu Yogurt pour enregistrer, transcrire et résumer vos réunions sur votre ordinateur. Yogurt se connecte à Internet pour télécharger les modèles et vérifier si des mises à jour sont disponibles, ainsi que lorsque vous choisissez de partager une note.
 
 ## Découvrez Yogurt
 
@@ -61,7 +61,7 @@ https://github.com/user-attachments/assets/da16b894-beb1-491a-89e1-fd10666dc9b8
 2. **Transcrire.** Yogurt utilise whisper.cpp et, sur les Mac compatibles, Apple SpeechAnalyzer.
 3. **Résumer et poser des questions.** Un modèle à poids ouverts s’exécute sur votre ordinateur avec llama.cpp.
 
-Les données de vos réunions restent sur votre ordinateur. Yogurt se connecte à Internet pour télécharger les modèles et vérifier si des mises à jour sont disponibles.
+Les données de vos réunions restent sur votre ordinateur, sauf si vous partagez une note. Yogurt se connecte à Internet pour télécharger les modèles et vérifier si des mises à jour sont disponibles.
 
 <details><summary>Où sont stockés vos réunions, enregistrements, réglages et modèles ?</summary>
 
@@ -117,7 +117,7 @@ Les données de vos réunions restent sur votre ordinateur. Yogurt se connecte �
 
 <br>
 
-> Non. Vos enregistrements, transcriptions et notes restent sur votre ordinateur et aucun serveur de Yogurt ne les reçoit. Personne chez Yogurt ne peut donc les consulter. Les modèles d’IA s’exécutent sur votre ordinateur et n’apprennent rien de vos réunions. Yogurt se connecte à Internet uniquement pour télécharger ses modèles, vérifier si des mises à jour sont disponibles et consulter votre calendrier si vous en avez ajouté le lien.
+> Non. Vos enregistrements, transcriptions et notes restent sur votre ordinateur, et les modèles d’IA s’y exécutent aussi, sans apprendre de vos réunions. Personne chez Yogurt ne peut les consulter. La seule chose qui peut nous parvenir est un lien de partage que vous choisissez de créer. Cette copie est d’abord chiffrée sur votre ordinateur, et la clé ne parvient jamais à notre serveur. Yogurt se connecte aussi à Internet pour télécharger ses modèles, vérifier si des mises à jour sont disponibles, consulter votre calendrier si vous en avez ajouté le lien et récupérer vos notes Granola si vous connectez Granola.
 
 </details>
 
@@ -125,7 +125,7 @@ Les données de vos réunions restent sur votre ordinateur. Yogurt se connecte �
 
 <br>
 
-> Yogurt garde tout sur votre ordinateur : l’audio, les transcriptions et les notes ne sont jamais envoyés en ligne, et la transcription comme la rédaction des résumés se font hors ligne. Yogurt convient donc aux appels avec des clients, aux séances de thérapie, aux échanges juridiques et aux réunions de conseil d’administration dont l’audio ne peut pas être confié à un service cloud. Vous pouvez aussi désactiver la conservation de l’audio dans les **Réglages**, et le code source de Yogurt est ouvert à tous pour que chacun puisse vérifier son fonctionnement. Suivez vos propres règles pour obtenir le consentement des participants avant d’enregistrer.
+> Yogurt garde vos réunions sur votre ordinateur. L’audio n’est jamais envoyé en ligne, et la transcription comme la rédaction des résumés se font hors ligne. Rien d’une réunion ne nous parvient, sauf si vous créez un lien de partage pour cette réunion. Yogurt convient donc aux appels avec des clients, aux séances de thérapie, aux échanges juridiques et aux réunions de conseil d’administration dont l’audio ne peut pas être confié à un service cloud. Vous pouvez aussi désactiver la conservation de l’audio dans les **Réglages**, et le code source de Yogurt est ouvert à tous pour que chacun puisse vérifier son fonctionnement. Prévenez les personnes avant de les enregistrer et obtenez leur consentement lorsque la loi l’exige. Les liens de partage ne sont pas adaptés aux dossiers de patients ni aux autres informations soumises à une réglementation.
 
 </details>
 
@@ -133,7 +133,7 @@ Les données de vos réunions restent sur votre ordinateur. Yogurt se connecte �
 
 <br>
 
-> Au moins 8 Go. Lors de la configuration, Yogurt vérifie les capacités de votre ordinateur et choisit les meilleurs modèles de transcription et de prise de notes qu’il peut faire fonctionner efficacement. Avec 16 Go ou plus, Yogurt peut généralement utiliser un modèle plus grand qui rédige de meilleures notes.
+> Au moins 8 Go. Lors de la configuration, Yogurt vérifie les capacités de votre ordinateur et choisit les meilleurs modèles de transcription et de prise de notes qu’il peut faire fonctionner efficacement. Avec 16 Go ou plus, Yogurt peut généralement utiliser un modèle plus grand qui rédige de meilleures notes. Pas besoin de carte graphique : sans elle, Yogurt fonctionne sur le processeur.
 
 </details>
 
@@ -208,6 +208,14 @@ Les données de vos réunions restent sur votre ordinateur. Yogurt se connecte �
 <br>
 
 > Vous pouvez enregistrer un appel dans n’importe quelle application, car Yogurt capte le son de votre micro et celui du système. Yogurt détecte les appels dans Zoom, Teams et Meet. Sur Mac, si vous accordez l’autorisation d’accessibilité, Yogurt peut aussi lire le nom de la personne qui parle lorsque l’application d’appel l’affiche.
+
+</details>
+
+<details><summary><strong>Yogurt fait-il la diarisation et la reconnaissance des locuteurs (speaker diarization et speaker recognition) ?</strong></summary>
+
+<br>
+
+> Oui, pour les réunions en présentiel. Quand vous enregistrez une salle avec un seul micro, Yogurt distingue les personnes à leur voix après la réunion (diarisation des locuteurs) et les nomme Speaker 1, Speaker 2, etc. Pendant les appels, votre côté et l’autre côté sont déjà enregistrés séparément, et les noms viennent de Zoom, Teams et Meet ; si l’application d’appel n’indique pas qui parle, la ligne s’affiche comme « Les autres ». Tout tourne sur votre ordinateur avec un petit modèle d’environ 100 Mo, et les voix ne sont pas conservées après la réunion. Activez ou désactivez **Distinguer les intervenants** dans les **Réglages**.
 
 </details>
 

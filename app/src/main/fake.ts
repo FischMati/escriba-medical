@@ -156,12 +156,13 @@ export const fakeNow = () => Date.now() + skew
  *   permissions()                 what permissions.status() says now
  *   accessibility(on)             the person changes Accessibility access in System Settings
  *   permission([kind, access])    the person changes any of them in System Settings (mic, systemAudio, notifications, accessibility, calendar)
- *   notice() / noticeClick()      the system notification of a recording that stopped by itself (null: none); a click on it
+ *   notice() / noticeClick()      the call-ended system notification (null: none); a click on it
  *   micDevices(list | null)       the Mac's mics are now these ({uid, name, default}; null: the usual three)
  *   chatMeetings()                two finished meetings with transcripts and notes, indexed for chat across meetings (their ids)
+ *   messyMeeting()                a finished meeting said the way people talk: um, uh, stutters, an mm-hmm mid-sentence (its id)
  *   prompts()                     what whisper and the notes model were given so far
  */
-export function installFakeHooks(h: { silence(ms: number | null): Promise<void>; signals(r: Reading): Promise<void>; advance(ms: number): Promise<void>; widget(): unknown; main(): unknown; go(route: string): void; crashCapture(): void; warn(code: string): void; bigMeeting(n: number, fixture?: 'untitled'): string; manyMeetings(o: number | { n: number; clean?: boolean }): void; calendarChanged(): void; tray(): string[]; trayClick(id: string): void; trayAccelerators(): Record<string, string | undefined>; permissions(): Promise<unknown>; notice(): unknown; noticeClick(): void; chatMeetings(): Promise<string[]> }) {
+export function installFakeHooks(h: { silence(ms: number | null): Promise<void>; signals(r: Reading): Promise<void>; advance(ms: number): Promise<void>; widget(): unknown; main(): unknown; go(route: string): void; crashCapture(): void; warn(code: string): void; bigMeeting(n: number, fixture?: 'untitled'): string; manyMeetings(o: number | { n: number; clean?: boolean }): void; calendarChanged(): void; tray(): string[]; trayClick(id: string): void; trayAccelerators(): Record<string, string | undefined>; permissions(): Promise<unknown>; notice(): unknown; noticeClick(): void; chatMeetings(): Promise<string[]>; messyMeeting(): string }) {
   // kept: hooks other modules added before these
   ;(globalThis as Record<string, unknown>).__fake__ = {
     ...((globalThis as Record<string, unknown>).__fake__ as object | undefined),
@@ -188,6 +189,7 @@ export function installFakeHooks(h: { silence(ms: number | null): Promise<void>;
     notice: h.notice,
     noticeClick: h.noticeClick,
     chatMeetings: h.chatMeetings,
+    messyMeeting: h.messyMeeting,
     calendarEvents: (events: unknown[] | null) => { setFakeCalendar({ events }); h.calendarChanged() },
     calendarStatus: (status: string) => setFakeCalendar({ status }),
     micDevices: (list: FakeMic[] | null) => setFakeMics(list),
@@ -223,6 +225,23 @@ export function manyMeetings(store: Store, n: number, clean = false) {
     store.db.exec('COMMIT')
   } catch (e) { store.db.exec('ROLLBACK'); throw e }
   if (first) store.addSegments([{ meetingId: first, track: 'them', startMs: 0, endMs: 2000, text: '我们下周讨论预算的问题', speaker: null }])
+}
+
+/** Fake mode: a finished meeting said the way people talk, for the clean read */
+export function messyMeeting(store: Store): string {
+  const startedAt = Date.now() - 3_600_000
+  const m = store.createMeeting({ title: 'Launch check-in', startedAt, endedAt: startedAt + 10 * 60_000, eventId: null, app: null, attendees: [{ name: 'Ann Lee', email: null }], state: 'done' })
+  const lines: Array<[number, 'me' | 'them', string]> = [
+    [0, 'me', 'Um, so, how is the the launch looking?'],
+    [3_000, 'them', 'Uh, pretty good. I I think the site is ready,'],
+    [6_200, 'me', 'Mm-hmm.'],
+    [6_600, 'them', 'and we we can ship it on Tuesday.'],
+    [10_000, 'me', "Great. I don't think we need, uh, another review."],
+    [13_000, 'them', 'No, no, no. One more review, you know, just to be safe.'],
+  ]
+  store.addSegments(lines.map(([at, track, text]) => ({ meetingId: m.id, track, startMs: at, endMs: at + 2500, text, speaker: track === 'them' ? 'Ann Lee' : null })))
+  store.setNotes(m.id, { enhanced: '## Launch\n- The site goes live on Tuesday.' })
+  return m.id
 }
 
 /** Fake mode: two finished meetings to ask about across meetings: a pricing call yesterday and a launch plan three days ago */

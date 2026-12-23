@@ -55,7 +55,7 @@ it('makes closing controls inert immediately and cancels their removal on a fast
   expect(render(false).value).toBeUndefined()
 })
 
-it('retains keyboard popovers for the same exit and keeps context menus instant', () => {
+it('retains animated popovers for the shared exit and removes nonanimated ones immediately', () => {
   vi.useFakeTimers()
   const render = popover()
   expect(render(true).props['data-motion']).toBeUndefined()
@@ -136,6 +136,23 @@ it('keeps the anchored panel curve monotonic with a shorter close', () => {
   }
 })
 
+it('fills the peek corner while its empty top strip passes clicks through to history', () => {
+  const css = readFileSync(new URL('../src/renderer/src/workspace.css', import.meta.url), 'utf8')
+  const toolbarHeight = Number(css.match(/^\.workspace-toolbar \{[^}]*height:(\d+)px/m)?.[1])
+  const panel = css.match(/^\.sidebar-collapsed \.workspace-sidebar \{([^}]+)\}/m)![1]
+  const inner = css.match(/^\.sidebar-collapsed \.workspace-sidebar-inner \{([^}]+)\}/m)![1]
+  const top = Number(panel.match(/inset-block-start:(\d+)px/)?.[1] ?? 0)
+  const padding = Number(inner.match(/padding-top:(\d+)/)?.[1] ?? 52)
+  expect(top).toBe(0)
+  expect(padding).toBe(toolbarHeight)
+  expect(panel).toContain('pointer-events:none;')
+  expect(inner).toContain('background-color:var(--chrome);border-end-end-radius:8px;')
+  expect(inner).not.toContain('border-start-end-radius')
+  expect(css).toContain('.sidebar-collapsed .workspace-sidebar:not([inert]) .workspace-sidebar-inner>* { pointer-events:auto; }')
+  expect(css).toMatch(/\.workspace-sidebar \{[^}]*inset-block:0;/)
+  expect(css).toContain('.sidebar-collapsed .workspace-sidebar-gap { width:0px; }')
+})
+
 it('moves the sidebar and page together with the original timing and child layout', () => {
   const css = readFileSync(new URL('../src/renderer/src/workspace.css', import.meta.url), 'utf8')
   const source = readFileSync(new URL('../src/renderer/src/components/Workspace.tsx', import.meta.url), 'utf8')
@@ -147,7 +164,8 @@ it('moves the sidebar and page together with the original timing and child layou
   expect(css).toContain('.workspace-sidebar::after { content:"";position:absolute;inset-block:0;inset-inline-end:-1px;')
   expect(css).not.toContain('.workspace-sidebar-gap::after')
   expect(css).toContain('.workspace-sidebar-inner { display:flex;flex-direction:column;height:100%;min-height:0; }')
-  expect(css).toMatch(/\.workspace-sidebar \{[^}]*inset-block:52px 0;/)
+  expect(css).toMatch(/\.workspace-sidebar \{[^}]*inset-block:0;/)
+  expect(css).toContain('.workspace-sidebar-inner { padding-top:52px; }')
   expect(css).not.toMatch(/\.sidebar-collapsed \.workspace-sidebar \{[^}]*(inset|top):/)
   expect(source + css).not.toContain('workspace-peek-shade')
   expect(css).toContain('.workspace[data-sidebar-motion=true] .workspace-toolbar { transition:padding-inline-start 200ms cubic-bezier(.22,1,.36,1); }')

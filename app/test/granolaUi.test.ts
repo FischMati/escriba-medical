@@ -25,8 +25,8 @@ describe('the import meetings card', () => {
     expect(html).toContain('Added 1 meeting</span>')
     expect(html).not.toContain('3 of 3')
   })
-  it('keeps the import deep link in Storage & backup', () => {
-    expect(sectionFor('import')).toBe('storage')
+  it('lands the import deep link in Import', () => {
+    expect(sectionFor('import')).toBe('import')
   })
 })
 
@@ -55,10 +55,12 @@ it('renders every supplied row count without empty placeholders', () => {
   }
 })
 
-it('indexes CSV and API key on the Granola disclosure that search can reopen', () => {
-  const html = renderToStaticMarkup(createElement(ImportSettings, { reveal: false }))
-  const header = html.match(/<button[^>]+aria-controls="granola-methods"[^>]*>/)?.[0]
-  expect(header).toContain('settings-label')
-  expect(header).toContain('data-settings-keywords="Import CSV API key"')
-  expect(header).toContain('aria-expanded="false"')
+it('indexes the import methods and keeps all three available without a disclosure', () => {
+  const html = renderToStaticMarkup(createElement(ImportSettings))
+  expect(html).toContain('data-settings-keywords="Granola Import CSV API key"')
+  expect(html).toContain('for="import-source"')
+  expect(html).toContain('Import from')
+  expect(html.match(/type="radio"/g)).toHaveLength(3)
+  expect(html).toMatch(/checked=""[^>]*\/>Connect/)
+  expect(html).toContain('Connect Granola')
 })

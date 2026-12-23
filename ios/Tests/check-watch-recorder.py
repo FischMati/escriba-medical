@@ -6,12 +6,16 @@ import sys
 import tempfile
 
 ios = Path(__file__).resolve().parents[1]
-source = (ios / 'YogurtWatch/WatchRecorder.swift').read_text()
-if '--baseline' in sys.argv:
-    source = subprocess.check_output(['git', 'show', 'HEAD:ios/YogurtWatch/WatchRecorder.swift'], cwd=ios.parent, text=True)
+def read(path):
+    if '--baseline' in sys.argv:
+        return subprocess.check_output(['git', 'show', f'HEAD:ios/{path}'], cwd=ios.parent, text=True)
+    return (ios / path).read_text()
+source = read('YogurtWatch/WatchRecorder.swift')
 for line in ['@preconcurrency import AVFoundation\n', 'import SwiftUI\n', 'import WatchKit\n', 'import WatchTransfer\n']:
     assert source.count(line) == 1
     source = source.replace(line, '')
+# The recording screen's meter, drawn for real: SwiftUI renders on the Mac too.
+meter = read('YogurtWatch/Level.swift') + '\n' + read('YogurtWatch/LevelMeter.swift').replace('import SwiftUI\n', '')
 fixture = (ios / 'Tests/WatchRecorderChecks.swift').read_text()
 assert fixture.count('// PRODUCTION RECORDER') == 1
 transfer = (ios / 'WatchTransfer/Sources/WatchTransfer/WatchTransfer.swift').read_text()
@@ -26,7 +30,7 @@ if '--baseline' not in sys.argv:
 with tempfile.TemporaryDirectory(prefix='yogurt-watch-recorder-check-') as temporary:
     root = Path(temporary)
     swift = root / 'Check.swift'
-    swift.write_text(fixture.replace('// PRODUCTION RECORDER', transfer + '\n' + source))
+    swift.write_text(fixture.replace('// PRODUCTION RECORDER', transfer + '\n' + meter + '\n' + source))
     executable = root / 'check'
     flags = ['-Xfrontend', '-disable-sandbox'] if '--disable-macro-sandbox' in sys.argv else []
     subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-swift-version', '6', '-strict-concurrency=complete',

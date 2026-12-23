@@ -34,12 +34,35 @@
 Var ModelsDir
 Var ModelsField
 
+; $0: una carpeta. $1: "1" si se puede escribir en ella. Una carpeta que existe puede estar cerrada para esta persona
+; (por ejemplo, dentro de Archivos de programa), y los modelos nunca se descargarían.
+Function canWrite
+  CreateDirectory "$0"
+  ClearErrors
+  FileOpen $1 "$0\.escriba-write-check" w
+  ${If} ${Errors}
+    StrCpy $1 "0"
+    Return
+  ${EndIf}
+  FileClose $1
+  Delete "$0\.escriba-write-check"
+  StrCpy $1 "1"
+FunctionEnd
+
 Function modelsPageCreate
   ${If} ${Silent}
     Abort
   ${EndIf}
+  ; una carpeta elegida antes (reinstalar la conserva) se vuelve a preguntar solo si no se puede escribir
   ${If} ${FileExists} "$APPDATA\Escriba\models-dir.txt"
-    Abort
+    FileOpen $2 "$APPDATA\Escriba\models-dir.txt" r
+    FileReadWord $2 $0
+    FileReadUTF16LE $2 $0
+    FileClose $2
+    Call canWrite
+    ${If} $1 == "1"
+      Abort
+    ${EndIf}
   ${EndIf}
   ${If} ${FileExists} "$APPDATA\Escriba\models\*.*"
     Abort
@@ -74,10 +97,12 @@ Function modelsPageLeave
   ${NSD_GetText} $ModelsField $ModelsDir
   ${If} $ModelsDir == ""
   ${OrIf} $ModelsDir == "$APPDATA\Escriba\models"
+    Delete "$APPDATA\Escriba\models-dir.txt"
     Return
   ${EndIf}
-  CreateDirectory "$ModelsDir"
-  ${IfNot} ${FileExists} "$ModelsDir\*.*"
+  StrCpy $0 "$ModelsDir"
+  Call canWrite
+  ${If} $1 != "1"
     MessageBox MB_ICONEXCLAMATION "Escriba Medical no puede usar esa carpeta. Elegí otra."
     Abort
   ${EndIf}

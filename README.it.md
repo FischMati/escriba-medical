@@ -19,7 +19,7 @@ Yogurt registra l’audio del microfono e della chiamata, poi trascrive e riassu
 
 ## Perché Yogurt
 
-Le nostre conversazioni dovrebbero restare private. Per avere dei buoni appunti non dovrebbero servire né un account né i server di terzi. Per questo abbiamo creato Yogurt, che registra, trascrive e riassume sul tuo computer. Si collega a Internet solo per scaricare i modelli e verificare se ci sono aggiornamenti.
+Le nostre conversazioni dovrebbero restare private. Per avere dei buoni appunti non dovrebbero servire né un account né i server di terzi. Per questo abbiamo creato Yogurt, che registra, trascrive e riassume sul tuo computer. Si collega a Internet per scaricare i modelli e verificare se ci sono aggiornamenti, e quando scegli di condividere un appunto.
 
 ## Scopri Yogurt
 
@@ -60,7 +60,7 @@ https://github.com/user-attachments/assets/da16b894-beb1-491a-89e1-fd10666dc9b8
 2. **Trascrivi.** Yogurt usa whisper.cpp e, sui Mac compatibili, Apple SpeechAnalyzer.
 3. **Riassumi e fai domande.** Yogurt esegue in locale un modello a pesi aperti tramite llama.cpp.
 
-I dati delle riunioni restano sul tuo computer e Yogurt si collega a Internet per scaricare i modelli e verificare se ci sono aggiornamenti.
+I dati delle riunioni restano sul tuo computer a meno che tu non condivida un appunto e Yogurt si collega a Internet per scaricare i modelli e verificare se ci sono aggiornamenti.
 
 <details><summary>Dove trovi riunioni, registrazioni, impostazioni e modelli</summary>
 
@@ -116,7 +116,7 @@ I dati delle riunioni restano sul tuo computer e Yogurt si collega a Internet pe
 
 <br>
 
-> No. Le registrazioni, le trascrizioni e gli appunti restano sul tuo computer e Yogurt non ha server che li ricevano, quindi nessuno a Yogurt può leggerli. I modelli di IA vengono eseguiti sul tuo computer e non imparano dalle tue riunioni. Yogurt si collega a Internet solo per scaricare i modelli, verificare se ci sono aggiornamenti e leggere il calendario, se ne aggiungi il link.
+> No. Le registrazioni, le trascrizioni e gli appunti restano sul tuo computer e anche i modelli di IA vengono eseguiti lì, quindi non imparano dalle tue riunioni. Nessuno a Yogurt può leggerli. L’unica cosa che può arrivarci è un link di condivisione che scegli di creare. Quella copia viene prima crittografata sul tuo computer e la chiave non raggiunge mai il nostro server. Yogurt si collega a Internet anche per scaricare i modelli, verificare se ci sono aggiornamenti, leggere il calendario se ne aggiungi il link e recuperare i tuoi appunti da Granola se colleghi Granola.
 
 </details>
 
@@ -124,7 +124,7 @@ I dati delle riunioni restano sul tuo computer e Yogurt si collega a Internet pe
 
 <br>
 
-> Yogurt conserva tutto sul tuo computer: l’audio, le trascrizioni e gli appunti non vengono mai caricati online e Yogurt trascrive e riassume offline. È quindi adatto alle chiamate con i clienti, alle sedute di terapia, al lavoro legale e alle riunioni del consiglio di amministrazione in cui l’audio non può essere inviato a un servizio cloud. Puoi anche disattivare il salvataggio dell’audio nelle **Impostazioni** e, dato che Yogurt è open source, chiunque può verificarne il funzionamento. Per ottenere il consenso alla registrazione, segui le regole previste nel tuo caso.
+> Yogurt conserva le tue riunioni sul tuo computer. L’audio non viene mai caricato online e Yogurt trascrive e riassume offline. Non ci arriva nulla di una riunione a meno che tu non crei un link per condividerla. È quindi adatto alle chiamate con i clienti, alle sedute di terapia, al lavoro legale e alle riunioni del consiglio di amministrazione in cui l’audio non può essere inviato a un servizio cloud. Puoi anche disattivare il salvataggio dell’audio nelle **Impostazioni** e, dato che Yogurt è open source, chiunque può verificarne il funzionamento. Avvisa le persone prima di registrarle e ottieni il loro consenso quando la legge lo richiede. I link di condivisione non sono adatti alle cartelle cliniche o ad altre informazioni soggette a normative specifiche.
 
 </details>
 
@@ -132,7 +132,7 @@ I dati delle riunioni restano sul tuo computer e Yogurt si collega a Internet pe
 
 <br>
 
-> Almeno 8 GB. Durante la configurazione, Yogurt verifica le caratteristiche del computer e sceglie i modelli migliori che riesce a eseguire bene per la trascrizione e gli appunti. Con almeno 16 GB, Yogurt riesce in genere a usare un modello più grande che scrive appunti migliori.
+> Almeno 8 GB. Durante la configurazione, Yogurt verifica le caratteristiche del computer e sceglie i modelli migliori che riesce a eseguire bene per la trascrizione e gli appunti. Con almeno 16 GB, Yogurt riesce in genere a usare un modello più grande che scrive appunti migliori. Non serve una scheda grafica: senza, Yogurt usa il processore.
 
 </details>
 
@@ -207,6 +207,14 @@ I dati delle riunioni restano sul tuo computer e Yogurt si collega a Internet pe
 <br>
 
 > Puoi registrare le chiamate in qualsiasi app perché Yogurt acquisisce l’audio del microfono e quello di sistema. Yogurt rileva le chiamate su Zoom, Teams e Meet. Su Mac, se concedi il permesso di Accessibilità, Yogurt può anche leggere i nomi di chi parla quando l’app li mostra.
+
+</details>
+
+<details><summary><strong>Yogurt fa la diarizzazione e il riconoscimento dei parlanti (speaker diarization e speaker recognition)?</strong></summary>
+
+<br>
+
+> Sì, per le riunioni in presenza. Quando registri una stanza con un solo microfono, Yogurt distingue le persone dalla voce dopo la riunione (diarizzazione dei parlanti) e le etichetta come Speaker 1, Speaker 2 e così via. Nelle chiamate il tuo lato e l’altro lato sono già registrati separatamente, e i nomi arrivano da Zoom, Teams e Meet; se l’app di chiamata non indica chi sta parlando, la riga compare come «Altri». Tutto gira sul tuo computer con un piccolo modello di circa 100 MB, e le voci non vengono conservate dopo la riunione. Attiva o disattiva **Distingui chi parla** nelle **Impostazioni**.
 
 </details>
 

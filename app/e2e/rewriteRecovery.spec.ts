@@ -50,7 +50,10 @@ test('a failed rewrite keeps the previous edited Enhanced note visible, copyable
     await page.getByTestId('share-button').click()
     await page.getByTestId('share-copy-summary').click()
     await expect(page.getByTestId('share-said')).toHaveText('Copied')
-    expect(await app.evaluate(() => (globalThis as unknown as { __copied: string }).__copied)).toBe(`${prior}\n\nRecorded with Yogurt · yogurt.so`)
+    // the meeting's title and date head the copy; the kept note follows
+    const meeting = (await page.evaluate(id => window.yogurt.meetings.get(id), id))!
+    const when = new Date(meeting.startedAt).toLocaleString('en', { dateStyle: 'long', timeStyle: 'short' })
+    expect(await app.evaluate(() => (globalThis as unknown as { __copied: string }).__copied)).toBe(`${meeting.title}\n\n${when}\n\n${prior}\n\nRecorded with Yogurt · yogurt.so`)
     await page.getByTestId('share-button').click()
     await page.getByTestId('share-export').click()
     await expect(page.getByTestId('share-said')).toHaveText('Saved')
@@ -58,11 +61,14 @@ test('a failed rewrite keeps the previous edited Enhanced note visible, copyable
     expect(db.prepare('SELECT enhanced FROM notes WHERE meeting_id = ?').get(id)).toMatchObject({ enhanced: `## ${prior}` })
     recover(db)
     const delayed = await page.evaluate((id) => window.yogurt.notes.get(id), id)
-    await page.getByTestId('note-enhanced-editor').fill('')
-    await expect(page.getByTestId('note-enhanced-editor')).toBeVisible()
+    // Select through the editor's keymap so its model owns the deletion, not just the DOM selection used by fill('').
+    await page.getByTestId('note-enhanced-editor').press('ControlOrMeta+A')
+    await page.getByTestId('note-enhanced-editor').press('Backspace')
+    await expect(page.getByTestId('note-enhanced-editor')).toHaveText('')
     await page.getByTestId('share-button').click()
-    await page.getByTestId('share-copy-summary').click()
-    await expect(page.getByTestId('share-said')).toHaveText('Nothing to copy yet')
+    await expect(page.getByTestId('share-copy-summary')).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('note-enhanced-editor')).toHaveText('')
     const edited = 'My newer correction after the failed rewrite.'
     await page.getByTestId('note-enhanced-editor').fill(edited)
     await app.evaluate(({ BrowserWindow }, value) => {

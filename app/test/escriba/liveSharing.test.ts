@@ -10,7 +10,7 @@ import { SessionPlans } from '../../src/escriba/sessionPlans'
 import { importLegacySessionsIntoStore } from '../../src/escriba/legacyMigration'
 import { projectSpeakers, reconcileVaultIntoStore } from '../../src/escriba/syncBridge'
 import { createCaptureStorage } from '../../src/escriba/captureStorage'
-import { openStore } from '../../src/main/store'
+import { openStore } from '../../src/escriba/medicalStore'
 import { deleteRecording } from '../../src/main/deleteRecording'
 import { deleteMeeting } from '../../src/main/deleteMeeting'
 

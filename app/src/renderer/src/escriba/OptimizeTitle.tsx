@@ -36,7 +36,7 @@ export function OptimizeTitle({ id, title, busy }: { id: string; title: string; 
     setPending(true)
     setError('')
     try {
-      await window.yogurt.meetings.rename(id, suggestion, title)
+      await window.escriba.session.rename(id, suggestion, title)
       dismiss()
     } catch {
       setError('No se pudo guardar. Revisá el título y la sincronización antes de volver a intentar.')

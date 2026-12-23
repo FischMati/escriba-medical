@@ -3,19 +3,38 @@ import { describe, expect, it } from 'vitest'
 import { isAppRoute } from '../src/shared/routes'
 import { shiftDay, stepAgendaDay, weekDates, eventPhase } from '../src/renderer/src/agenda'
 
-it('keeps the logo in place without continuing the note footer divider across the sidebar', () => {
+it('keeps the logo in place and floats Ask without a footer divider', () => {
   const workspace = readFileSync(new URL('../src/renderer/src/workspace.css', import.meta.url), 'utf8')
   const corner = workspace.match(/\.workspace-corner\s*\{([^}]+)\}/)![1]
   // A zero-width border also stays absent when forced colors replace transparent border colors.
   expect(corner).toMatch(/border-top:\s*0\s*;/)
   expect(corner).toMatch(/padding-top:\s*1px\s*;/)
   const styles = readFileSync(new URL('../src/renderer/src/styles.css', import.meta.url), 'utf8')
-  expect(styles.match(/\.note-footer-bar\s*\{([^}]+)\}/)![1]).toMatch(/border-top:\s*1px solid var\(--note-footer-line\)\s*;/)
+  expect(styles).not.toContain('.note-footer-bar')
+  const ask = styles.match(/\.note-floating-ask \{([^}]+)\}/)![1]
+  expect(ask).toContain('position:fixed;')
+  expect(ask).toContain('inset-inline-end:24px;bottom:18px;')
+  // Escape the note column's containment and paint above Agenda's overlay (55), below Ask's dialog (70).
+  expect(ask).toContain('z-index:60;')
+  expect(workspace).not.toContain('.note-floating-ask')
+  const note = readFileSync(new URL('../src/renderer/src/screens/Note.tsx', import.meta.url), 'utf8')
+  expect(note).toMatch(/createPortal\(<div className="note-floating-ask">[\s\S]*?<\/div>, document\.body\)/)
+})
+
+it('lets Empty Trash shrink with its toolbar slot while retaining a 44px target', () => {
+  const css = readFileSync(new URL('../src/renderer/src/workspace.css', import.meta.url), 'utf8')
+  const slot = css.match(/#workspace-note-actions:has\(>\[data-testid=trash-empty\]\)\s*\{([^}]+)\}/)![1]
+  const button = css.match(/#workspace-note-actions>\[data-testid=trash-empty\]\s*\{([^}]+)\}/)![1]
+  // A shrinking slot cannot constrain a button that still inherits the shared flex:none rule.
+  for (const rule of [slot, button]) {
+    expect(rule).toMatch(/flex:\s*0 1 auto\s*;/)
+    expect(rule).toMatch(/min-width:\s*44px\s*;/)
+  }
 })
 
 describe('workspace routes', () => {
   it('accepts only local destinations and meeting IDs', () => {
-    for (const route of ['', '/meetings', '/search', '/chat', '/trash', '/settings', '/settings/recording', '/settings/notifications', '/settings/import', '/settings/connections', '/settings/storage', '/settings/beta', '/settings/calendar', '/settings/recordings', '/settings/notes-model', '/note/a-123', '/chat/c-123', '/folder/b-456']) expect(isAppRoute(route)).toBe(true)
+    for (const route of ['', '/meetings', '/search', '/chat', '/trash', '/settings', '/settings/recording', '/settings/dictation', '/settings/notifications', '/settings/import', '/settings/connections', '/settings/storage', '/settings/calendar', '/settings/recordings', '/settings/notes-model', '/note/a-123', '/chat/c-123', '/folder/b-456']) expect(isAppRoute(route)).toBe(true)
     for (const route of [null, 1, '/note/', '/note/../secrets', '/note/a?x=1', '/search?q=sample', '/folder/', '/folder/../x', '/folders', '/settings/unknown', '/settings/notifications/unknown', '/settings/notes/updates', 'https://example.com', '/other']) expect(isAppRoute(route)).toBe(false)
   })
 })

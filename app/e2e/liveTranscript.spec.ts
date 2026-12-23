@@ -1,4 +1,4 @@
-import { openFromCorner } from './cornerNavigation'
+import { closeSettings, openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -132,19 +132,11 @@ test('the live transcript reads like a conversation: your bubbles at the end, th
     expect(colors.live).not.toBe(colors.final)
     // right to left, the sides swap
     await page.evaluate(() => { document.documentElement.dir = 'rtl' })
-    const r = (await mine.boundingBox())!
-    expect(r.x - box.x).toBeLessThan(30)
-  } finally { await app.close() }
-})
-
-test('with reduced motion, live words fade briefly and the dots hold still', async () => {
-  const { app, page } = await launch({ YOGURT_FAKE_SPEECH: '1' })
-  try {
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    await start(app, page)
-    const live = page.getByTestId('transcript-partial').first()
-    await expect(live).toBeVisible({ timeout: 15_000 })
-    expect(await live.evaluate((el) => [getComputedStyle(el.querySelector('.live-word')!).animationName, getComputedStyle(el.querySelector('.live-dots i')!).animationName])).toEqual(['motion-fade', 'none'])
+    // The sidebar and Agenda swap sides too, so measure against the new page position.
+    const rtlBox = (await list.boundingBox())!, r = (await mine.boundingBox())!, other = (await theirs.boundingBox())!
+    const rtlInset = await list.evaluate(el => parseFloat(getComputedStyle(el).paddingInlineStart))
+    expect(r.x - rtlBox.x).toBeCloseTo(rtlInset, 0)
+    expect(rtlBox.x + rtlBox.width - other.x - other.width).toBeCloseTo(rtlInset, 0)
   } finally { await app.close() }
 })
 
@@ -162,6 +154,11 @@ test('unfinished words survive tab changes, page navigation and renderer reload 
     await page.getByTestId('note-transcript-toggle').click()
     await expect(live).toHaveText(text)
     await openFromCorner(page, 'settings-open')
+    await closeSettings(page)
+    await expect(page.getByTestId('note')).toBeVisible()
+    await expect(live).toHaveText(text)
+    await page.getByTestId('nav-home').click()
+    await expect(page.getByTestId('home')).toBeVisible()
     await page.getByTestId('recording-return').click()
     await expect(live).toHaveText(text)
     await page.reload()

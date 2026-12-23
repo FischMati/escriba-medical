@@ -24,6 +24,7 @@ test('the spoken language picker: English only, another language or Auto for the
     await page.evaluate(() => window.yogurt.settings.setSpoken('en'))
     await page.locator('#workspace-actions').getByRole('button', { name: 'Record', exact: true }).click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+    await page.getByTestId('note-transcript-toggle').click()
     await expect(page.getByTestId('spoken-name')).toHaveText('English')
     // whisper is told English, nothing is detected
     await expect.poll(async () => (await languages(app)).length, { timeout: 30_000 }).toBeGreaterThan(0)
@@ -33,10 +34,10 @@ test('the spoken language picker: English only, another language or Auto for the
     const menu = page.getByTestId('spoken-menu')
     await expect(menu).toBeVisible()
     await expect(page.getByTestId('spoken-en')).toContainText('English only')
-    await expect(page.getByTestId('spoken-en')).toContainText('Highest quality')
+    await expect(page.getByTestId('spoken-en')).toHaveText('English only')
     await expect(page.getByTestId('spoken-en')).toHaveAttribute('aria-checked', 'true')
     await expect(page.getByTestId('spoken-multi')).toContainText('Other language')
-    await expect(page.getByTestId('spoken-multi')).toContainText('99 languages supported')
+    await expect(page.getByTestId('spoken-multi')).toHaveText('Other language')
     await expect(page.getByTestId('spoken-multi')).toHaveAttribute('title', /not in English/)
     await expect(page.getByTestId('spoken-multi-info')).toHaveCount(0)
 
@@ -51,9 +52,8 @@ test('the spoken language picker: English only, another language or Auto for the
     await expect(page.getByTestId('spoken-filter')).toHaveCount(0)
     await expect(page.getByTestId('spoken-en')).toHaveCount(0)
     await expect(page.getByTestId('spoken-auto')).toContainText('Auto')
-    // Auto says what it does, on one line that fits
-    await expect(page.getByTestId('spoken-auto-about')).toHaveText('Detects the language as it changes')
-    expect(await page.getByTestId('spoken-auto-about').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    // Auto explains detection in its tooltip
+    await expect(page.getByTestId('spoken-auto').locator('[title]')).toHaveAttribute('title', 'Detects the language as it changes')
     await expect(page.getByTestId('spoken-language')).toHaveCount(98)
     await expect(page.getByTestId('spoken-language').first()).toHaveText('Afrikaans')
     expect(await page.getByTestId('spoken-languages').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
@@ -78,7 +78,7 @@ test('the spoken language picker: English only, another language or Auto for the
     // the keyboard: the two choices open on the checked one, which says what is picked; the arrow keys move through the list, Enter pins the one they are on
     await page.getByTestId('spoken-chip').click()
     await expect.poll(focused).toBe('spoken-multi')
-    await expect(page.getByTestId('spoken-picked')).toHaveText('Auto')
+    await expect(page.getByTestId('spoken-multi')).toHaveText('Auto')
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('spoken-auto')).toHaveAttribute('aria-selected', 'true')
     await page.keyboard.press('End')
@@ -95,9 +95,9 @@ test('the spoken language picker: English only, another language or Auto for the
     // told German from the next words: nothing guessed
     await expect.poll(async () => (await languages(app)).slice(pinned), { timeout: 30_000 }).toContain('de')
 
-    // the language pinned shows under Multi-language, and the list opens on it, scrolled into view
+    // the pinned language names the selected menu item, and the list opens on it, scrolled into view
     await page.getByTestId('spoken-chip').click()
-    await expect(page.getByTestId('spoken-picked')).toHaveText('German')
+    await expect(page.getByTestId('spoken-multi')).toHaveText('German')
     await page.getByTestId('spoken-multi').click()
     const german = page.locator('[data-testid="spoken-language"][data-code="de"]')
     await expect(german).toHaveAttribute('aria-selected', 'true')
@@ -107,26 +107,21 @@ test('the spoken language picker: English only, another language or Auto for the
     await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
 
-    // Settings shows the same choice in the same menu, and changes it back
+    // Settings shows the same choice in its shared dropdown, and changes it back
     await page.getByTestId('note-stop').click()
     await openFromCorner(page, 'settings-open', 'recording')
     const picker = page.getByTestId('settings-spoken')
     await expect(picker).toHaveText('German')
     await picker.click()
-    await page.getByTestId('spoken-multi').click()
-    await expect(german).toBeInViewport()
-    await page.getByTestId('spoken-back').click()
-    await page.getByTestId('spoken-en').click()
+    await page.getByRole('option', { name: 'English only', exact: true }).click()
     await expect(picker).toHaveText('English only')
     await expect.poll(() => saved(a.userData)).toBe('en')
     await picker.click()
-    await page.getByTestId('spoken-multi').click()
-    await page.locator('[data-testid="spoken-language"][data-code="es"]').click()
+    await page.getByRole('option', { name: 'Spanish', exact: true }).click()
     await expect(picker).toHaveText('Spanish')
     await expect.poll(() => saved(a.userData)).toBe('es')
     await picker.click()
-    await page.getByTestId('spoken-multi').click()
-    await page.getByTestId('spoken-auto').click()
+    await page.getByRole('option', { name: 'Auto', exact: true }).click()
     await expect(picker).toHaveText('Auto')
     await expect.poll(() => saved(a.userData)).toBe('multi')
   } finally { await app.close() }
@@ -135,6 +130,7 @@ test('the spoken language picker: English only, another language or Auto for the
   const b = await launch(a.userData)
   try {
     await b.page.locator('#workspace-actions').getByRole('button', { name: 'Record', exact: true }).click()
+    await b.page.getByTestId('note-transcript-toggle').click()
     await expect(b.page.getByTestId('spoken-name')).toHaveText('Auto')
     await expect.poll(async () => (await languages(b.app)).length, { timeout: 30_000 }).toBeGreaterThan(0)
     expect(new Set(await languages(b.app))).toEqual(new Set(['auto']))
@@ -147,6 +143,7 @@ test('a language pinned: the interface\'s own comes first after Auto, and whispe
     await page.evaluate(() => window.yogurt.settings.setSpoken('en'))
     await page.locator('#workspace-actions').getByRole('button', { name: 'Grabar', exact: true }).click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+    await page.getByTestId('note-transcript-toggle').click()
     await page.getByTestId('spoken-chip').click()
     // the list lands beneath the pointer: a second click without moving it picks nothing
     await page.getByTestId('spoken-multi').dblclick()

@@ -7,7 +7,7 @@ import { SIDEBAR_WIDTH, clampSidebarWidth, readSidebarWidth, saveSidebarWidth, s
 afterEach(() => vi.unstubAllGlobals())
 
 const storage = (stored = new Map<string, string>(), innerWidth = 1200) => {
-  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }), innerWidth, addEventListener() {}, removeEventListener() {},
+  vi.stubGlobal('window', { yogurt: { capabilities: { calendar: false } }, matchMedia: () => ({ matches: false }), innerWidth, addEventListener() {}, removeEventListener() {},
     localStorage: { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => stored.set(k, v) } })
   return stored
 }
@@ -30,7 +30,7 @@ it('remembers the width for the next visit, and starts at the usual width with n
     stored.set('workspace.sidebarWidth', invalid)
     expect(readSidebarWidth()).toBe(SIDEBAR_WIDTH.initial)
   }
-  vi.stubGlobal('window', {})
+  vi.stubGlobal('window', { yogurt: { capabilities: { calendar: false } },})
   expect(readSidebarWidth()).toBe(SIDEBAR_WIDTH.initial)
   expect(() => saveSidebarWidth(300)).not.toThrow()
 })

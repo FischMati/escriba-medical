@@ -9,6 +9,19 @@ private let renderLog = Logger(subsystem: "so.yogurt.ios", category: "recording-
 struct RecordingWidgets: WidgetBundle {
     var body: some Widget {
         RecordingLiveActivity()
+        RecordControl()
+    }
+}
+
+/// Record in Control Center, on the Lock Screen and on the Action Button: one press starts, the next stops.
+struct RecordControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "so.yogurt.ios.record") {
+            ControlWidgetButton(action: ToggleRecordingIntent()) {
+                Label("Record", image: "YogurtSymbol")
+            }
+        }
+        .displayName("Record")
     }
 }
 

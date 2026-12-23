@@ -155,10 +155,11 @@ it('retries a transient vault error when removing rows after a failed recognitio
 })
 
 it('keeps Medical contact filters independent of the vocabulary company list', async () => {
-  const { medicalCompanyDomain, companyDomain } = await import('../../src/shared/people')
-  const person = { name: 'Test', email: 'sample@live.com' }
-  expect(medicalCompanyDomain(person)).toBe('live.com')
-  expect(companyDomain(person)).toBe('')
+  const { companyDomain } = await import('../../src/shared/people')
+  const { companyOf } = await import('../../src/main/vocab')
+  expect(companyDomain({ email: 'sample@live.com' })).toBe('live.com')
+  expect(companyOf('sample@live.com')).toBeNull()
+  expect(companyOf('sample@northline.example')).toBe('Northline')
 })
 
 it('rejects a malformed byte rate or block alignment before calling Silero', async () => {
@@ -212,7 +213,7 @@ it('does not ask for another native inference after losing an active connection'
 it.each(['Control anual.', 'Se mantiene afebril.', 'Se observaron lesiones.', 'Lucas.', 'Ayer hablé con Lucía.'])(
   'keeps the actual words when the title and custom vocabulary overlap with %s',
   async text => {
-    const { openStore } = await import('../../src/main/store')
+    const { openStore } = await import('../../src/escriba/medicalStore')
     const { setJargon, meetingWords } = await import('../../src/main/vocab')
     const store = openStore(':memory:')
     const words = ['síndrome febril', 'sesiones semanales']

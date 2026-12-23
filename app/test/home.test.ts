@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { readAgendaOpen, saveAgendaOpen } from '../src/renderer/src/agenda'
-import { Home } from '../src/renderer/src/screens/Home'
+import { WorkspaceAgenda } from '../src/renderer/src/components/WorkspaceAgenda'
 import { pickNext } from '../src/shared/comingUp'
 import { loadUpTo } from '../src/renderer/src/paging'
 import { landOnHeading, resolveMeetingDate } from '../src/renderer/src/meetingDateJump'
@@ -103,16 +103,17 @@ describe('Go to a meeting day', () => {
   })
 })
 
-describe('Home Agenda', () => {
+describe('Workspace Agenda', () => {
   afterEach(() => vi.unstubAllGlobals())
-  it('starts shown and restores the chosen layout when Home remounts', () => {
+  it('starts shown and restores the chosen layout when the window restarts', () => {
+    vi.stubGlobal('document', { getElementById: () => null })
     const stored = new Map<string, string>()
     const capabilities = { calendar: true }
     vi.stubGlobal('window', {
       yogurt: { capabilities }, matchMedia: () => ({ matches: true }),
       localStorage: { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => stored.set(k, v) },
     })
-    const render = () => renderToStaticMarkup(createElement(Home, { open() {}, openSearch() {} }))
+    const render = () => renderToStaticMarkup(createElement(WorkspaceAgenda, { open() {}, children: null }))
     expect(readAgendaOpen()).toBe(true)
     expect(render()).toContain('class="native-agenda"')
     saveAgendaOpen(false)
@@ -120,8 +121,14 @@ describe('Home Agenda', () => {
     expect(render()).not.toContain('class="native-agenda"')
     saveAgendaOpen(true)
     expect(render()).toContain('class="native-agenda"')
+    const note = renderToStaticMarkup(createElement(WorkspaceAgenda, { open() {}, children: createElement('article', { 'data-testid': 'note-fixture' }, 'Meeting content') }))
+    expect(note).toContain('class="workspace-page"')
+    expect(note).toContain('data-testid="note-fixture"')
+    expect(note).toContain('class="native-agenda"')
+    expect(note).not.toContain('data-testid="home"')
+    expect(note).not.toContain('Your meetings')
     capabilities.calendar = false
-    expect(render()).toContain('native-home no-agenda')
+    expect(render()).toContain('data-agenda-open="false"')
     expect(render()).not.toContain('id="home-agenda"')
   })
 })

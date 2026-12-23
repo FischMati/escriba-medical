@@ -38,6 +38,45 @@ describe('notes queue', () => {
     expect(fresh).toHaveBeenCalledOnce()
   })
 
+  // Dictation reads on the speech servers right away: a summary being written alongside made it lag, and on an 8 GB
+  // laptop the notes model and the speech model don't both fit. Model work pauses while someone dictates.
+  describe('while someone dictates', () => {
+    it('a running summary stops and starts over once the dictation ends; nothing new starts meanwhile', async () => {
+      let dictating = false
+      const q = createQueue({ recording: () => false, smallMac: false, dictating: () => dictating })
+      const starts: string[] = []
+      let finish!: () => void
+      const summary = q.enqueue(async (signal) => {
+        starts.push('summary')
+        await new Promise<void>((resolve, reject) => { finish = resolve; signal.addEventListener('abort', () => reject(new Error('stopped'))) })
+      }, 'enhance', 'm1')
+      await tick()
+      dictating = true; q.dictationChanged()
+      const ask = vi.fn(async () => {})
+      const asked = q.enqueue(ask, 'chat', 'm2')
+      await tick(); await tick()
+      expect(starts).toEqual(['summary'])
+      expect(ask).not.toHaveBeenCalled()
+      dictating = false; q.dictationChanged()
+      await asked
+      await tick()
+      expect(starts).toEqual(['summary', 'summary'])
+      finish(); await summary
+    })
+    it('on a small Mac (8 GB too) the notes model is let go, so the speech model has the memory', async () => {
+      let dictating = false
+      const onIdle = vi.fn(async () => {})
+      const q = createQueue({ recording: () => false, smallMac: true, onIdle, dictating: () => dictating })
+      dictating = true; q.dictationChanged()
+      await tick()
+      expect(onIdle).toHaveBeenCalledOnce()
+      dictating = false; q.dictationChanged()
+      const ran = vi.fn(async () => {})
+      await q.enqueue(ran, 'enhance')
+      expect(ran).toHaveBeenCalledOnce()
+    })
+  })
+
   it('on a 16 GB Mac, an enhance job waits while recording, then runs when recording stops', async () => {
     let recording = true
     const q = createQueue({ recording: () => recording, smallMac: true })

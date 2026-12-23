@@ -36,7 +36,7 @@ struct WatchRecorderContent: View {
                                          paused: recorder.screen != .recording, saving: recorder.screen == .saving, compact: compact,
                                          single: WatchRecorderLayout.diameter(compact: compact),
                                          seconds: still ? 0 : context.date.timeIntervalSinceReferenceDate,
-                                         bands: still || recorder.screen == .paused ? .zero : recorder.audioBands(at: context.date),
+                                         bands: still ? .zero : SIMD3(repeating: recorder.wave(at: context.date)?.energy ?? 0),
                                          reduceMotion: reduceMotion, action: action)
                     }
                     .frame(maxWidth: .infinity)
@@ -98,7 +98,7 @@ struct WatchRecorderContent: View {
     }
 
     private var voice: some View {
-        LevelMeter(level: { recorder.audioBands(at: .now).x },
+        LevelMeter(wave: { recorder.wave(at: $0) },
                    still: recorder.screen != .recording || dimmed || scenePhase != .active,
                    color: Color(red: 183 / 255, green: 128 / 255, blue: 1))
     }

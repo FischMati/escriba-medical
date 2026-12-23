@@ -22,7 +22,7 @@ export function MeetingSelectionBar({ ids, memberships, list, busy, clear, trash
     if (!pane || !el) return
     return autoUpdate(pane, el, () => {
       const box = pane.getBoundingClientRect()
-      Object.assign(el.style, { left: `${box.left + box.width / 2}px`, bottom: `${innerHeight - box.bottom + 20}px`, maxWidth: `${box.width - 32}px` })
+      Object.assign(el.style, { left: `${box.left + box.width / 2}px`, bottom: `${innerHeight - box.bottom + 18}px`, maxWidth: `${box.width - 32}px` })
     })
   }, [list])
   useLayoutEffect(() => {
@@ -65,7 +65,7 @@ export function MeetingSelectionBar({ ids, memberships, list, busy, clear, trash
     </div>
     {naming && <FolderName onDone={made => {
       setNaming(false); trigger.current?.focus()
-      if (made) void addMeetingsToFolder(made.id, ids).catch(() => toasts.add({ title: t("Yogurt couldn't add this note to the folder. Try again.") }))
+      if (made) void addMeetingsToFolder(made.id, ids).catch(() => toasts.add({ type: 'error', title: t("Yogurt couldn't add this note to the folder. Try again.") }))
     }} />}
   </>, document.body)
 }

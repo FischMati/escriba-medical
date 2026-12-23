@@ -6,6 +6,7 @@ import githubBlack from '../assets/github-black.svg?no-inline'
 import githubWhite from '../assets/github-white.svg?no-inline'
 import { onMac } from '../keys'
 import { Swap, SwapText } from './Swap'
+import { SettingsActions } from './SettingsKit'
 
 export function AboutYogurt() {
   const [copied, setCopied] = useState(false)
@@ -47,7 +48,7 @@ export function AboutYogurt() {
         <span className={`col-start-1 row-start-1 ${error ? 'invisible' : ''}`}>{t('Like Yogurt? Sharing it or starring it on GitHub helps us keep building it.')}</span>
         <span role="status" className={error ? 'col-start-1 row-start-1 text-danger' : 'sr-only'}>{message || (copied ? done : '')}</span>
       </p>
-      <div className="settings-backup-actions settings-about-actions">
+      <SettingsActions className="settings-about-actions">
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className="workspace-button" aria-label={copied ? done : idle} onClick={copy}>
             <Swap show={copied ? 'done' : 'copy'} options={{ copy: <Copy className="flex-none" size={13}/>, done: <Check size={13}/> }}/>
@@ -61,7 +62,7 @@ export function AboutYogurt() {
           <picture className="shrink-0"><source media="(prefers-color-scheme: dark)" srcSet={githubWhite}/>
             <img src={githubBlack} width={20} height={20} alt=""/></picture>{t('View on GitHub')}
         </a>
-      </div>
+      </SettingsActions>
     </div>
   </section>
 }

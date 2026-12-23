@@ -5,16 +5,16 @@ import { spring } from 'motion'
 const css = readFileSync(new URL('../src/renderer/src/styles.css', import.meta.url), 'utf8')
 const points = (name: string) => css.match(new RegExp(`--ease-player-${name}: linear\\(([^)]+)\\)`))![1].split(',').map(Number)
 
-it('returns on a physical spring with fast arrival, a four-pixel overshoot and one small settle', () => {
+it('returns on the same physical spring with fast arrival and one small settle at either travel distance', () => {
   const values = points('return')
   const curve = spring({ stiffness: 640, damping: 32, mass: 1, restDelta: .005, restSpeed: .1, keyframes: [0, 1] })
   expect(values).toHaveLength(37)
   values.forEach((value, i) => expect(value).toBeCloseTo(curve.next(i * 10).value, 4))
   expect(css).toContain('--dur-player-return: 360ms')
   expect(values[10]).toBeGreaterThan(.9)
-  const overshoot = (Math.max(...values) - 1) * 52
-  expect(overshoot).toBeGreaterThan(3.5)
-  expect(overshoot).toBeLessThan(4.5)
+  const overshoot = Math.max(...values) - 1
+  expect(overshoot).toBeGreaterThan(.067)
+  expect(overshoot).toBeLessThan(.087)
   expect(Math.min(...values.slice(17))).toBeGreaterThan(.99)
   expect(values.at(-1)).toBe(1)
 })

@@ -6,6 +6,7 @@ vi.mock('electron', () => ({
     options: any; dead = false; listeners = new Map<string, Array<() => void>>()
     webContents = { send: vi.fn() }
     setBackgroundColor = vi.fn()
+    setAlwaysOnTop = vi.fn(); setVisibleOnAllWorkspaces = vi.fn(); setHiddenInMissionControl = vi.fn()
     constructor(options: any) { this.options = options; state.windows.push(this) }
     on(event: string, fn: () => void) { this.listeners.set(event, [...this.listeners.get(event) ?? [], fn]) }
     once(event: string, fn: () => void) { this.on(event, fn) }
@@ -27,7 +28,6 @@ vi.mock('electron', () => ({
   },
   screen: { getPrimaryDisplay: () => ({workArea:{x:0,y:0,width:1200,height:800}}) },
 }))
-vi.mock('../src/main/float', async (real) => ({ ...(await real<typeof import('../src/main/float')>()), floatOverFullScreen: vi.fn() }))
 let prompts: ReturnType<typeof import('../src/main/prompts').createPrompts>
 beforeEach(async () => {
   vi.stubEnv('YOGURT_BACKGROUND', '0'); vi.resetModules()
@@ -237,6 +237,16 @@ it('uses one wider card for the reminder and its handoff, with no native banner 
   expect(prompts.notice()).toBeNull()
 })
 
+it('keeps every card out of Mission Control: the reminder, Take notes and the stop card', () => {
+  prompts.remind(reminder, vi.fn()); prompts.hide()
+  prompts.offer({key:'call',app:'Zoom',title:''} as any)
+  prompts.askStop({id:'meeting',title:'Design review'} as any)
+  expect(state.windows.map(w => w.options.width)).toEqual([520, 381, 381])
+  for (const w of state.windows) {
+    expect(w.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, expect.objectContaining({ visibleOnFullScreen: true }))
+    expect(w.setHiddenInMissionControl).toHaveBeenCalledExactlyOnceWith(true)
+  }
+})
 it('Not now leaves the later call offer available and a stale reminder cleanup cannot close it', () => {
   const accept = vi.fn(), closeReminder = prompts.remind(reminder, accept)
   state.handlers.get('prompt:act')!({}, 'close')

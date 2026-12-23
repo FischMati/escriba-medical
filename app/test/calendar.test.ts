@@ -3,9 +3,52 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { loadSettings, updateSettings } from '../src/main/settings'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { calendars, calendarStatus, meetingLink, parseEvents, refreshCalendarStatus, requestCalendarAccess, setCalendarLinkSource, setCalendarSelection, setCalendarSupported, setHelper, upcoming } from '../src/main/calendar'
+import { calendars, calendarStatus, createCalendarWatch, linkMissLine, matchesEvent, meetingLink, parseEvents, refreshCalendarStatus, requestCalendarAccess, setCalendarLinkSource, setCalendarSelection, setCalendarSupported, setHelper, upcoming } from '../src/main/calendar'
 
 const fixture = JSON.parse(readFileSync(join(__dirname, 'fixtures/helper-events.json'), 'utf8'))
+
+describe('calendar changes', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    setCalendarSupported(true); setCalendarLinkSource(null); setCalendarSelection(() => ({}))
+  })
+  afterEach(() => { vi.useRealTimers(); setCalendarLinkSource(null); setCalendarSupported(true) })
+  const source = () => {
+    let title = 'Before'
+    const helper = vi.fn(async (args: string[]) => args[0] === 'events'
+      ? [{ id: 'event', title, start: '2026-12-10T18:00:00Z', end: '2026-12-10T19:00:00Z' }] : { status: 'granted' })
+    setHelper(helper)
+    return { helper, change: () => { title = 'After' } }
+  }
+  it('a watcher line clears cached answers before consumers re-read, and restarts only one watcher', async () => {
+    const s = source(), reads: Promise<unknown>[] = []
+    const processes: { line: (line: string) => void; exit: () => void; stop: ReturnType<typeof vi.fn> }[] = []
+    const start = () => {
+      const p = { line: (_line: string) => {}, exit: () => {}, stop: vi.fn() }
+      processes.push(p)
+      return { onLine: (fn: typeof p.line) => { p.line = fn }, onExit: (fn: typeof p.exit) => { p.exit = fn }, send() {}, stop: p.stop }
+    }
+    const watch = createCalendarWatch({ start, changed: () => { reads.push(upcoming(0, 1e12)) } })
+    expect((await upcoming(0, 1e12))[0].title).toBe('Before')
+    s.change()
+    processes[0].line('garbage')
+    expect(reads).toHaveLength(0)
+    processes[0].line('changed')
+    expect((await reads[0] as { title: string }[])[0].title).toBe('After')
+    expect(s.helper.mock.calls.map(([args]) => args[0])).toEqual(['calendar-status', 'events', 'calendar-status', 'events'])
+    processes[0].exit(); processes[0].exit()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(processes).toHaveLength(2)
+    processes[0].line('changed')
+    expect(reads).toHaveLength(1)
+    watch.stop()
+    expect(processes[1].stop).toHaveBeenCalledOnce()
+    processes[1].exit(); processes[1].line('changed')
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(processes).toHaveLength(2)
+    expect(reads).toHaveLength(1)
+  })
+})
 
 describe('parseEvents', () => {
   it('orders attendees consistently across helper reads, including duplicate names', () => {
@@ -33,6 +76,25 @@ describe('parseEvents', () => {
     const row = (calendar: string) => ({ id: 'E9:2026-11-02T18:00:00Z', title: 'Standup', start: '2026-11-02T18:00:00Z', end: '2026-11-02T18:30:00Z', calendar })
     const ev = parseEvents([row('Dana'), row('Mine'), { ...row('Mine'), id: 'E10:2026-11-02T18:00:00Z' }])
     expect(ev.map((e) => e.id)).toEqual(['E9:2026-11-02T18:00:00Z', 'E10:2026-11-02T18:00:00Z'])
+  })
+  // A one-off event's id names its start, so it changes when the event moves; its item does not
+  it('knows a one-off event by its item on every calendar it is on, wherever it moved', () => {
+    const row = { id: 'A:2026-12-10T21:00:00Z', item: 'A', externalId: 'g1', title: 'Weekly sync', start: '2026-12-10T21:00:00Z', end: '2026-12-10T21:30:00Z', calendarId: 'work' }
+    const [event] = parseEvents([row, { ...row, id: 'B:2026-12-10T21:00:00Z', item: 'B', calendarId: 'personal' }])
+    expect(['A:2026-12-10T20:30:00Z', 'B:2026-12-10T20:30:00Z', 'B:2026-12-09T20:30:00Z', 'A|2026-12-10T20:30:00.000Z'].every(id => matchesEvent(event, id))).toBe(true)
+    expect(['AB:2026-12-10T20:30:00Z', 'A:2026-12-10', 'A:x', 'A', null].some(id => matchesEvent(event, id))).toBe(false)
+  })
+  it('says what the calendar has when a note\'s event is not found: identifiers and times, never titles', () => {
+    const row = (id: string, start: string, externalId?: string) => ({ id, ...(externalId ? { externalId, occurrence: start } : {}), title: 'Private title', start, end: start, notes: 'Private notes', attendees: [{ name: 'Private person', email: 'p@example.com' }] })
+    const around = parseEvents([row('CAL1:u1/RID=1:2026-12-11T20:30:00Z', '2026-12-11T21:15:00Z', 'u1'), row('CAL1:u2:2026-12-11T18:00:00Z', '2026-12-11T18:00:00Z', 'u2')])
+    const series = linkMissLine('CAL1:u1:2026-12-11T20:30:00Z', around, around)
+    expect(series).toContain('series=')
+    expect(series).toContain('"externalId":"u1"')
+    expect(series).not.toContain('u2')
+    const day = linkMissLine('CAL1:gone:2026-12-11T20:30:00Z', around, around)
+    expect(day).toContain('day=')
+    expect(day).toContain('u2')
+    expect(series + day).not.toMatch(/Private|example\.com/)
   })
   it('skips rows it cannot read', () => {
     expect(parseEvents([{ title: 'x' }, null, 'no'])).toEqual([])
@@ -69,6 +131,26 @@ describe('meetingLink', () => {
 })
 
 describe('upcoming', () => {
+  // #300: a helper started for every read, 4 to 8 times a minute, left macOS's power manager refusing every request
+  // after a day, so the displays would not wake. Reads within a minute share one helper answer.
+  it('reads the calendar through the helper at most once a minute, not on every read', async () => {
+    const calls: string[] = []
+    let at = 1_000_000
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => at)
+    try {
+      setCalendarSupported(true)
+      setHelper(async (args) => { calls.push(args[0]); return args[0] === 'calendar-status' ? { status: 'granted' } : [] })
+      for (let i = 0; i < 5; i++) await upcoming(0, 1e12)
+      expect(calls).toEqual(['calendar-status', 'events'])
+      at += 61_000
+      await upcoming(0, 1e12)
+      expect(calls).toEqual(['calendar-status', 'events', 'calendar-status', 'events'])
+      // asked for on purpose (Settings, after access changes): read at once
+      await refreshCalendarStatus({ fresh: true })
+      expect(calls.at(-1)).toBe('calendar-status')
+      expect(calls).toHaveLength(5)
+    } finally { now.mockRestore() }
+  })
   beforeEach(() => setHelper(async () => { throw new Error('no helper') }))
   afterEach(() => setCalendarSelection(() => ({})))
 
@@ -328,4 +410,22 @@ it('diagnoses hidden and visible copies independently while the agenda deduplica
       ['hidden-copy', 'eventkit', 'hidden-calendar'], ['visible-copy', 'eventkit', null],
     ])
   } finally { clock.mockRestore(); setCalendarSelection(() => ({})) }
+})
+
+it('opts the tray into all-day entries and no-link blocks without changing the detection read or hidden calendars', async () => {
+  const row = { start: '2026-12-11T00:00:00Z', end: '2026-12-12T00:00:00Z', calendarId: 'visible' }
+  const rows = [{ ...row, id: 'block' }, { ...row, id: 'holiday', allDay: true }, { ...row, id: 'hidden', calendarId: 'hidden' },
+    { ...row, id: 'call', url: 'https://meet.google.com/example', attendees: [{ name: 'Guest', email: 'guest@example.test' }] }]
+  const helper = vi.fn(async (args: string[]) => args[0] === 'calendar-status' ? { status: 'granted' } : rows)
+  const linked = vi.fn(async () => rows.map(row => ({ ...row, id: `link-${row.id}` })))
+  setCalendarSupported(true); setHelper(helper); setCalendarLinkSource({ status: () => 'granted', calendars: async () => [], events: linked }, { alongside: true })
+  setCalendarSelection(() => ({ hideEventsWithoutCallLink: true, hiddenCalendarIds: ['hidden'] }))
+  try {
+    const from = Date.parse(row.start), to = Date.parse(row.end)
+    expect((await upcoming(from, to, 'tray', undefined, { fullRange: true })).map(e => e.id)).toEqual(['link-block', 'link-holiday', 'link-call', 'block', 'holiday', 'call'])
+    expect(helper).toHaveBeenCalledWith(['events', row.start.replace('Z', '.000Z'), row.end.replace('Z', '.000Z'), '--full-range', '--include-all-day'])
+    expect(linked).toHaveBeenLastCalledWith(from, to, undefined, ['hidden'], true)
+    expect((await upcoming(from, to)).map(e => e.id)).toEqual(['link-call', 'call'])
+    expect(linked).toHaveBeenLastCalledWith(from, to, undefined, ['hidden'], false)
+  } finally { setCalendarLinkSource(null); setCalendarSelection(() => ({})) }
 })

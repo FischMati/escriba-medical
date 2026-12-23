@@ -13,6 +13,7 @@
 		1AA3D71F116C7347E47495B5 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1BCABAA9E1AE867214C3CCF6 /* PrivacyInfo.xcprivacy */; };
 		20E726B1DAEBD6F9161F8F68 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 528750F46462C5E3E2057562 /* SearchView.swift */; };
 		21A6BBB12FD272BB00671D9D /* RecordingAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 982C418ACE42BA6F3E29FE21 /* RecordingAssets.xcassets */; };
+		229F05EDC188AA7B085D3B70 /* AppShortcuts.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 063501A91EA687C5DE959DF2 /* AppShortcuts.xcstrings */; };
 		26C6EC88869BB325E82F5E44 /* YogurtOrbGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62EBB837EBF5A125D4865A89 /* YogurtOrbGeometry.swift */; };
 		29BA73A8822038B8E4BFBB08 /* WatchLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 196C39DCFF96B03C511BF437 /* WatchLink.swift */; };
 		2A76250D50D47E45E4DBDEF4 /* YogurtKit in Frameworks */ = {isa = PBXBuildFile; productRef = D5ACFC259CF4B86DFB72A60E /* YogurtKit */; };
@@ -128,6 +129,7 @@
 
 /* Begin PBXFileReference section */
 		010704AC098ACECAA9411660 /* RoomTranscriptBubble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomTranscriptBubble.swift; sourceTree = "<group>"; };
+		063501A91EA687C5DE959DF2 /* AppShortcuts.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = AppShortcuts.xcstrings; sourceTree = "<group>"; };
 		0BAA6124843653AAF42FDC22 /* SampleData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleData.swift; sourceTree = "<group>"; };
 		0F3D42554C4CEFC6B6511EB3 /* AskSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskSession.swift; sourceTree = "<group>"; };
 		10E3E3F6D2D47BF3FC24C113 /* WatchTransfer */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WatchTransfer; path = WatchTransfer; sourceTree = SOURCE_ROOT; };
@@ -303,6 +305,7 @@
 		524F2EC8D3152BEB270694BA /* Yogurt */ = {
 			isa = PBXGroup;
 			children = (
+				063501A91EA687C5DE959DF2 /* AppShortcuts.xcstrings */,
 				9E204A100FBF0B8A731ABA52 /* Assets.xcassets */,
 				BE6A96A86BC6960E5294A46B /* Format.swift */,
 				8267D7C896FBD13433688E40 /* Info.plist */,
@@ -545,6 +548,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				229F05EDC188AA7B085D3B70 /* AppShortcuts.xcstrings in Resources */,
 				9D4B6BE150682C3D970BE1E5 /* Assets.xcassets in Resources */,
 				68970BB3D06AA3C2DC83C1D2 /* InfoPlist.xcstrings in Resources */,
 				8EDC55B97E6BDC35592DBD8C /* LaunchGradient.storyboard in Resources */,
@@ -696,7 +700,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = so.yogurt.ios.recording;
+				PRODUCT_BUNDLE_IDENTIFIER = so.yogurt.ios.liveactivity;
 				PRODUCT_NAME = YogurtRecording;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -740,7 +744,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 20;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 2JNSQVN3N8;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -815,7 +819,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 20;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 2JNSQVN3N8;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -895,7 +899,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = so.yogurt.ios.recording;
+				PRODUCT_BUNDLE_IDENTIFIER = so.yogurt.ios.liveactivity;
 				PRODUCT_NAME = YogurtRecording;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;

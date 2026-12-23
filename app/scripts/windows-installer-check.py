@@ -74,6 +74,19 @@ def click_next(win) -> None:
     next(c for c in win.children() if c.class_name() == 'Button' and c.control_id() == 1).click()
 
 
+def advance(win, timeout: float = 180) -> None:
+    """Next, until the page changes: a click while the installer is between pages is sometimes lost, and the check then
+    waited out its whole timeout on a page that never came (CI, 12-09)"""
+    before, end = page_text(win), time.time() + timeout
+    while time.time() < end:
+        click_next(win)
+        until = time.time() + 20
+        while time.time() < until:
+            if (t := page_text(win)) and t != before:
+                return
+            time.sleep(0.5)
+
+
 def visible_edit(win):
     return next(c for c in win.descendants(class_name='Edit') if c.is_visible())
 
@@ -154,7 +167,7 @@ def click_through(label: str, app_dir: Path | None, models_dir: Path | None, exp
         visible_edit(win).set_edit_text(str(app_dir))
         time.sleep(0.5)
         screenshot(f'{label}-install-folder-changed', win)
-    click_next(win)
+    advance(win)
     time.sleep(1.5)
     text = page_text(win)
     if expect_models_page:
@@ -169,7 +182,7 @@ def click_through(label: str, app_dir: Path | None, models_dir: Path | None, exp
             field.set_edit_text(str(models_dir))
             time.sleep(0.5)
             screenshot(f'{label}-models-folder-changed', win)
-        click_next(win)
+        advance(win)
     else:
         check(f'{label}: no models page when models are already downloaded', 'AI models' not in text, text[:200])
     # installing, then the last page: Yogurt is not started from it here (the checks start it themselves)

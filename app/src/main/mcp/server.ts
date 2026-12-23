@@ -34,6 +34,8 @@ export type McpApp = {
   rename(id: string, title: string): boolean
   setAttendees(id: string, people: Person[]): boolean
   linkEvent(id: string, eventId: string, day?: number): Promise<boolean>
+  /** the note for a calendar event before it happens, made or the one there is; null when the event isn't on the calendar */
+  prepare(eventId: string, day?: number): Promise<string | null>
   unlinkEvent(id: string): boolean
   trash(id: string): 'trashed' | 'recording' | 'missing' | 'failed' | 'save-pending'
   restore(id: string): boolean
@@ -89,6 +91,8 @@ const readTools = (platform: string): Tool[] => [
     inputSchema: { type: 'object', properties: { id: idArg }, required: ['id'] } },
   { name: 'get_transcript', description: 'What was said in a meeting, line by line with who said it. format "text" (default): "[mm:ss] Name: words" lines. format "lines": JSON with start_ms, end_ms, speaker, is_me and text. "Them" is the other side of the call when the call app gave no name.',
     inputSchema: { type: 'object', properties: { id: idArg, format: { type: 'string', enum: ['text', 'lines'] } }, required: ['id'] } },
+  { name: 'live_transcript', description: 'What is being said in the meeting Yogurt is recording right now, so you can follow it and answer questions about it while it happens: the meeting (no id needed) and its lines so far. Pass since_ms (next_since_ms from the last call) to get only the lines said since. Lines come in a few seconds after they are said, and only when Yogurt transcribes live.',
+    inputSchema: { type: 'object', properties: { since_ms: { type: 'number', description: 'next_since_ms from the last call: only lines that end after it' } } } },
   { name: 'search', description: 'Finds words across every meeting (titles, transcripts, notes): meeting id, title, start and a snippet with the matched words in **bold**. Optional person keeps only meetings with them.',
     inputSchema: { type: 'object', properties: { query: { type: 'string' }, folder: inFolder, person, limit: { type: 'number', description: 'Most meetings to return (default 20, at most 100)' } }, required: ['query'] } },
   { name: 'ask', description: "Yogurt answers a question from the person's meetings itself, on this computer, with numbered sources ([1], [2]) naming the meeting and the moment. Optional folder or meeting_ids limit what it reads. Slower than search (it writes an answer); use it for questions that need meetings read and put together.",
@@ -220,6 +224,20 @@ export function createMcp(d: McpDeps): Mcp {
       if (a.format === 'lines') return JSON.stringify(lines.map((s) => ({ start_ms: s.startMs, end_ms: s.endMs, speaker: who(s.speaker, s.track), is_me: isMine(s), text: s.text })), null, 2)
       return lines.map((s) => `[${clock(s.startMs)}] ${who(s.speaker, s.track)}: ${s.text}`).join('\n') || 'Nothing was transcribed in this meeting.'
     },
+    async live_transcript(a) {
+      const m = d.app.recording()
+      if (!m) return 'Nothing is recording right now. get_transcript reads a meeting once it is recorded.'
+      const since = a.since_ms
+      if (since !== undefined && (typeof since !== 'number' || !Number.isFinite(since) || since < 0)) throw new Refusal('since_ms must be a number of milliseconds (next_since_ms from the last call).')
+      const all = d.store.segments(m.id)
+      const live = d.app.settings().transcriptionTiming === 'live'
+      return JSON.stringify({
+        meeting_id: m.id, title: m.title, start: iso(m.startedAt), transcribing_live: live,
+        ...(live ? {} : { note: "Yogurt transcribes this meeting after it ends (Settings, Recording & notes), so there are no lines yet. get_transcript reads it then." }),
+        lines: all.filter((x) => since === undefined || x.endMs > since).map((x) => ({ start_ms: x.startMs, end_ms: x.endMs, speaker: who(x.speaker, x.track), is_me: isMine(x), text: x.text })),
+        next_since_ms: Math.max(typeof since === 'number' ? since : 0, ...all.map((x) => x.endMs)),
+      }, null, 2)
+    },
     async search(a) {
       const q = text(a.query)
       if (!q) throw new Refusal('search needs a query.')
@@ -297,8 +315,8 @@ export function createMcp(d: McpDeps): Mcp {
           protocolVersion: VERSIONS.includes(String(asked)) ? asked : VERSIONS[0],
           capabilities: { tools: {} },
           serverInfo: { name: 'yogurt', title: 'Yogurt', version: d.version },
-          instructions: `Yogurt holds the person's meeting notes, transcripts and recordings on this ${mac ? 'Mac' : 'computer'}. Use list_meetings or search to find a meeting, then get_meeting, get_transcript or get_audio.`
-            + " With changes allowed in Yogurt's Settings, it can also file and edit meetings, take notes of a call, and bring in meetings from other notes apps (create_meeting).",
+          instructions: `Yogurt holds the person's meeting notes, transcripts and recordings on this ${mac ? 'Mac' : 'computer'}. Use list_meetings or search to find a meeting, then get_meeting, get_transcript or get_audio. During a meeting, live_transcript follows what is being said.`
+            + " With changes allowed in Yogurt's Settings, it can also file and edit meetings, take notes of a call, write a meeting's summary or the person's notes (set_summary, set_my_notes), and bring in meetings from other notes apps (create_meeting).",
         })
       }
       if (method === 'ping') return ok(msgId, {})

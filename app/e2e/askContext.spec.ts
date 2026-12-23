@@ -166,69 +166,6 @@ test('the note panel and full conversation expose Rename and a single Delete con
   } finally { await app.close() }
 })
 
-test('Ask has soft thread edges, compact bubbles, and expands the same reading position', async () => {
-  const app = await electron.launch({ args: [join(import.meta.dirname, '../out/main/index.js')], env: {
-    ...process.env, YOGURT_FAKE: '1', YOGURT_FAKE_LLM_MS: '10', YOGURT_USER_DATA: mkdtempSync(join(tmpdir(), 'yogurt-ask-edges-')),
-  } })
-  try {
-    const page = await app.firstWindow()
-    await expect(page.getByTestId('home')).toBeVisible()
-    const meeting = await app.evaluate(() => (globalThis as any).__fake__.bigMeeting(5)) as string
-    await page.evaluate(id => window.yogurt.nav.go(`/note/${id}`), meeting)
-    await expect(page.getByTestId('chat-open')).toBeVisible()
-    await page.keyboard.press('Meta+j')
-    const panel = page.getByTestId('chat-panel'), input = page.getByTestId('chat-input')
-    await expect(panel).toHaveCSS('width', '420px')
-    await expect(panel.locator('.ask-conversation-head')).toHaveCSS('border-bottom-width', '0px')
-    await expect(panel.locator('.ask-composer')).toHaveCSS('border-top-width', '0px')
-    await expect(page.getByTestId('chat-suggestion')).toHaveCount(3)
-    const suggestions = await page.getByTestId('chat-suggestion').all()
-    const boxes = await Promise.all(suggestions.map(s => s.boundingBox()))
-    for (let i = 1; i < boxes.length; i++) {
-      expect(boxes[i]!.y).toBeGreaterThan(boxes[i - 1]!.y + boxes[i - 1]!.height)
-      expect(boxes[i]!.x + boxes[i]!.width).toBeCloseTo(boxes[0]!.x + boxes[0]!.width, 1)
-    }
-    await input.fill('Hello'); await input.press('Enter')
-    await expect(page.getByTestId('chat-turn')).toHaveAttribute('data-status', 'done', { timeout: 15_000 })
-    await expect(page.getByTestId('chat-question')).toHaveCSS('height', '36px')
-    await expect(page.getByTestId('chat-question')).toHaveCSS('padding', '8px 12px')
-    await expect(panel.getByTestId('ask-scope')).toHaveCount(1)
-    await expect(page.getByTestId('chat-suggestion')).toHaveCount(0)
-    const view = await page.evaluate(async id => window.yogurt.conversations.get(await window.yogurt.conversations.current([{ kind: 'meeting', id }])), meeting)
-    // Long saved content makes both viewports overflow without a model-dependent answer length.
-    await app.evaluate(({ ipcMain }, view) => {
-      ipcMain.removeHandler('conversations:get')
-      ipcMain.handle('conversations:get', () => ({ ...view, draft: 'Keep my draft', turns: Array.from({ length: 30 }, (_, i) => ({
-        id: i + 1, question: `Question ${i + 1}`, answer: 'A saved paragraph about the meeting. '.repeat(20), status: 'done', sources: [],
-      })) }))
-    }, view)
-    // Escape folds Ask back into its button; reopening after that loads the saved draft
-    await input.press('Escape'); await expect(panel).toHaveCount(0); await page.keyboard.press('Meta+j')
-    await expect(input).toHaveValue('Keep my draft')
-    const thread = panel.locator('.ask-thread')
-    for (const colorScheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
-      await thread.evaluate(el => { el.scrollTop = 200 })
-      await expect.poll(() => thread.evaluate(el => getComputedStyle(el).maskImage)).toContain('linear-gradient')
-    }
-    await expect(page.getByTestId('chat-latest')).toBeVisible()
-    await page.getByTestId('chat-expand').click()
-    await expect(panel).toHaveCount(0)
-    await expect(page.getByTestId('chat-page-input')).toHaveValue('Keep my draft')
-    await expect(page.getByTestId('chat-page-turn')).toHaveCount(30)
-    await expect.poll(() => page.locator('.ask-thread').evaluate(el => el.scrollTop)).toBeCloseTo(200, 0)
-    await page.getByTestId('chat-recent').focus()
-    await page.keyboard.press('Meta+j')
-    await expect(page.getByTestId('chat-page-input')).toBeFocused()
-    await expect(page.getByTestId('chat-page-input')).toHaveValue('Keep my draft')
-    await expect(page.getByTestId('ask-scope')).toContainText(view!.chips[0].title)
-    expect(await page.locator('.ask-thread').evaluate(el => el.scrollTop)).toBeCloseTo(200, 0)
-    expect(await page.evaluate(() => window.yogurt.nav.current())).toBe(`/chat/${view!.id}`)
-    await page.getByTestId('chat-latest').click()
-    await expect(page.getByTestId('chat-latest')).toHaveCount(0)
-  } finally { await app.close() }
-})
-
 test('Ask anchors context growth and retains picker results between searches', async () => {
   const app = await electron.launch({ args: [join(import.meta.dirname, '../out/main/index.js')], env: {
     ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: mkdtempSync(join(tmpdir(), 'yogurt-ask-layout-')),

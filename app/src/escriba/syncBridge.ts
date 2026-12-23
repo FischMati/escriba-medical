@@ -1,11 +1,11 @@
 import { voiceLabel } from './voiceLabels'
-import { incomingTranscriptOpen } from '../shared/transcription'
+import { incomingTranscriptOpen } from './incoming'
 import { LONG_PAUSE_MS, splitTimeline } from './sessionTimeline'
 import { LiveSharing } from './liveSharing'
 import { SessionPlans } from './sessionPlans'
 import { ipcMain } from 'electron'
 import { speakerName } from '../main/speakerName'
-import type { Meeting, Store } from '../main/store'
+import type { Meeting, Store } from './medicalStore'
 import {
   loadEscribaBridge, signedSession, type EscribaNativeBridge, type LegacyMeetingExport, type LegacySegmentExport,
   type SyncEvent, type SyncStatusDto,
@@ -132,7 +132,7 @@ function reconcileOwn(store: Store, m: LegacyMeetingExport, existing: Meeting, b
   const { enhanced, edited } = store.notes(m.id)
   // Each session tells its own part. Stopped, as after a recording: a summary the app closes on is written at launch.
   const owed = !edited && !existing.summaryManual && (existing.state === 'stopped' || enhanced?.trim()) ? [m.id, child] : []
-  store.writeAtomically(() => {
+  store.atomically(() => {
     store.deleteSegments(idsToDelete)
     if (m.endedAt != null) store.updateMeeting(m.id, { endedAt: m.endedAt })
     // Not its people: they could be someone else's.
@@ -165,7 +165,7 @@ function reconcileReceived(store: Store, m: LegacyMeetingExport, existing: Meeti
   })
   const added = prefixMatches ? ordered.slice(current.length) : ordered
   if (!prefixMatches || added.length) {
-    store.writeAtomically(() => {
+    store.atomically(() => {
       if (!prefixMatches) store.deleteSegments(current.map(s => s.id))
       store.addSegments(added.map(s => localSegment(m.id, s)))
     })
@@ -518,7 +518,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps) {
     bridge.syncEditSpeakers(id, revision, JSON.stringify(changes))
     const next = signedSession(bridge, id)
     if (!next) throw new Error('Volvé a abrir la sesión para revisar las voces.')
-    deps.store.writeAtomically(() => {
+    deps.store.atomically(() => {
       for (const seq of keys) plans.reviewed(id, Number(seq))
       projectSpeakers(deps.store, next)
     })
@@ -529,7 +529,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps) {
   }
   const correctText = (id: string, revision: number, row: LegacySegmentExport & { localId: number }, text: string, offsets: number[]) => {
     editableSession(id)
-    deps.store.writeAtomically(() => {
+    deps.store.atomically(() => {
       const result = deps.store.db.prepare(
         'UPDATE segments SET text = ?, corrected = 1 WHERE meeting_id = ? AND id = ? AND hidden = 0 AND text = ? AND start_ms = ? AND end_ms = ?',
       ).run(text, id, row.localId, row.text, row.startMs, row.endMs)

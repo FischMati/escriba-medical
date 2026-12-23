@@ -15,7 +15,7 @@ import { deleteRecording } from '../../src/main/deleteRecording'
 import { deleteMeeting } from '../../src/main/deleteMeeting'
 import { wavOf } from '../../src/main/fakeCapture'
 import { helperFile } from '../../src/shared/platform'
-import { openStore, type Store } from '../../src/main/store'
+import { openStore, type Store } from '../../src/escriba/medicalStore'
 import { unpack } from '../../src/main/zip'
 
 const tone = (hz: number) => wavOf([Float32Array.from({ length: 16_000 }, (_, i) => Math.sin(i * 2 * Math.PI * hz / 16_000) * 0.2)])

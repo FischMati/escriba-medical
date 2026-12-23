@@ -1,11 +1,12 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { FolderGlyph } from '../src/renderer/src/components/FolderAppearance'
+import { FolderGlyph, FolderPill } from '../src/renderer/src/components/FolderAppearance'
 import type { FolderIconId } from '../src/shared/folderAppearance'
-import type { Folder, MeetingCard } from '../src/shared/types'
+import type { Folder, Meeting, MeetingCard } from '../src/shared/types'
 import { PastNotes } from '../src/renderer/src/screens/Home'
 import { FolderChip, FolderPicker } from '../src/renderer/src/components/FolderPicker'
+import { People } from '../src/renderer/src/components/People'
 
 const state = vi.hoisted(() => ({ all: [] as Folder[], mine: [] as Folder[] }))
 vi.mock('../src/renderer/src/folders', () => ({ useFolderRead: () => ({ folders: state.mine }), useFolders: (id?: string) => id ? state.mine : state.all, setMeetingsInFolder: vi.fn() }))
@@ -16,6 +17,21 @@ const suggested: Folder = { id: 'suggested', name: 'Customer research and planni
 const alpha: Folder = { ...suggested, id: 'alpha', name: 'Alpha' }
 beforeEach(() => { state.all = [alpha, suggested]; state.mine = [] })
 const chip = (row = false) => renderToStaticMarkup(createElement(FolderChip, { meetingId: 'meeting', onNew() {}, row, rowFolders: row ? state.mine : undefined, suggestion: { folder: suggested, dismiss() {} } }))
+
+it('keeps empty People and Folder values as named, keyboard-accessible picker buttons', () => {
+  const people = renderToStaticMarkup(createElement(People, { m: { id: 'meeting', attendees: [] } as unknown as Meeting }))
+  const folders = renderToStaticMarkup(createElement(FolderChip, { meetingId: 'meeting' }))
+  expect(folders).toMatch(/<svg[^>]*aria-hidden="true"[^>]*data-icon="Folder"/)
+  expect(folders).not.toContain('data-folder-color=')
+  for (const [html, label, popup] of [[people, 'Add attendees', 'dialog'], [folders, 'Add to folder', 'menu']]) {
+    expect(html.replace(/<[^>]*>/g, '')).toBe(label)
+    const buttons = html.match(/<button\b[^>]*>/g) ?? []
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]).toContain(`aria-haspopup="${popup}"`)
+    expect(buttons[0]).toContain('aria-expanded="false"')
+    expect(buttons[0]).not.toMatch(/disabled|tabindex="-1"/)
+  }
+})
 
 it('renders the folder name and real glyph, then dismiss and confirm inside the suggestion chip', () => {
   const html = chip()
@@ -29,7 +45,7 @@ it('renders the folder name and real glyph, then dismiss and confirm inside the 
   expect(html).toContain('class="note-folder-actions"')
   expect(html).toContain('class="note-chip note-folder-proposal ')
   expect(html).not.toContain('meeting-folder-pill')
-  expect(html.match(/width="15" height="15"/g)).toHaveLength(2)
+  expect(html.match(/width="14" height="14"/g)).toHaveLength(3)
 })
 
 it('shows the filed chip when another folder was chosen', () => {
@@ -39,13 +55,41 @@ it('shows the filed chip when another folder was chosen', () => {
   expect(html).toContain('>Alpha</span>')
 })
 
-it('uses the named folder’s appearance on a multi-folder picker button', () => {
-  state.mine = [{ ...alpha, icon: 'star', color: 'amber' }, suggested]
+it.each([1, 3, 6])('lists up to three folder pills in one picker button with accessible overflow (%i folders)', count => {
+  state.mine = [
+    { ...alpha, icon: 'star' as const, color: 'amber' as const },
+    suggested,
+    { ...alpha, id: 'third', name: 'Release planning', icon: 'flag' as const, color: 'teal' as const },
+    { ...alpha, id: 'fourth', name: 'Fourth' }, { ...alpha, id: 'fifth', name: 'Fifth' }, { ...alpha, id: 'sixth', name: 'Sixth' },
+  ].slice(0, count)
   const html = chip()
-  expect(html).toContain('>Alpha <bdi dir="ltr">+1</bdi></span>')
-  expect(html).toContain('aria-label="Alpha and 1 more"')
-  expect(html).toContain('data-folder-icon="star"')
-  expect(html).toContain('data-folder-color="amber"')
+  const names = state.mine.slice(0, 3).map(folder => folder.name).join(', ')
+  expect(html.replace(/<[^>]*>/g, '')).toBe(state.mine.slice(0, 3).map(folder => folder.name).join('') + (count > 3 ? ' +3' : ''))
+  expect(html.match(/class="meeting-folder-name"/g)).toHaveLength(Math.min(3, count))
+  expect([...html.matchAll(/class="meeting-folder-pill" data-folder-color="([^"]+)"/g)].map(match => match[1])).toEqual(['amber', 'violet', 'teal'].slice(0, count))
+  expect([...html.matchAll(/data-folder-icon="([^"]+)"/g)].map(match => match[1])).toEqual(['star', 'rocket', 'flag'].slice(0, count))
+  expect(html).not.toContain('class="meeting-folder-dot"')
+  expect(html.match(/<button\b/g)).toHaveLength(1)
+  expect(html).toContain('aria-haspopup="menu"')
+  expect(html).toContain(`aria-label="${names}${count > 3 ? ' and 3 more' : ''}"`)
+})
+
+it('shares folder labels without nesting buttons, and retains Home navigation and loading behavior', () => {
+  const folder = { ...alpha, name: 'Research and planning across the entire customer journey' }
+  const onClick = vi.fn()
+  const home = FolderPill({ folder, onClick, loading: false })
+  expect(home.type).toBe('button')
+  expect(home.props.onClick).toBe(onClick)
+  expect(home.props.title).toBe(folder.name)
+  expect(FolderPill({ folder, onClick, loading: true }).props.disabled).toBe(true)
+  expect(renderToStaticMarkup(home)).toContain('class="meeting-folder-dot"')
+  expect(renderToStaticMarkup(home)).not.toContain('data-folder-icon=')
+  const note = FolderPill({ folder, showIcon: true })
+  expect(note.type).toBe('span')
+  expect(note.props.title).toBe(folder.name)
+  expect(renderToStaticMarkup(note)).toContain(`>${folder.name}</span>`)
+  expect(renderToStaticMarkup(note)).toContain(`data-folder-icon="${folder.icon}"`)
+  expect(renderToStaticMarkup(note)).not.toContain('class="meeting-folder-dot"')
 })
 
 it('renders the row suggestion as a folder pill with three keyboard controls and smaller action icons', () => {
@@ -136,4 +180,13 @@ it('keeps a distinct drawing for each stored folder icon', () => {
     return html.match(/<svg[^>]*>(.*?)<\/svg>/)![1]
   })
   expect(new Set(glyphs).size).toBe(stored.length)
+})
+
+it('uses secondary ink only for the empty folder action, retaining the named folder color', () => {
+  const empty = renderToStaticMarkup(createElement(FolderChip, { meetingId: 'meeting' }))
+  expect(empty).toContain('data-empty="true"')
+  expect(chip()).not.toContain('data-empty="true"')
+  state.mine = [alpha]
+  expect(chip()).not.toContain('data-empty="true"')
+  expect(chip()).toContain('data-folder-color="violet"')
 })

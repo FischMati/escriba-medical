@@ -277,6 +277,8 @@ export class UtilityEngine implements Engine {
       return r
     })
   }
+  /** the loaded notes model runs on the processor alone: its replies take minutes (#272) */
+  onProcessor() { return this.onCard?.model === this.model && this.onCard.layers === 0 }
   async unload() { if (this.proc) await this.call({ type: 'unload' }).done }
   count(texts: string[], signal?: AbortSignal) { return this.call<number[]>({ type: 'count', texts }, undefined, signal).done }
   chat(req: ChatRequest, onToken: (text: string) => void, signal?: AbortSignal) {

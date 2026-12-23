@@ -3,6 +3,7 @@ import type { VoiceModelState } from '../../../shared/beta'
 import { t } from '../../../shared/i18n'
 import { notesPercent } from '../notesSetup'
 import { Check, CircleAlert, Clock } from './Icons'
+import { SettingsStatus } from './SettingsKit'
 
 export function VoiceModelStatus() {
   const [state, setState] = useState<VoiceModelState>({ phase: 'waiting' })
@@ -27,7 +28,7 @@ export function VoiceModelStatus() {
   const label = state.phase === 'waiting' ? t('Waiting to download')
     : state.phase === 'downloading' ? t('Downloading · {percent}', { percent: notesPercent(state.fraction) })
     : state.phase === 'ready' ? t('Ready') : t("Couldn't download")
-  return <div role="status" data-testid="voice-model-status" className="settings-description settings-backup-status voice-model-status tabular-nums">
+  return <SettingsStatus data-testid="voice-model-status" className="voice-model-status tabular-nums">
     {state.phase === 'downloading'
       ? <span className="notes-download-progress" role="progressbar" aria-label={t('The voice model is downloading ({percent}).', { percent: notesPercent(state.fraction) })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
         <span style={{ width: `${percent}%` }} />
@@ -40,5 +41,5 @@ export function VoiceModelStatus() {
       {retrying ? t('Retrying…') : t('Retry download')}
     </button>}
     {retryFailed && <p className="basis-full text-danger">{t("Yogurt couldn't restart the download.")}</p>}
-  </div>
+  </SettingsStatus>
 }

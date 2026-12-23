@@ -6,6 +6,8 @@ import Observation
 final class RecordingNavigation {
     static let shared = RecordingNavigation()
     private(set) var recordingID: String?
+    /// Shortcuts, the Action Button or the Record control had to open Yogurt to start recording
+    private(set) var recordAsked = false
 
     enum Destination: Equatable {
         case live
@@ -17,7 +19,15 @@ final class RecordingNavigation {
         recordingID = id
     }
 
+    /// Opens Record, which starts recording as its button does.
+    func record() { recordAsked = true }
+
     func destination(model: AppModel) async -> Destination? {
+        // also a recording one of them started out of sight: Yogurt shows it, as it does one started on screen
+        if recordAsked || (recordingID == nil && RecordingController.active != nil) {
+            recordAsked = false
+            return .live
+        }
         guard let id = recordingID else { return nil }
         if RecordingController.active?.id == id {
             recordingID = nil

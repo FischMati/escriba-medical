@@ -1,19 +1,20 @@
 import { segmentSpeaker, speakerName } from './speakerName'
 import type { CallSample } from './callNames/attribute'
 import type { TranscriptionState } from '../shared/transcription'
+import { isSpoken, type Spoken } from '../shared/spoken'
 import { eventIds, matchesEvent, type CalEvent } from './calendar'
 import { matchSearchPeople, uniqueSearchPeople } from '../shared/searchPeople'
-import { oneEdit, parseSearchQuery, searchWords, type SearchOptions } from '../shared/searchQuery'
+import { labelWords, oneEdit, parseSearchQuery, searchWords, shortTitleQuery, type SearchOptions } from '../shared/searchQuery'
 import { echoConfidence } from './asr/echo'
 import { backfillPeople, rememberPeople, resolvePeople, searchPeopleIndex } from './people'
-import { attendeeMembership, medicalCompanyDomain as companyDomain, isRoom, matchingOwnEmail, normalizedEmail, personEmail, sameAttendeeMembership } from '../shared/people'
+import { attendeeMembership, companyDomain, isRoom, matchingOwnEmail, mergeNamedPeople, normalizedEmail, personEmail, sameAttendeeMembership } from '../shared/people'
 import type { MeetingSearch, SearchResult } from '../shared/types'
 import type { FolderSuggestionRecord } from '../shared/folderSuggestion'
 import { unusedPreparedNote } from '../shared/agendaNote'
 import { speakerOrder } from '../shared/speakerColors'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import { genericTitle, sourceOf, type TitleSource } from './titles'
+import { sourceOf, type TitleSource } from './titles'
 import { libraryTables } from './library/store'
 import { DEFAULT_FOLDER_APPEARANCE, isFolderIcon, isFolderColor, type FolderAppearance } from '../shared/folderAppearance'
 import { mdToDoc, type PMNode } from '../shared/markdown'
@@ -50,6 +51,8 @@ export type Meeting = {
   summaryManual?: boolean
   transcriptionState?: TranscriptionState | null
   transcriptionAgain?: boolean
+  /** A confirmed language re-read, retained until its replacement succeeds or is cancelled. */
+  transcriptionSpoken?: Spoken | null
   /** when it was moved to the Trash; there it is out of every list, search and chat until restored */
   trashedAt?: number
 }
@@ -67,6 +70,7 @@ const toMeeting = (r: Row): Meeting => ({
   ...(r.summary_manual ? { summaryManual: true } : {}),
   ...(r.transcription_state ? { transcriptionState: r.transcription_state as TranscriptionState } : {}),
   ...(r.transcription_again ? { transcriptionAgain: true } : {}),
+  ...(isSpoken(r.transcription_spoken) ? { transcriptionSpoken: r.transcription_spoken } : {}),
   ...(r.transcription_deferred ? { transcriptionDeferred: true } : {}),
   ...(r.transcription_pending ? { transcriptionPending: true } : {}),
   id: String(r.id), title: String(r.title), startedAt: Number(r.started_at), endedAt: r.ended_at == null ? null : Number(r.ended_at),
@@ -236,18 +240,20 @@ function companionTables(db: DatabaseSync) {
 }
 
 /** Meetings, transcripts and notes in one SQLite file, with full-text search. */
-export type DbFactory = (file: string) => DatabaseSync
 export class Store {
   /** public only so tests can poke at tables */
   readonly db: DatabaseSync
-  /** Opened for the first time by a version that tells a corrected line apart: the ones from before, only the vault knows. */
-  readonly correctionsUnmarked: boolean
-  constructor(file: string, openDb?: DbFactory) {
-    this.db = openDb ? openDb(file) : new DatabaseSync(file)
+  constructor(file: string, o: { readOnly?: boolean; /** Medical: the vault's encrypted database */ open?: (file: string) => DatabaseSync } = {}) {
+    this.db = o.open ? o.open(file) : o.readOnly ? new DatabaseSync(file, { readOnly: true }) : new DatabaseSync(file)
+    // a second connection that only reads (search's thread): the app's own connection set the tables up
+    if (o.readOnly) return
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS own_emails (email TEXT PRIMARY KEY);
+      -- Kept after meeting deletion so its owner can still stop sharing. Credentials are sealed by safeStorage.
+      CREATE TABLE IF NOT EXISTS meeting_shares (id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL, payload TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS meeting_shares_meeting ON meeting_shares(meeting_id);
       CREATE TABLE IF NOT EXISTS meetings (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER, event_id TEXT, app TEXT,
         attendees TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL, language TEXT);
@@ -309,6 +315,7 @@ export class Store {
     if (!meetingCols.includes('event_started_at')) this.db.exec('ALTER TABLE meetings ADD COLUMN event_started_at INTEGER')
     if (!meetingCols.includes('transcription_state')) this.db.exec('ALTER TABLE meetings ADD COLUMN transcription_state TEXT')
     if (!meetingCols.includes('transcription_was_pending')) this.db.exec('ALTER TABLE meetings ADD COLUMN transcription_was_pending INTEGER NOT NULL DEFAULT 0')
+    if (!meetingCols.includes('transcription_spoken')) this.db.exec('ALTER TABLE meetings ADD COLUMN transcription_spoken TEXT')
     if (!meetingCols.includes('transcription_again')) this.db.exec('ALTER TABLE meetings ADD COLUMN transcription_again INTEGER NOT NULL DEFAULT 0')
     this.db.exec('CREATE TABLE IF NOT EXISTS recording_speakers (meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, samples TEXT NOT NULL)')
     this.db.exec('CREATE TABLE IF NOT EXISTS transcription_drafts (meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, payload TEXT NOT NULL)')
@@ -344,9 +351,6 @@ export class Store {
         this.db.exec('COMMIT')
       } catch (e) { this.db.exec('ROLLBACK'); throw e }
     }
-    this.correctionsUnmarked = !segmentCols.includes('corrected')
-    if (this.correctionsUnmarked) this.db.exec('ALTER TABLE segments ADD COLUMN corrected INTEGER NOT NULL DEFAULT 0')
-    if (!segmentCols.includes('after_gap')) this.db.exec('ALTER TABLE segments ADD COLUMN after_gap INTEGER NOT NULL DEFAULT 0')
     // hidden lines are never in the search index, so their deletes and updates must not touch it (an FTS 'delete' of a row
     // that was never indexed corrupts the index). Made fresh on every open: a database from before keeps its old triggers otherwise.
     this.db.exec(`DROP TRIGGER IF EXISTS segments_au; DROP TRIGGER IF EXISTS segments_ad;
@@ -359,11 +363,6 @@ export class Store {
     companionTables(this.db)
     // chat across meetings: its chunks, vectors and saved conversations (library/store.ts)
     libraryTables(this.db)
-    // «Ask» reads a meeting again when its counts change, and a corrected line can keep them all (50 mg, 25 mg)
-    this.db.exec(`CREATE TRIGGER IF NOT EXISTS library_segments_au AFTER UPDATE OF text, speaker ON segments BEGIN
-        UPDATE library_sources SET signature = '' WHERE meeting_id = old.meeting_id; END;
-      CREATE TRIGGER IF NOT EXISTS library_segments_ad AFTER DELETE ON segments BEGIN
-        UPDATE library_sources SET signature = '' WHERE meeting_id = old.meeting_id; END;`)
     // voices told apart by letter (Speaker A, B) are gone: a database from then loses the letters, so those lines say Them
     if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'speakers'").get()) {
       this.db.exec("UPDATE segments SET speaker = NULL WHERE track = 'them'; DROP TABLE speakers")
@@ -377,6 +376,30 @@ export class Store {
         AND NOT EXISTS (SELECT 1 FROM segments s WHERE s.meeting_id = meetings.id)`)
       this.db.exec('PRAGMA user_version = 2')
     }
+    // A note saved with one person twice (a call's name beside the invite's bare address) is one row again; cheap, so every open.
+    try {
+      this.writeAtomically(() => {
+        for (const r of this.db.prepare("SELECT * FROM meetings WHERE attendees LIKE '%@%'").all() as Row[]) {
+          if (!(JSON.parse(String(r.attendees)) as Person[]).some(p => !p.email?.trim())) continue
+          const m = this.readMeeting(r), merged = this.mergeNames(m.id, m.attendees, m.ownEmail ?? null)
+          if (merged !== m.attendees) { rememberPeople(this.db, merged); this.replaceAttendees(m.id, attendeeMembership(m.attendees), merged) }
+        }
+      })
+    } catch (e) { console.warn('could not merge people listed twice', e) }
+  }
+  /** Name-only people folded into the invitee each one is (mergeNamedPeople), by the names shown; never the owner's address or a name the person set. */
+  private mergeNames(id: string, people: Person[], ownEmail?: string | null): Person[] {
+    if (!people.some(p => !p.email?.trim()) || !people.some(p => p.email?.trim())) return people
+    const own = personEmail((ownEmail === undefined ? this.meeting(id)?.ownEmail : ownEmail) ?? '')
+    const merged = mergeNamedPeople(resolvePeople(this.db, people), p => personEmail(p.email!) === own || this.hasPersonDisplayName(p.email!))
+    return merged.length < people.length ? merged : people
+  }
+  /** A new list for the same people: the notes' baseline and a dismissed notice follow it. */
+  private replaceAttendees(id: string, previous: string, people: Person[]) {
+    const next = attendeeMembership(people)
+    this.db.prepare('UPDATE meetings SET attendees = ?, dismissed_attendees = CASE WHEN dismissed_attendees = ? THEN ? END WHERE id = ?')
+      .run(JSON.stringify(people), previous, next, id)
+    if (sameAttendeeMembership(this.writtenWith(id), previous)) this.setWrittenWith(id, next)
   }
   private readMeeting(r: Row): Meeting {
     const { ownEmail: savedOwnEmail, ...m } = toMeeting(r)
@@ -403,10 +426,7 @@ export class Store {
         const previous = attendeeMembership(people)
         if (email && people.some((p, i) => i !== index && p.email && personEmail(p.email) === email)) people.splice(index, 1)
         else people[index] = known ? resolvePeople(this.db, [{ name: '', email }])[0] : { name, email }
-        const renamed = attendeeMembership(people)
-        this.db.prepare('UPDATE meetings SET attendees = ?, dismissed_attendees = CASE WHEN dismissed_attendees = ? THEN ? END WHERE id = ?')
-          .run(JSON.stringify(people), previous, renamed, id)
-        if (sameAttendeeMembership(this.writtenWith(id), previous)) this.setWrittenWith(id, renamed)
+        this.replaceAttendees(id, previous, people)
       }
       this.db.prepare('UPDATE meetings SET keep_attendees = 1 WHERE id = ?').run(id)
       return true
@@ -424,7 +444,7 @@ export class Store {
   }
   close() { this.db.close() }
 
-  writeAtomically<T>(write: () => T): T {
+  private writeAtomically<T>(write: () => T): T {
     this.db.exec('SAVEPOINT meeting_write')
     try {
       const result = write()
@@ -441,10 +461,7 @@ export class Store {
       const language = m.language ?? null
       const ownEmail = m.eventId ? normalizedEmail(m.ownEmail) : null
       this.rememberOwnEmail(ownEmail)
-      // Capture the source once. Later calendar refreshes only change eventTitle.
-      let titleSource = m.titleSource ?? sourceOf(m.title, m.eventId)
-      if (m.eventId && titleSource === 'generic' && m.eventTitle?.trim() && m.title === m.eventTitle) titleSource = 'calendar'
-      if (m.state === 'prepared' && titleSource === 'calendar' && m.eventTitle === '' && genericTitle(m.title)) titleSource = 'generic'
+      const titleSource = m.titleSource ?? sourceOf(m.title, m.eventId)
       this.db.prepare('INSERT INTO meetings (id, title, started_at, ended_at, event_id, app, attendees, state, language, title_source, duration_ms, event_started_at, event_ended_at, event_title, event_calendar_name, event_calendar_source, source, source_id, transcription_pending, transcription_deferred, own_email, keep_attendees, summary_manual, transcription_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(id, m.title, m.startedAt, m.endedAt, m.eventId, m.app, JSON.stringify(m.attendees), m.state, language, titleSource, m.durationMs ?? null, m.eventStartedAt ?? null, m.eventEndedAt ?? null, m.eventTitle ?? null, m.eventCalendarName ?? null, m.eventCalendarSource ?? null, m.source ?? null, m.sourceId ?? null, Number(!!m.transcriptionPending), Number(!!m.transcriptionDeferred), ownEmail, Number(!!m.keepAttendees), Number(!!m.summaryManual), m.transcriptionState ?? null)
       rememberPeople(this.db, m.attendees)
@@ -454,9 +471,10 @@ export class Store {
     })
   }
   updateMeeting(id: string, patch: Partial<Omit<Meeting, 'id'>>) {
+    if (patch.attendees) patch = { ...patch, attendees: this.mergeNames(id, patch.attendees, patch.ownEmail) }
     if (patch.ownEmail) this.rememberOwnEmail(patch.ownEmail)
     if (patch.attendees) rememberPeople(this.db, patch.attendees)
-    const col: Record<string, string> = { title: 'title', startedAt: 'started_at', endedAt: 'ended_at', eventId: 'event_id', eventStartedAt: 'event_started_at', eventEndedAt: 'event_ended_at', eventTitle: 'event_title', eventCalendarName: 'event_calendar_name', eventCalendarSource: 'event_calendar_source', ownEmail: 'own_email', app: 'app', attendees: 'attendees', keepAttendees: 'keep_attendees', state: 'state', language: 'language', titleSource: 'title_source', durationMs: 'duration_ms', transcriptionPending: 'transcription_pending', transcriptionDeferred: 'transcription_deferred', summaryManual: 'summary_manual', transcriptionState: 'transcription_state', transcriptionAgain: 'transcription_again', sourceId: 'source_id', source: 'source' }
+    const col: Record<string, string> = { title: 'title', startedAt: 'started_at', endedAt: 'ended_at', eventId: 'event_id', eventStartedAt: 'event_started_at', eventEndedAt: 'event_ended_at', eventTitle: 'event_title', eventCalendarName: 'event_calendar_name', eventCalendarSource: 'event_calendar_source', ownEmail: 'own_email', app: 'app', attendees: 'attendees', keepAttendees: 'keep_attendees', state: 'state', language: 'language', titleSource: 'title_source', durationMs: 'duration_ms', transcriptionPending: 'transcription_pending', transcriptionDeferred: 'transcription_deferred', summaryManual: 'summary_manual', transcriptionState: 'transcription_state', transcriptionAgain: 'transcription_again', transcriptionSpoken: 'transcription_spoken', sourceId: 'source_id' }
     const keys = Object.keys(patch).filter((k) => k in col && (patch as Row)[k] !== undefined)
     if (!keys.length) return
     const vals = keys.map(k => {
@@ -471,8 +489,6 @@ export class Store {
       vals.push(attendeeMembership(patch.attendees))
     }
     this.db.prepare(`UPDATE meetings SET ${assignments.join(', ')} WHERE id = ?`).run(...vals, id)
-    // everything was read, and its audio may go: no later reading may take these lines out (deferAsrCleanup)
-    if (patch.transcriptionPending === false) this.db.prepare('UPDATE segments SET after_gap = 0 WHERE meeting_id = ? AND after_gap = 1').run(id)
   }
   /** Refresh every note still linked to this occurrence, including alternate calendar IDs. */
   rememberEvent(event: CalEvent): Meeting[] {
@@ -548,6 +564,10 @@ export class Store {
     const r = this.db.prepare('SELECT * FROM meetings WHERE source = ? AND source_id = ? LIMIT 1').get(source, sourceId) as Row | undefined
     return r ? this.readMeeting(r) : undefined
   }
+  /** the events of notes that were between these times when the calendar was last read */
+  linkedEventsBetween(from: number, to: number): string[] {
+    return (this.db.prepare('SELECT event_id FROM meetings WHERE event_id IS NOT NULL AND trashed_at IS NULL AND event_started_at >= ? AND event_started_at < ?').all(from, to) as Row[]).map(r => String(r.event_id))
+  }
   /** EventKit ids include the occurrence date, so recurring meetings keep separate notes. */
   meetingForEvent(eventId: string): Meeting | undefined {
     const r = this.db.prepare('SELECT * FROM meetings WHERE event_id = ? AND trashed_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1').get(eventId) as Row | undefined
@@ -578,7 +598,7 @@ export class Store {
     this.db.exec('BEGIN')
     try {
       this.clearTranscriptionDraft(id)
-      this.db.prepare("UPDATE meetings SET transcription_pending=transcription_was_pending,transcription_state=CASE WHEN transcription_was_pending=1 THEN 'stopped' ELSE 'done' END,transcription_again=0,transcription_was_pending=0 WHERE id=?").run(id)
+      this.db.prepare("UPDATE meetings SET transcription_pending=transcription_was_pending,transcription_state=CASE WHEN transcription_was_pending=1 THEN 'stopped' ELSE 'done' END,transcription_again=0,transcription_was_pending=0,transcription_spoken=NULL WHERE id=?").run(id)
       this.db.exec('COMMIT')
     } catch(error) {this.db.exec('ROLLBACK');throw error}
   }
@@ -591,7 +611,7 @@ export class Store {
       // A damaged speaker timeline in a backup must not prevent transcription of its audio.
       try {
         const samples = JSON.parse(String(row.samples))
-        return Array.isArray(samples) ? samples.filter(s => s && Number.isFinite(s.ms) && names(s.speaking) && names(s.participants) && (s.me == null || typeof s.me === 'string')) : []
+        return Array.isArray(samples) ? samples.filter(s => s && Number.isFinite(s.ms) && names(s.speaking) && names(s.participants) && (s.me == null || typeof s.me === 'string') && (s.unmuted == null || names(s.unmuted))) : []
       } catch { return [] }
     })
   }
@@ -603,34 +623,34 @@ export class Store {
     this.db.prepare('INSERT INTO transcription_drafts (meeting_id,payload) VALUES (?,?)').run(id,JSON.stringify(segments.map(draftLine)))
   }
   clearTranscriptionDraft(id: string) { this.db.prepare('DELETE FROM transcription_drafts WHERE meeting_id = ?').run(id) }
-  /** The lines from before the recording's sound, which starts at fromMs, stay: it has nothing to replace them with. */
-  commitTranscriptionDraft(id: string, fromMs = 0) {
+  commitTranscriptionDraft(id: string) {
     const segments = this.transcriptionDraft(id)
     this.db.exec('BEGIN')
     try {
-      this.db.prepare('DELETE FROM segments WHERE meeting_id = ? AND start_ms + end_ms >= ?').run(id, 2 * fromMs)
+      this.db.prepare('DELETE FROM segments WHERE meeting_id = ?').run(id)
       const insert = this.db.prepare('INSERT INTO segments (meeting_id,track,start_ms,end_ms,text,speaker,hidden,echo_confident) VALUES (?,?,?,?,?,?,?,?)')
       for (const s of segments) {
         const result=insert.run(id,s.track,s.startMs,s.endMs,s.text,s.speaker,s.hidden?1:0,s.echoConfident?1:0)
         if(s.hidden)this.db.prepare("INSERT INTO segments_fts(segments_fts,rowid,text) VALUES ('delete',?,?)").run(result.lastInsertRowid,s.text)
       }
       this.clearTranscriptionDraft(id)
-      this.updateMeeting(id,{transcriptionAgain:false,transcriptionPending:false,transcriptionDeferred:false,transcriptionState:'done'})
+      // A replacement can keep the same line count, text length and timestamps.
+      this.db.prepare("UPDATE library_sources SET signature='' WHERE meeting_id=?").run(id)
+      this.updateMeeting(id,{transcriptionAgain:false,transcriptionPending:false,transcriptionDeferred:false,transcriptionState:'done',transcriptionSpoken:null})
       this.db.exec('COMMIT')
     } catch(error) { this.db.exec('ROLLBACK'); throw error }
   }
   addSegments(segs: Omit<Segment, 'id'>[]) {
-    const ids: number[] = []
     const ins = this.db.prepare('INSERT INTO segments (meeting_id, track, start_ms, end_ms, text, speaker, hidden, echo_confident) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    this.writeAtomically(() => {
+    this.db.exec('BEGIN')
+    try {
       for (const s of segs) {
         const r = ins.run(s.meetingId, s.track, s.startMs, s.endMs, s.text, segmentSpeaker(s.speaker), s.hidden ? 1 : 0, s.hidden && s.echoConfident ? 1 : 0)
-        ids.push(Number(r.lastInsertRowid))
         // a hidden line is not for search
         if (s.hidden) this.db.prepare("INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', ?, ?)").run(r.lastInsertRowid, s.text)
       }
-    })
-    return ids
+      this.db.exec('COMMIT')
+    } catch (e) { this.db.exec('ROLLBACK'); throw e }
   }
   /** the meeting's lines in order; hidden echo lines left out unless asked for */
   /** last: only the latest lines (the recorder's hover reads a recent tail, however long the meeting runs) */
@@ -683,42 +703,31 @@ export class Store {
     } catch (e) { this.db.exec('ROLLBACK'); throw e }
   }
 
-  /** The person corrected words of this transcript, or told two voices apart within a line: reading the recording again would lose that. */
-  hasCorrections(id: string): boolean {
-    return !!this.db.prepare("SELECT 1 FROM segments WHERE meeting_id = ? AND (corrected = 1 OR speaker LIKE '% / %')").get(id)
-  }
-
   /** The language of the most recent meeting that has one (Apple's speech starts out listening in it) */
   lastLanguage(): string | null {
     const r = this.db.prepare('SELECT language FROM meetings WHERE language IS NOT NULL ORDER BY started_at DESC LIMIT 1').get() as Row | undefined
     return r?.language == null ? null : String(r.language)
   }
 
-  /** Lines saved after audio that got none: they are not where the next reading goes on from, so it takes them out first. */
-  deferAsrCleanup(ids: number[]) {
-    const mark = this.db.prepare('UPDATE segments SET after_gap = 1 WHERE id = ?')
-    this.writeAtomically(() => { for (const id of ids) mark.run(id) })
-  }
-  retryAsrCleanup(meetingId: string) {
-    const rows = this.db.prepare('SELECT id FROM segments WHERE meeting_id = ? AND after_gap = 1').all(meetingId)
-    if (rows.length) this.deleteSegments(rows.map(row => Number(row.id)))
-  }
-
   /** Lines found to be echoes once the meeting is over (the mic's copy of the other side): gone, from search too (the fts trigger) */
   deleteSegments(ids: number[]) {
     if (!ids.length) return
     const del = this.db.prepare('DELETE FROM segments WHERE id = ?')
-    this.writeAtomically(() => {
+    this.db.exec('BEGIN')
+    try {
       for (const id of ids) del.run(id)
-    })
+      this.db.exec('COMMIT')
+    } catch (e) { this.db.exec('ROLLBACK'); throw e }
   }
 
   /** Who said each line, for the lines given (names from the call, settled after the meeting). */
   setSegmentSpeakers(list: Array<{ id: number; speaker: string | null }>) {
     const up = this.db.prepare('UPDATE segments SET speaker = ? WHERE id = ?')
-    this.writeAtomically(() => {
+    this.db.exec('BEGIN')
+    try {
       for (const s of list) up.run(segmentSpeaker(s.speaker), s.id)
-    })
+      this.db.exec('COMMIT')
+    } catch (e) { this.db.exec('ROLLBACK'); throw e }
   }
 
   /** edited: the person changed the enhanced notes since they were written */
@@ -750,16 +759,20 @@ export class Store {
     this.db.prepare('UPDATE meetings SET dismissed_attendees = ? WHERE id = ?').run(people, meetingId)
   }
 
-  /** Resume managed jobs; legacy partial recordings wait for an explicit Continue. */
+  languageRereads(): Meeting[] {
+    return (this.db.prepare("SELECT * FROM meetings WHERE transcription_spoken IS NOT NULL AND transcription_again=0 AND state IN ('stopped','done') AND trashed_at IS NULL").all() as Row[]).map(r => this.readMeeting(r)).filter(m => !!m.transcriptionSpoken)
+  }
+  /** Resume managed jobs. A live transcript cut short (lines, no job) is not one: launch queues it if it is recent
+   * (markInterrupted), and one still being finished is the live transcriber's own. */
   untranscribedMeetings(): Meeting[] {
     return (this.db.prepare(`SELECT * FROM meetings m WHERE state IN ('stopped', 'done') AND trashed_at IS NULL AND transcription_pending = 1
       AND (transcription_state IS NULL OR transcription_state NOT IN ('manual','stopped','error','preparing')) AND (transcription_state IS NOT NULL OR transcription_deferred=1 OR source='audio-file' OR NOT EXISTS (SELECT 1 FROM segments s WHERE s.meeting_id=m.id)) ORDER BY started_at`).all() as Row[]).map(r => this.readMeeting(r))
   }
 
-  /** Stopped meetings whose notes a quit or crash came before: none, or still those from before it was resumed */
+  /** Stopped meetings with no enhanced notes: a quit or crash came before they were written */
   unenhancedMeetings(): Meeting[] {
     return (this.db.prepare(`SELECT * FROM meetings m WHERE state = 'stopped' AND trashed_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.meeting_id = m.id AND n.enhanced IS NOT NULL AND n.edited = 1) ORDER BY started_at`).all() as Row[]).map(r => this.readMeeting(r))
+      AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.meeting_id = m.id AND n.enhanced IS NOT NULL) ORDER BY started_at`).all() as Row[]).map(r => this.readMeeting(r))
   }
 
   /** Past meetings for the home screen, newest first, a page at a time: before is the last card of the page before */
@@ -814,7 +827,9 @@ export class Store {
     const { meetingCounts, resolve } = searchPeopleIndex(this.db)
     const parsedPeople = options.field ? { text: q, matches: [] } : matchSearchPeople(q, [...meetingCounts.keys()], options.people, options)
     const people = [...(options.people ?? []), ...parsedPeople.matches.map(m => m.person)].map(resolve)
-    const parsed = options.field ? { words: searchWords(q), date: undefined } : parseSearchQuery(parsedPeople.text, options)
+    const shortTitle = options.field === 'title' && shortTitleQuery(q)
+    const parsed = shortTitle ? { words: [q.trim().toLocaleLowerCase(options.language)], date: undefined }
+      : options.field ? { words: searchWords(q), date: undefined } : parseSearchQuery(parsedPeople.text, options)
     const { words } = parsed
     const date = options.date && parsed.date
       ? { start: Math.max(options.date.start, parsed.date.start), end: Math.min(options.date.end, parsed.date.end) }
@@ -844,12 +859,12 @@ export class Store {
       const guests = (JSON.parse(String(row.attendees)) as Person[]).filter(p => !isRoom(p)).map(resolve)
       const withPeople = people.every(p => guests.includes(p))
       if (!withPeople || options.companies?.length && !guests.some(p => options.companies!.includes(companyDomain(p)))) continue
-      const title = tokens(String(row.title))
+      const title = shortTitle ? labelWords(String(row.title), options.language) : tokens(String(row.title))
       const attendees = tokens(guests.map(p => `${p.name} ${p.email ?? ''}`).join(' '))
       const folders = tokens(String(row.folders ?? ''))
       const scores = words.map((w, i) => {
         const prefix = i === words.length - 1
-        const titleScore = score(title, w, prefix, 40)
+        const titleScore = shortTitle ? (title.some(word => word.startsWith(w)) ? 40 : 0) : score(title, w, prefix, 40)
         if (options.field) return options.field === 'title' ? titleScore : 0
         return Math.max(titleScore, score(attendees, w, prefix, 30), score(folders, w, prefix, 30, false))
       })
@@ -1017,8 +1032,10 @@ export class Store {
 
   /** After a crash or quit mid-recording: those meetings are stopped, not still recording. */
   markInterrupted(now = Date.now()): number {
-    // A transcript cut off by the quit or crash (no job of its own) is queued like any other if the meeting started in
-    // the last week; an older one is stopped, for the person to continue by hand (Yogurt 4b820a20).
+    // a transcript cut off by the quit or crash (no job of its own) is queued like any other if the meeting started in the
+    // last week, so its summary waits for the whole of it and the note says Transcribing… from launch. An older
+    // cut-off live transcript (lines, no job) is stopped instead, for the person to continue by hand.
+    // Either way it then keeps that state; one the person stopped stays stopped.
     this.db.prepare("UPDATE meetings SET transcription_state = 'queued' WHERE transcription_pending = 1 AND transcription_state IS NULL AND started_at >= ?").run(now - RESUME_WITHIN_MS)
     this.db.prepare(`UPDATE meetings SET transcription_state = 'stopped' WHERE transcription_pending = 1 AND transcription_state IS NULL AND transcription_deferred = 0
       AND source IS NOT 'audio-file' AND EXISTS (SELECT 1 FROM segments s WHERE s.meeting_id = meetings.id)`).run()
@@ -1029,4 +1046,4 @@ export class Store {
 /** how recent a meeting must be for launch to finish its cut-off transcript on its own (markInterrupted) */
 const RESUME_WITHIN_MS = 7 * 86_400_000
 
-export function openStore(file: string, openDb?: DbFactory): Store { return new Store(file, openDb) }
+export function openStore(file: string): Store { return new Store(file) }

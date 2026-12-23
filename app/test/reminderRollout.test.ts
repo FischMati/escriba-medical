@@ -44,10 +44,10 @@ it('marks only a profile with neither settings nor a notes database, before othe
   const file = join(directory(), 'settings.json')
   expect(existsSync(file)).toBe(false)
   beginReminderOnboarding(file)
-  expect(loadSettings(file)).toEqual({ reminderOnboarding: 'pending' })
+  expect(loadSettings(file)).toEqual({ reminderOnboarding: 'pending', tellSpeakersApart: true })
   updateSettings(file, { introSeen: true })
   beginReminderOnboarding(file)
-  expect(loadSettings(file)).toEqual({ reminderOnboarding: 'pending', introSeen: true })
+  expect(loadSettings(file)).toEqual({ reminderOnboarding: 'pending', tellSpeakersApart: true, introSeen: true })
 })
 
 it.each(['empty', 'malformed', 'notes'] as const)('does not mistake an existing %s profile for a fresh install', existing => {
@@ -63,7 +63,7 @@ it('enrolls a fresh install after notification consent with a connected calendar
   const f = fixture()
   await f.plan(); await f.grant(); await f.done()
   expect(f.mode()).toBe('before-calendar')
-  expect(loadSettings(f.file)).toEqual({ welcomed: true, meetingReminders: 'before-calendar' })
+  expect(loadSettings(f.file)).toEqual({ welcomed: true, meetingReminders: 'before-calendar', tellSpeakersApart: true })
   expect(f.changed).toHaveBeenCalledExactlyOnceWith(true)
   f.reopen(); await f.plan(); await f.done()
   expect(f.mode()).toBe('before-calendar')
@@ -185,7 +185,7 @@ it.each(['permission', 'calendar'])('finishes safely on-call if the %s check fai
   else f.calendarConnected.mockRejectedValueOnce(Error('fixture calendar failure'))
   await f.done()
   expect(f.mode()).toBe('on-call')
-  expect(loadSettings(f.file)).toEqual({ welcomed: true })
+  expect(loadSettings(f.file)).toEqual({ welcomed: true, tellSpeakersApart: true })
 })
 
 

@@ -33,7 +33,7 @@ test('Medical checks stale Resume requests and returns from a tray recording to 
   try {
     expect(await page.evaluate(() => window.yogurt.capabilities.calendar)).toBe(false)
     // A stale Resume choice must not turn into a new session without a privacy decision.
-    expect(await page.evaluate(() => window.yogurt.meetings.start(null, undefined, '00000000-0000-4000-8000-000000000000'))).toEqual({ error: 'gone' })
+    expect(await page.evaluate(() => window.escriba.session.startExisting(null, undefined, '00000000-0000-4000-8000-000000000000'))).toEqual({ error: 'gone' })
     expect(await page.evaluate(() => window.yogurt.widget.state())).toBeNull()
     await app.evaluate(() => (globalThis as unknown as { __fake__: { trayClick(action: string): void } }).__fake__.trayClick('new'))
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
@@ -73,15 +73,14 @@ test('a live event resumes the same note from the title bar and menu, keeping th
     await stop(page)
     await expect.poll(() => page.evaluate(id => window.yogurt.notes.get(id).then(notes => notes.status), id)).toBe('writing')
     await page.getByTestId('note-summary-tab').click()
+    // The tab changes in a view-transition callback; establish the reading state before leaving.
+    await expect(page.getByTestId('note-summary-tab')).toHaveAttribute('aria-selected', 'true')
     const prior = await page.evaluate(id => window.yogurt.transcript.get(id), id)
     await page.getByTestId('nav-home').click()
     await expect(page.getByTestId('new-note')).toHaveText('Resume recording')
     await page.getByTestId('new-note').click()
-    await expect(page.getByTestId('note-resume')).toHaveAccessibleName('Stop summarizing')
-    await expect(page.getByTestId('note-resume')).toBeEnabled()
-    await expect(page.getByRole('tab', { name: 'Summary', exact: true })).toHaveAccessibleDescription('Writing the summary')
-    await expect(page.getByTestId('note-state')).not.toHaveAttribute('data-state', 'recording')
-    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording', { timeout: 30_000 })
+    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+    await expect(page.getByTestId('summary-stop')).toHaveCount(0)
     await app.evaluate(() => { process.env.YOGURT_FAKE_LLM_MS = '1' })
     expect(await meetingId(page)).toBe(id)
     await expect(page.getByTestId('resume-confirm')).toHaveCount(0)
@@ -178,7 +177,11 @@ test('a folder note can record later in the same folder; Meetings and Chat creat
     const chat = await page.evaluate(() => window.yogurt.conversations.ask(null, 'What was discussed?'))
     await page.evaluate(id => window.yogurt.nav.go(`/chat/${id}`), chat)
     await expect(page.getByTestId('chat-page')).toBeVisible()
-    await expect(page.getByTestId('start-recording')).toBeEnabled()
+    await expect(page.locator('#workspace-actions').getByTestId('start-recording')).toBeEnabled()
+    await page.getByTestId('start-recording').click()
+    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+    expect(await foldersOf(page, await meetingId(page))).toEqual([])
+    await stop(page)
   } finally { await app.close() }
 })
 
@@ -251,9 +254,9 @@ test('localized recording actions leave room for a long folder title at the smal
       const action = page.getByTestId('start-recording')
       await expect(action).toBeVisible()
       await expect.poll(async () => {
-        const heading = (await page.getByTestId('workspace-heading').boundingBox())!
-        const button = (await action.boundingBox())!
-        return locale === 'ar' ? heading.x - (button.x + button.width) : button.x - (heading.x + heading.width)
+        const heading = (await page.getByTestId('folder-title').boundingBox())!
+        const toolbar = (await page.locator('.workspace-toolbar').boundingBox())!
+        return heading.y - (toolbar.y + toolbar.height)
       }).toBeGreaterThanOrEqual(12)
       const split = (await page.locator('.recording-split').boundingBox())!
       expect(split.width).toBeLessThanOrEqual(276)

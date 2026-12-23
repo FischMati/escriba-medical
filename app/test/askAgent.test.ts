@@ -95,6 +95,18 @@ it('ends exploration at the time budget', async () => {
   expect(turn.mock.calls.at(-1)![0].tools).toBeUndefined()
 })
 
+// #272: on the processor one turn took ~100 s, so the 60 s budget ran out before the first search. A longer budget
+// (given when the notes model runs without the graphics card) lets the same slow turns search and answer
+it('a longer budget lets slow turns keep searching', async () => {
+  const t = await rig(); let elapsed = 0
+  const turn = vi.fn<AgentModel['turn']>(async req => {
+    elapsed += 51000
+    return { text: req.tools ? '' : 'No answer yet.', history: req.history, calls: req.tools ? [{ name: 'find_meetings', args: {} }] : [], read: 1, written: 1 }
+  })
+  await runAgent({ tools: t.tools(), question: 'Standup today', history: [], now, clock: () => elapsed, budgetMs: 300_000, model: model(turn) })
+  expect(turn.mock.calls.filter(([req]) => req.tools).length).toBeGreaterThan(1)
+})
+
 it('heads starts respect dates, people, current titles, folder scope and follow-ups', async () => {
   const t = await rig()
   const ids = (q: string, scope?: string[], follow?: string[]) => t.tools(scope).headStart(q, follow).items.map(i => i.meetingId)

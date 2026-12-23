@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { medicalAsr } from '../../src/escriba/medicalAsr'
-import * as local from '../../src/main/asr'
+import * as local from '../../src/escriba/transcription'
 import * as core from '../../src/main/asr/recordingBackend'
 
-vi.mock('../../src/main/asr', () => ({
+vi.mock('../../src/escriba/transcription', () => ({
   hookTranscription: vi.fn(),
   transcribeRecorded: vi.fn(async () => true),
   liveSilentMs: vi.fn(() => 12),

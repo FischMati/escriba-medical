@@ -69,4 +69,18 @@ describe('Fase 4: Rebranding Escriba, español por defecto, limpieza y empaqueta
     expect(workflow).toContain('vulkan-1.dll')
     expect(existsSync(join(__dirname, '../../../ci/ggml-portable.cmake'))).toBe(true)
   })
+
+  it('solo Windows lleva los íconos de color de la bandeja y firma también los módulos nativos (Yogurt #99)', () => {
+    const builder = readFileSync(join(__dirname, '../../electron-builder.yml'), 'utf8').replaceAll('\r\n', '\n')
+    const [shared, windows] = builder.split(/^win:$/m)
+    expect(shared).not.toContain('tray-color')
+    expect(windows).toContain('filter: ["tray-color*.png", "tray-recording*.png"]')
+    expect(windows).toContain('signExts: [".dll", ".node"]')
+  })
+
+  it('Ajustes dice cuándo se borra el audio si los resúmenes se generan a mano', () => {
+    const settings = readFileSync(join(__dirname, '../../src/renderer/src/screens/Settings.tsx'), 'utf8')
+    setLanguage('es')
+    expect(t(/t\("(When off, new meetings' audio[^"]+)"\)/.exec(settings)![1])).toContain('Si generás los resúmenes manualmente, se borra al terminar la transcripción.')
+  })
 })

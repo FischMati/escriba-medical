@@ -29,4 +29,20 @@ describe('Windows installer', () => {
     expect(create).toMatch(/GetDlgItem \$\d \$HWNDPARENT 1037[\s\S]*WM_SETTEXT[\s\S]*modelos locales/)
     expect(create).toMatch(/GetDlgItem \$\d \$HWNDPARENT 1038[\s\S]*WM_SETTEXT/)
   })
+  it('takes a models folder only when it can write a file there, not just when it exists (#290: one under Program Files)', () => {
+    const leave = nsh.match(/Function modelsPageLeave([\s\S]*?)FunctionEnd/)?.[1] ?? ''
+    expect(leave).toMatch(/Call canWrite/)
+    expect(leave).not.toMatch(/IfNot\} \$\{FileExists\} "\$ModelsDir\\\*\.\*"/)
+    const check = nsh.match(/Function canWrite([\s\S]*?)FunctionEnd/)?.[1] ?? ''
+    expect(check).toMatch(/FileOpen \$\d "\$\d\\[^"]+" w/)
+    expect(check).toMatch(/Delete "/)
+  })
+  it('asks again on a reinstall when the saved models folder can not be written (#290)', () => {
+    const create = nsh.match(/Function modelsPageCreate([\s\S]*?)FunctionEnd/)?.[1] ?? ''
+    expect(create).toMatch(/FileReadUTF16LE/)
+    expect(create).toMatch(/Call canWrite[\s\S]*Abort/)
+    // the default picked then: the old choice goes, or the app would keep reading it
+    const leave = nsh.match(/Function modelsPageLeave([\s\S]*?)FunctionEnd/)?.[1] ?? ''
+    expect(leave).toMatch(/\$APPDATA\\Escriba\\models"\s+Delete "\$APPDATA\\Escriba\\models-dir\.txt"\s+Return/)
+  })
 })

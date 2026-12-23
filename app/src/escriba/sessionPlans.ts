@@ -1,4 +1,4 @@
-import type { Store } from '../main/store'
+import type { Store } from './medicalStore'
 import { signedSession, type EscribaNativeBridge, type LegacyMeetingExport } from './bridge'
 
 const INACTIVE_MS = 5 * 60_000

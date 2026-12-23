@@ -169,10 +169,10 @@ function MeetingPlayer({ id, tracks, openTranscript, ref, onTime, onPlaying, onB
           className="player-btn flex size-[26px] shrink-0 items-center justify-center rounded-full bg-primary text-primary-ink">
           <Swap show={playing ? 'pause' : 'play'} options={{ play: <Play size={13} fill="currentColor" strokeWidth={0} className="ms-0.5" />, pause: <Pause size={13} fill="currentColor" strokeWidth={0} /> }} />
         </button>
-        <span className="w-9 shrink-0 text-end tabular-nums">{clock(time * 1000)}</span>
+        <span className="min-w-9 shrink-0 whitespace-nowrap text-end tabular-nums">{clock(time * 1000)}</span>
         <input data-testid="player-scrubber" type="range" min={0} max={duration || 0} step={0.1} value={Math.min(time, duration || 0)} aria-label={t('Position')}
           onChange={(e) => seek(Number(e.target.value))} className="scrubber min-w-0 flex-1" style={{ ['--fill' as string]: `${fill}%` }} />
-        <span className="w-9 shrink-0 tabular-nums">{clock(duration * 1000)}</span>
+        <span className="min-w-9 shrink-0 whitespace-nowrap tabular-nums">{clock(duration * 1000)}</span>
         <button data-testid="player-speed" aria-label={t('Playback speed {rate}', { rate: rateText })}
           onClick={() => setRate((r) => RATES[(RATES.indexOf(r) + 1) % RATES.length])}
           className="ghost-btn tabular-nums">
@@ -203,7 +203,7 @@ export function DeleteRecording({ id, onCancel, onDeleted }: { id: string; onCan
   return <Modal testId="recording-delete-confirm" role="alertdialog" title={t('Delete audio?')}
     description={t('The audio is deleted for good. Your transcript and notes stay.')} busy={busy} onCancel={onCancel}>
     {failed && <InlineError testId="recording-delete-failed" className="inline-error-in-dialog"><span>{failed === 'not-transcribed' ? t('Keep the audio until the transcript is saved.')
-      : failed === 'recording' ? t('Stop the recording first, then try again.') : t("Yogurt couldn't delete the audio.")}</span></InlineError>}
+      : failed === 'recording' ? t('Stop the recording first.') : t("Yogurt couldn't delete the audio.")}</span></InlineError>}
     <div className="modal-actions">
       <button data-testid="recording-delete-yes" className="modal-button danger" disabled={busy} onClick={() => void yes()}>{t('Delete audio')}</button>
       <ModalClose data-testid="recording-delete-cancel" data-dialog-cancel className="workspace-button" disabled={busy}>{t('Cancel')}</ModalClose>

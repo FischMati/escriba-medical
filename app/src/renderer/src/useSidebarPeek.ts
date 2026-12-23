@@ -61,7 +61,8 @@ export function useSidebarPeek(collapsed: boolean, route: string) {
     if (!sidebar) return
     // Layout offsets describe the entire destination even on the first frame of the slide.
     let left = sidebar.offsetLeft, right = left + sidebar.offsetWidth
-    if (event.clientY < sidebar.offsetTop && toggle.current) {
+    // The title-bar path still joins the button and panel when the fill reaches the top.
+    if (event.clientY < 52 && toggle.current) {
       const button = toggle.current.getBoundingClientRect()
       left = Math.min(left, button.left)
       right = Math.max(right, button.right)

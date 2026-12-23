@@ -15,3 +15,8 @@ export async function openFromCorner(page: Page, item: 'settings-open' | 'nav-tr
   await expect(page.getByTestId(item === 'nav-trash' ? 'trash-page' : 'settings')).toBeVisible()
   if (section) await page.getByTestId('settings-nav-' + section).click()
 }
+
+export async function closeSettings(page: Page) {
+  await page.getByTestId('settings-close').click()
+  await expect(page.getByTestId('settings-dialog')).toHaveCount(0)
+}

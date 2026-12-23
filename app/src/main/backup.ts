@@ -163,6 +163,8 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
     // the iPhone pairing and what it has fetched belong to this Mac: never in a backup (triggers first, they write the log)
     for (const r of snap.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'companion\\_%' ESCAPE '\\'").all() as Row[]) snap.exec(`DROP TRIGGER "${String(r.name)}"`)
     snap.exec('DROP TABLE IF EXISTS companion_changes; DROP TABLE IF EXISTS companion_devices; DROP TABLE IF EXISTS companion_meta')
+    // Share credentials belong to this computer's keychain, never to an exported backup.
+    snap.exec('DROP TABLE IF EXISTS meeting_shares')
     if (columns(snap, 'meetings').some((c) => c.name === 'trashed_at')) snap.prepare('DELETE FROM meetings WHERE trashed_at IS NOT NULL').run()
     // and VACUUM so none of it is left in the file's free pages
     snap.exec('VACUUM')

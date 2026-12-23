@@ -1,4 +1,7 @@
 import { ipcRenderer } from 'electron'
+import type { NoteView, StartResult, YogurtApi } from '../shared/types'
+import { medicalCapabilities } from './capabilities'
+import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaGranolaEnabled, escribaMcpEnabled } from './disabledSurfaces'
 import type {
   ContactDto as EscribaContact, DivisionInfoDto, DivisionSegmentDto, InviteDto as EscribaInvite,
   LicenseStatusDto as EscribaLicenseStatus, SyncEvent, SyncStatusDto as EscribaSyncStatus, VaultProfile,
@@ -41,10 +44,24 @@ export type McpStatus = {
 export type McpAction = 'status' | 'preview' | 'install' | 'remove' | 'allow' | 'revoke'
 
 export type EscribaApi = {
+  /** Parts of Yogurt that could take a session out of the vault: off unless this computer asks for them. */
+  features: { mcp: boolean; autoExport: boolean; companion: boolean; granola: boolean }
+  /** A recording asked for from the menu bar, which the window confirms once it knows who it is shared with. */
+  recordingMenu: {
+    request: () => Promise<{ token: number; existing: boolean } | undefined>
+    onRequest: (cb: () => void) => () => void
+    confirm: (token: number, confirmed: boolean) => Promise<StartResult | undefined>
+  }
   onProposal: (cb: (value: McpProposal | null) => void) => () => void
   decideProposal: (token: string, accept: boolean) => Promise<boolean>
   medicalMcp: (action: McpAction, id?: string, reviewed?: string, review?: McpReview) => Promise<McpStatus>
   session: {
+    /** opens a note on screen, which is when a missing title is worked out */
+    open: (id: string) => Promise<NoteView>
+    /** starts notes only if the event still has the note the person saw */
+    startExisting: (eventId: string | null, folder: string | undefined, expected: string) => Promise<StartResult>
+    /** renames only if the title is still the one the person saw */
+    rename: (id: string, title: string, expected: string) => Promise<void>
     incoming: () => Promise<string[]>
     live: (id: string, recipients: string[]) => Promise<void>
     plan: (id: string, contact: string | null) => Promise<void>
@@ -110,11 +127,23 @@ const on = <T>(channel: string) => (cb: (value: T) => void) => {
   return () => { ipcRenderer.removeListener(channel, listener) }
 }
 
+/** Yogurt's own bridge, without what Medical turns off. */
+export const medicalYogurt = (api: YogurtApi): YogurtApi => ({ ...api, capabilities: medicalCapabilities(api.os, process.env) })
+
 export const escribaPreloadApi: EscribaApi = {
+  features: { mcp: escribaMcpEnabled(), autoExport: escribaAutoExportEnabled(), companion: escribaCompanionEnabled(), granola: escribaGranolaEnabled() },
+  recordingMenu: {
+    request: () => ipcRenderer.invoke('nav:recording-request'),
+    onRequest: on('nav:recording-request'),
+    confirm: (token, confirmed) => ipcRenderer.invoke('nav:confirm-recording', token, confirmed),
+  },
   onProposal: on('escriba:mcp:proposal'),
   decideProposal: (token, accept) => ipcRenderer.invoke('escriba:mcp:decision', token, accept),
   medicalMcp: (action, id, reviewed, review) => ipcRenderer.invoke('escriba:medical-mcp', action, id, reviewed, review),
   session: {
+    open: id => ipcRenderer.invoke('notes:get', id, 'open'),
+    startExisting: (eventId, folder, expected) => ipcRenderer.invoke('meetings:start', eventId, folder, expected),
+    rename: (id, title, expected) => ipcRenderer.invoke('meetings:rename', id, title, expected),
     incoming: () => ipcRenderer.invoke('escriba:session:incoming'),
     live: (id, recipients) => ipcRenderer.invoke('escriba:session:live', { id, recipients }),
     plan: (id, contact) => ipcRenderer.invoke('escriba:session:plan', { id, contact }),

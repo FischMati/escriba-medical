@@ -61,20 +61,45 @@ export function useCitationIntent(options: Options) {
       valid: id => { const e = document.getElementById(id); return !!e && valid(e) && e.matches(':hover') && !current.current.pinned },
       resuming: id => current.current.triggerId === id && !!popup() && !current.current.open,
     })
-    const leave = () => { s.candidate = null; if (!focused()) hover.current?.move(null) }
+    let switchPoint: { x: number; y: number } | null = null
+    let closeTimer: ReturnType<typeof setTimeout> | undefined
+    const keep = () => { clearTimeout(closeTimer); closeTimer = undefined }
+    const leave = () => {
+      s.candidate = null; switchPoint = null; cancel()
+      if (!focused() && closeTimer === undefined) closeTimer = setTimeout(() => { closeTimer = undefined; if (!focused()) hover.current?.move(null) }, 300)
+    }
     const move = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return
       if (s.press && event.buttons && Math.hypot(event.clientX - s.press.x, event.clientY - s.press.y) > 3) s.press.moved = true
       s.buttons = event.buttons
-      if (event.buttons) { cancel(); return }
+      if (event.buttons) { keep(); cancel(); return }
       if (event.target instanceof Node && popup()?.contains(event.target)) {
-        cancel()
+        keep(); cancel(); s.candidate = null; switchPoint = null
         const trigger = document.getElementById(current.current.triggerId ?? '')
         if (!current.current.open && trigger && valid(trigger)) current.current.show(trigger.id, false)
         return
       }
       const element = passage(event.target)
+      const active = document.getElementById(current.current.triggerId ?? ''), card = popup()
+      if (current.current.open && active && card) {
+        const claim = active.closest('.citation-claim')
+        if (element?.classList.contains('citation-chip') && claim?.contains(element)) {
+          keep()
+          const visible = [...card.querySelectorAll<HTMLElement>('.citation-tab-panel[data-current=true] .citation-source, .citation-content > .citation-source')]
+          if (current.current.pinned || focused() || !valid(element) || visible.some(source => source.dataset.citationNumber === element.dataset.sourceNumber)) { cancel(); s.candidate = null; switchPoint = null; return }
+          if (s.candidate === element && hover.current?.waiting() && switchPoint && Math.hypot(event.clientX - switchPoint.x, event.clientY - switchPoint.y) <= 3) return
+          cancel(); s.candidate = element; switchPoint = { x: event.clientX, y: event.clientY }
+          hover.current?.move(element.id, true, true)
+          return
+        }
+        const region = citationRegion(active), x = event.clientX, y = event.clientY
+        if (event.target instanceof Node && claim?.contains(event.target) || region.right > region.left && region.bottom > region.top && x >= region.left && x <= region.right && y >= region.top && y <= region.bottom || inCitationBridge(x, y, region, card.getBoundingClientRect())) {
+          keep(); cancel(); s.candidate = null; switchPoint = null; return
+        }
+      }
       if (!element) { s.suppressed = ''; leave(); return }
+      keep()
+      if (s.candidate === element && valid(element) && (hover.current?.waiting() || current.current.open && current.current.triggerId === element.id)) return
       if (s.candidate !== element) { s.suppressed = s.suppressed === element.id ? s.suppressed : ''; s.candidate = element }
       cancel()
       if (current.current.pinned || focused() || !valid(element)) return
@@ -84,12 +109,12 @@ export function useCitationIntent(options: Options) {
     }
     const down = (event: PointerEvent) => {
       s.buttons = event.buttons; s.press = passage(event.target) ? { x: event.clientX, y: event.clientY, moved: false } : null
-      cancel(); if (!(event.target instanceof Node && popup()?.contains(event.target))) closeHover()
+      keep(); cancel(); if (!(event.target instanceof Node && popup()?.contains(event.target))) closeHover()
     }
     const up = () => { s.buttons = 0 }
     const pointerCancel = () => { s.buttons = 0; if (s.press) s.press.moved = true; cancel() }
     const scroll = (event: Event) => {
-      s.scrollUntil = performance.now() + 250; hover.current?.cancel(true)
+      keep(); s.scrollUntil = performance.now() + 250; hover.current?.cancel(true)
       if (!(event.target instanceof Node && popup()?.contains(event.target))) closeHover()
     }
     const selection = () => {
@@ -102,11 +127,37 @@ export function useCitationIntent(options: Options) {
     document.addEventListener('pointerout', outside, true); document.addEventListener('scroll', scroll, true)
     document.addEventListener('wheel', scroll, { capture: true, passive: true }); document.addEventListener('selectionchange', selection)
     return () => {
-      cancel(); document.removeEventListener('pointermove', move, true); document.removeEventListener('pointerdown', down, true)
+      keep(); cancel(); document.removeEventListener('pointermove', move, true); document.removeEventListener('pointerdown', down, true)
       document.removeEventListener('pointerup', up, true); document.removeEventListener('pointercancel', pointerCancel, true)
       document.removeEventListener('pointerout', outside, true); document.removeEventListener('scroll', scroll, true)
       document.removeEventListener('wheel', scroll, true); document.removeEventListener('selectionchange', selection)
     }
   }, [options.owner, options.enabled])
   return { activate, focus, cancel }
+}
+
+type Region = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>
+
+/** Include the out-of-flow chip targets and the spaces between a claim's lines. */
+export function citationRegion(trigger: HTMLElement): Region {
+  const claim = trigger.closest<HTMLElement>('.citation-claim') ?? trigger
+  const rects = [claim, ...claim.querySelectorAll<HTMLElement>('.citation-chip')].map(element => element.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0)
+  if (!rects.length) return claim.getBoundingClientRect()
+  return { left: Math.min(...rects.map(r => r.left)), right: Math.max(...rects.map(r => r.right)), top: Math.min(...rects.map(r => r.top)), bottom: Math.max(...rects.map(r => r.bottom)) }
+}
+
+/** A geometric bridge protects travel without placing an invisible overlay over other text. */
+export function inCitationBridge(x: number, y: number, a: Region, b: Region): boolean {
+  if (a.right <= a.left || a.bottom <= a.top || b.right <= b.left || b.bottom <= b.top) return false
+  let points: number[][]
+  if (a.bottom <= b.top) points = [[a.left, a.bottom], [a.right, a.bottom], [b.right, b.top], [b.left, b.top]]
+  else if (b.bottom <= a.top) points = [[b.left, b.bottom], [b.right, b.bottom], [a.right, a.top], [a.left, a.top]]
+  else if (a.right <= b.left) points = [[a.right, a.top], [b.left, b.top], [b.left, b.bottom], [a.right, a.bottom]]
+  else if (b.right <= a.left) points = [[b.right, b.top], [a.left, a.top], [a.left, a.bottom], [b.right, b.bottom]]
+  else return false
+  const signs = points.map(([px, py], i) => {
+    const [qx, qy] = points[(i + 1) % 4]
+    return (qx - px) * (y - py) - (qy - py) * (x - px)
+  })
+  return signs.every(n => n >= 0) || signs.every(n => n <= 0)
 }

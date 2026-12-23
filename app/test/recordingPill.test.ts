@@ -2,12 +2,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 import { RecordingPill } from '../src/renderer/src/components/RecordingPill'
-import { Logo } from '../src/renderer/src/components/Logo'
+import { MARK, MARK_FIT } from '../src/shared/logo'
 
 it.each([false, true])('keeps the same mark, meter and timer mounted (expanded %s)', expanded => {
   const html = renderToStaticMarkup(createElement(RecordingPill, { time: '1:02:03', expanded, muted: true }, createElement('p', { role: 'status' }, 'Microphone unavailable')))
-  expect(html).toContain(renderToStaticMarkup(createElement(Logo, { size: 24, className: 'text-white' })))
-  expect(html).toContain('aria-label="Escriba Medical"')
+  expect(html).toContain(`d="${MARK}"`)
+  expect(html).toContain(`transform="${MARK_FIT}"`)
   expect(html.match(/data-testid="logo"/g)).toHaveLength(1)
   expect(html).toContain('widget-time')
   expect(html).toContain('1:02:03')

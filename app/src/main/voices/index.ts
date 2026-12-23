@@ -2,6 +2,7 @@ import type { Store } from '../store'
 import type { Queue } from '../notes/queue'
 import { inRoom, micBlank } from '../../shared/micVoice'
 import { LABEL, nameVoices, unnamed } from './assign'
+import { namesByUnmuted, unmutedPoints } from './unmuted'
 import type { VoicesRequest } from './worker'
 
 /**
@@ -9,10 +10,11 @@ import type { VoicesRequest } from './worker'
  * names are in, before the summary is written (the summary uses the names, and a summarised meeting may have its
  * audio removed). Only lines with no name yet get one (assign.ts), so the call app's names always stand.
  *
- * On a call it is the other side that is told apart, and the mic is always the person. A room heard on one microphone
- * (nothing from a call, shared/micVoice.ts inRoom) is told apart on the mic's track instead: with two or more voices
- * every one of them gets a number, the person's own too (nobody is guessed to be "You"); with one voice the lines stay
- * as they are.
+ * A room heard on one microphone (nothing from a call, shared/micVoice.ts inRoom) is what gets told apart, on the mic's
+ * track: with two or more voices every one of them gets a number, the person's own too (nobody is guessed to be
+ * "You"); with one voice the lines stay as they are. A call is never numbered: the mic is the person, the other side
+ * is its own track, and the call app names people. The one use of voices there is carrying the names Zoom gives by who
+ * is unmuted (unmuted.ts) to the rest of that voice's lines.
  *
  * Each pass is a job in the model queue (notes/queue.ts), so it never runs next to the notes model's work, and on a
  * small Mac never while a meeting records. Most of the listening is done while the meeting records (precompute.ts).
@@ -34,7 +36,9 @@ type Told = { turns: Array<{ startMs: number; endMs: number; voice: number }>; v
 export type TellApart = (request: VoicesRequest, signal: AbortSignal) => Promise<Told>
 
 export function hookVoices(p: {
-  store: Pick<Store, 'meeting' | 'segments' | 'setSegmentSpeakers' | 'speakerOrder'>
+  store: Pick<Store, 'meeting' | 'segments' | 'setSegmentSpeakers' | 'speakerOrder' | 'recordingSpeakers'>
+  /** the person's own names, never another voice's */
+  myNames?: () => string[]
   queue: Pick<Queue, 'enqueue' | 'later'>
   /** telling speakers apart is on in Settings */
   on: () => boolean
@@ -75,14 +79,23 @@ export function hookVoices(p: {
     // a call whose app names people is left to those names: on call audio one voice can sound like two, and a number
     // beside the real names (the same person as Speaker 1 and Speaker 2) is worse than no name
     const named = !room && lines.some(s => !unnamed(s.speaker) && !LABEL.test(s.speaker!))
-    return { room, track, open: room ? micBlank : unnamed, fill, named, lines }
+    // an uploaded recording is one file with no call behind it (a voice memo of a room), kept on the other side's track:
+    // it is numbered like a room (#328)
+    const numbers = room || p.store.meeting(id)?.source === 'audio-file'
+    return { room, track, open: room ? micBlank : unnamed, fill, named, lines, numbers }
   }
-  /** a finished meeting with lines still to name */
+  /** who Zoom showed unmuted through the call, the only thing voices are used for on a call (#230) */
+  const unmuted = (id: string) => unmutedPoints(p.store.recordingSpeakers(id), p.myNames?.() ?? [])
+  /**
+   * A finished meeting with lines still to name. A room on one microphone or an uploaded file always; a call only when Zoom showed who was
+   * unmuted: the call already splits the person from the other side, and numbering its voices got people wrong.
+   */
   const due = (id: string) => {
     const m = p.store.meeting(id)
     if (!m || m.state === 'recording') return false
     const side = sideOf(id)
-    return !side.named && side.lines.some(s => side.open(s.speaker))
+    if (side.named || !side.lines.some(s => side.open(s.speaker))) return false
+    return side.numbers || unmuted(id).some(u => u.open?.length)
   }
 
   const pass = async (id: string, signal: AbortSignal) => {
@@ -102,7 +115,9 @@ export function hookVoices(p: {
     // read again: the call app's names may have come while this ran, and they stand
     const now = sideOf(id), lines = now.lines
     if (p.store.meeting(id)?.state === 'recording' || now.track !== track || now.named) return
-    const named = nameVoices(lines, turns, voices, { open: now.open, fill: now.fill })
+    // on a call, who the app showed unmuted names voices it never marked talking (#230)
+    const known = room ? undefined : namesByUnmuted(turns, unmuted(id))
+    const named = nameVoices(lines, turns, voices, { open: now.open, fill: now.fill, known, numbers: now.numbers })
     if (named.length) {
       p.store.setSegmentSpeakers(named)
       for (const name of new Set(named.map(n => n.speaker))) p.store.speakerOrder(id, name)

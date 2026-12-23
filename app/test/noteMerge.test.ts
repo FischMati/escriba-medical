@@ -26,6 +26,11 @@ describe('mergeNoteView: a note open on screen when it is written again for new 
   it('the first view is taken as it is', () => {
     expect(mergeNoteView(undefined, view({})).view.enhanced).toBe('## A\n- Someone ships')
   })
+  it.each(['mine', 'enhanced'] as const)('shows a replacement from another app in %s without overwriting newer local typing', side => {
+    const next = view({ [side]: 'Agent replacement', replaced: { side, from: 'Saved text' } })
+    expect(mergeNoteView(view({ [side]: 'Saved text' }), next).view[side]).toBe('Agent replacement')
+    expect(mergeNoteView(view({ [side]: 'Unsaved typing' }), next).view[side]).toBe('Unsaved typing')
+  })
   it.each(['failed', 'stopped'] as const)('an older %s rewrite view cannot replace newer edits, including an emptied result', status => {
     for (const enhanced of ['new text typed after a rewrite', '']) {
       const cur = view({ status, enhanced, edited: true })

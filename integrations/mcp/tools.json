@@ -4,7 +4,7 @@
     "2025-03-26",
     "2024-11-05"
   ],
-  "instructions": "Yogurt holds the person's meeting notes, transcripts and recordings on this computer. Use list_meetings or search to find a meeting, then get_meeting, get_transcript or get_audio. With changes allowed in Yogurt's Settings, it can also file and edit meetings, take notes of a call, and bring in meetings from other notes apps (create_meeting).",
+  "instructions": "Yogurt holds the person's meeting notes, transcripts and recordings on this computer. Use list_meetings or search to find a meeting, then get_meeting, get_transcript or get_audio. During a meeting, live_transcript follows what is being said. With changes allowed in Yogurt's Settings, it can also file and edit meetings, take notes of a call, write a meeting's summary or the person's notes (set_summary, set_my_notes), and bring in meetings from other notes apps (create_meeting).",
   "tools": [
     {
       "name": "list_folders",
@@ -94,6 +94,24 @@
         "required": [
           "id"
         ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "live_transcript",
+      "description": "What is being said in the meeting Yogurt is recording right now, so you can follow it and answer questions about it while it happens: the meeting (no id needed) and its lines so far. Pass since_ms (next_since_ms from the last call) to get only the lines said since. Lines come in a few seconds after they are said, and only when Yogurt transcribes live.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since_ms": {
+            "type": "number",
+            "description": "next_since_ms from the last call: only lines that end after it"
+          }
+        }
       },
       "annotations": {
         "readOnlyHint": true,
@@ -582,7 +600,7 @@
     },
     {
       "name": "trash_meeting",
-      "description": "Moves a meeting to the Trash, where it can be restored for 30 days (restore_meeting). Never while it records.",
+      "description": "Moves a meeting to the Trash, where it can be restored for 30 days (restore_meeting). If it has a shared link, the link stops working for everyone who has it, and a restore doesn't bring it back. Never while it records.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -615,6 +633,31 @@
         },
         "required": [
           "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "prepare_meeting",
+      "description": "Makes the note for a meeting on the calendar before it happens (event_id from upcoming_meetings or calendar_day), or gives the one there is. Write an agenda or prep into it with set_my_notes; the person finds it there when the meeting starts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "description": "The event's day, like 2026-11-03 (today or tomorrow when left out)"
+          }
+        },
+        "required": [
+          "event_id"
         ]
       },
       "annotations": {

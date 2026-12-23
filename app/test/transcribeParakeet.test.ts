@@ -179,6 +179,34 @@ describe('a short sound on the other side that Parakeet is unsure of (a notifica
     expect((await tr(chunk('them', 20_000))).map((l) => l.text)).toEqual(['Sorry I am late, can you all hear me now?'])
     expect(engines).toEqual(['them parakeet'])
   })
+  /** a short sound with loudness: each 100 ms window over the track's clear-speech level */
+  const loud = (startMs: number, level: number): Chunk => ({ ...short('them', startMs), levels: new Array(7).fill(level) })
+  const whisperLine = (text: string) => ({ ...whisperSays(''), segments: [{ start: 0.1, end: 0.5, text: ` ${text}`, avg_logprob: -0.3, no_speech_prob: 0.02 }] })
+  it('whisper writes a stock line where Parakeet heard other words: no line, however loud the sound', async () => {
+    const w = await stub(() => whisperLine('Thank you.'))
+    const pk = await stub(() => blip('Hmm.'))
+    const tr = createTranscriber({ url: w.url, language: () => 'en', parakeet: { url: pk.url } })
+    expect(await tr(loud(5000, 20))).toEqual([])
+  })
+  it('both heard the same stock line over clear speech: someone said it, and it stays', async () => {
+    const w = await stub(() => whisperLine('Thank you.'))
+    const pk = await stub(() => parakeetSays('Thank you.', -0.8))
+    const tr = createTranscriber({ url: w.url, language: () => 'en', parakeet: { url: pk.url } })
+    expect((await tr(loud(5000, 20))).map((l) => l.text)).toEqual(['Thank you.'])
+  })
+  it('a short word whisper reads over a quiet but real sound stays', async () => {
+    const w = await stub(() => whisperLine('Yes.'))
+    const pk = await stub(() => blip('Yeah.'))
+    const tr = createTranscriber({ url: w.url, language: () => 'en', parakeet: { url: pk.url } })
+    expect((await tr(loud(5000, 0.5))).map((l) => l.text)).toEqual(['Yes.'])
+  })
+  it('a line over nothing but the noise floor goes, whoever read it', async () => {
+    const w = await stub(() => whisperSays(''))
+    const pk = await stub(() => parakeetSays('I never said that.', -0.05))
+    const tr = createTranscriber({ url: w.url, language: () => 'en', parakeet: { url: pk.url } })
+    expect(await tr(loud(5000, 0.05))).toEqual([])
+    expect((await tr(loud(9000, 4))).map((l) => l.text)).toEqual(['I never said that.'])
+  })
   it('Multi-language, a track locked on Parakeet: the same, in the language it is locked on', async () => {
     const w = await stub((_n, f) => (f.language === 'auto' ? whisperSays('Good morning everyone, shall we start with the numbers?') : whisperSays('')))
     const pk = await stub((n) => (n === 0 ? parakeetSays('Good morning everyone, shall we start with the numbers?') : blip()))

@@ -1,4 +1,4 @@
-import { openFromCorner } from './cornerNavigation'
+import { closeSettings, openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmdirSync } from 'node:fs'
@@ -85,7 +85,7 @@ test('an AI app on this Mac reads meetings through yogurt-mcp only once Settings
       await expect(toggle).toHaveAttribute('aria-checked', 'true')
       expect((await ai.tool('list_meetings')).isError).toBe(false)
     } finally { rmdirSync(tempSettings) }
-    await page.getByTestId('settings-back').click()
+    await closeSettings(page)
     await expect(page.getByTestId('home')).toBeVisible()
     await openFromCorner(page, 'settings-open', 'connections')
     await expect(toggle).toHaveAttribute('aria-checked', 'true')

@@ -113,3 +113,30 @@ it.each(['off', 'on-call', 'legacy'] as const)('does not overwrite a later %s ch
   resolve('granted'); await waiting
   expect(read().meetingReminders).toBe(choice === 'on-call' ? 'on-call' : 'off')
 })
+
+it.each(['darwin', 'win32', 'linux'])('defaults capture protection off and validates changes on %s', os => {
+  dir = mkdtempSync(join(tmpdir(), 'yogurt-prefs-'))
+  const file = join(dir, 'settings.json'), changed = vi.fn()
+  const deps = { os, file, permissions: {} as Parameters<typeof hookPreferences>[0]['permissions'], ask: false,
+    setLogin: vi.fn(), setTrayVisible: vi.fn(), setShowNextMeeting: vi.fn(), setDockVisible: vi.fn(),
+    loginOn: () => false, macName: () => '', relaunch: () => false, hideWhenSharingChanged: changed }
+  const { read } = hookPreferences(deps)
+  const set = (on: unknown) => handlers.get('settings:hide-when-sharing')!({}, on)
+  expect(read().hideWhenSharing).toBe(false)
+  set('true')
+  expect(changed).not.toHaveBeenCalled()
+  set(true)
+  if (os === 'linux') {
+    expect(changed).not.toHaveBeenCalled()
+    expect(loadSettings(file)).toEqual({})
+    updateSettings(file, { hideWhenSharing: true })
+    expect(read().hideWhenSharing).toBe(false)
+    return
+  }
+  expect(changed).toHaveBeenCalledExactlyOnceWith(true)
+  expect(loadSettings(file)).toEqual({ hideWhenSharing: true })
+  expect(hookPreferences(deps).read().hideWhenSharing).toBe(true)
+  set(false)
+  expect(changed).toHaveBeenLastCalledWith(false)
+  expect(loadSettings(file)).toEqual({})
+})

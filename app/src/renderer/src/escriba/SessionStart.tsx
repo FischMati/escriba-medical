@@ -47,7 +47,7 @@ export function useSessionStart() {
     start(() => {
       const { meetings } = window.yogurt
       if (prepared) return meetings.startPrepared(prepared)
-      return existing ? meetings.start(eventId, folder, existing) : meetings.start(eventId, folder)
+      return existing ? window.escriba.session.startExisting(eventId, folder, existing) : meetings.start(eventId, folder)
     }, { initial, prepared, existing: !!existing })
 }
 
@@ -56,16 +56,16 @@ export function useRecordingFromMenu() {
   const start = useStartWithPrivacy()
   const seen = useRef(0)
   const fromMenu = useEffectEvent(async () => {
-    const nav = window.yogurt.nav
+    const menu = window.escriba.recordingMenu
     let cancel: (() => Promise<unknown>) | undefined
     try {
-      const request = await nav.recordingRequest()
+      const request = await menu.request()
       if (!request || request.token <= seen.current) return
       seen.current = request.token
-      cancel = () => nav.confirmRecording(request.token, false)
+      cancel = () => menu.confirm(request.token, false)
       const result = await start(() => {
         cancel = undefined
-        return nav.confirmRecording(request.token, true)
+        return menu.confirm(request.token, true)
       }, { existing: request.existing })
       if (result && 'error' in result) {
         if (result.error === 'gone') toasts.add({ type: 'warning', title: t('That meeting is no longer on your calendar.') })
@@ -76,7 +76,7 @@ export function useRecordingFromMenu() {
     } finally { await cancel?.().catch(() => {}) }
   })
   useEffect(() => {
-    const off = window.yogurt.nav.onRecordingRequest(fromMenu)
+    const off = window.escriba.recordingMenu.onRequest(fromMenu)
     void fromMenu()
     return off
   }, [])

@@ -62,8 +62,10 @@ test('a minimum window at high zoom preserves Search and Ask without a follow-up
     await expect(corner).toBeInViewport()
     const search = page.getByTestId('search-open')
     const searchBox = (await search.boundingBox())!
-    const moreBox = (await page.getByTestId('note-menu-button').boundingBox())!
-    expect(searchBox.x + searchBox.width).toBeLessThan(moreBox.x)
+    const sidebarBox = (await page.locator('#workspace-sidebar').boundingBox())!
+    expect(searchBox.x).toBeGreaterThanOrEqual(sidebarBox.x)
+    expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(sidebarBox.x + sidebarBox.width)
+    expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(await page.evaluate(() => innerWidth))
     await search.click()
     await expect(page.getByTestId('search-input')).toBeFocused()
     await page.keyboard.press('Escape')

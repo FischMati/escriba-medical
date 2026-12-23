@@ -1,4 +1,4 @@
-import { openFromCorner } from './cornerNavigation'
+import { closeSettings, openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -33,7 +33,7 @@ test('the hidden sidebar peeks over a full-width page and keeps folder actions a
     await toggle.hover()
     await expect(page.getByRole('tooltip')).toHaveText('Show sidebar (⌃⌘S)')
     await expect(panel).toBeVisible()
-    await expect(panel).toHaveCSS('pointer-events', 'auto')
+    await expect(panel.getByTestId('search-open')).toHaveCSS('pointer-events', 'auto')
     // Pause beyond the old 80ms deadline in the strip above the panel, outside the 124px window bar.
     await page.mouse.move(190, 47, { steps: 5 })
     await page.waitForTimeout(180)
@@ -51,7 +51,7 @@ test('the hidden sidebar peeks over a full-width page and keeps folder actions a
     await expect(page.getByTestId('settings-open')).toHaveCount(0)
     await expect(page.getByTestId('nav-chat')).toHaveAccessibleName('Ask')
     await page.getByTestId('nav-chat').click()
-    await expect(page.getByTestId('workspace-heading')).toHaveText('Ask')
+    await expect(page.getByRole('region', { name: 'Ask', exact: true }).getByTestId('chat-page')).toBeVisible()
     await expect(panel).toHaveCount(0)
     await toggle.press('ArrowDown')
     await page.getByTestId('sidebar-folder-open').click({ button: 'right' })
@@ -69,9 +69,9 @@ test('the hidden sidebar peeks over a full-width page and keeps folder actions a
     await page.keyboard.press('Escape')
     await openFromCorner(page, 'settings-open')
     await expect(page.getByTestId('settings')).toBeVisible()
-    await page.getByTestId('settings-back').click()
+    await closeSettings(page)
     await openFromCorner(page, 'nav-trash')
-    await expect(page.getByTestId('workspace-heading')).toHaveText('Trash')
+    await expect(page.getByTestId('trash-page').getByRole('heading', { level: 1 })).toHaveText('Trash')
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await toggle.click()
     await page.getByTestId('sidebar-collapse').click()

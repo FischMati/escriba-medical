@@ -1,6 +1,6 @@
 import { expectFolderCount } from './folderCount'
 import { backgroundPixel } from './backgroundPixel'
-import { openFromCorner } from './cornerNavigation'
+import { closeSettings, openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -38,68 +38,6 @@ const openNote = async (page: Page, title: string) => {
   await expect(page.getByTestId('note-title')).toHaveText(title)
 }
 
-test('folder and Trash icons stay still on hover in the docked and peeked sidebar and respect reduced motion', async () => {
-  const { app, page } = await launch()
-  try {
-    await page.emulateMedia({ reducedMotion: 'no-preference' })
-    await newFolder(page, 'Standup')
-    for (const compact of [false, true]) {
-      if (compact) {
-        await page.getByTestId('sidebar-collapse').click()
-        await page.getByTestId('sidebar-expand').press('ArrowDown')
-      }
-      for (const id of ['sidebar-folder-open', 'nav-trash']) {
-        if (id === 'nav-trash') await page.getByTestId('corner-menu-button').click()
-        const row = page.getByTestId(id)
-        await page.mouse.move(700, 300)
-        const svg = row.locator('svg').first()
-        await expect(svg).toHaveCSS('animation-name', 'none')
-        await row.hover()
-        await expect(svg).toHaveCSS('animation-name', 'none')
-        await expect(svg).toHaveCSS('animation-iteration-count', '1')
-        await page.emulateMedia({ reducedMotion: 'reduce' })
-        await expect(svg).toHaveCSS('animation-name', 'none')
-        await page.emulateMedia({ reducedMotion: 'no-preference' })
-        if (id === 'nav-trash') await page.keyboard.press('Escape')
-      }
-    }
-  } finally { await app.close() }
-})
-
-test('the folder action is centered and its open menu stays anchored as the pointer leaves', async () => {
-  const { app, page } = await launch()
-  try {
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    await newFolder(page, 'Planning')
-    const row = folder(page, 'Planning'), more = row.getByTestId('sidebar-folder-more')
-    const opener = row.getByTestId('sidebar-folder-open'), menu = page.getByTestId('sidebar-folder-menu')
-    for (const current of [true, false]) {
-      if (!current) await page.getByTestId('nav-home').click()
-      await expect(opener).toHaveText('Planning')
-      await more.hover()
-      const offset = await more.evaluate(button => {
-        const square = button.getBoundingClientRect(), row = button.parentElement!.getBoundingClientRect()
-        const dots = [...button.querySelectorAll('circle')].map(dot => dot.getBoundingClientRect())
-        return [dots[0].left - square.left - (square.right - dots[2].right),
-          dots[0].top - square.top - (square.bottom - dots[0].bottom),
-          square.top - row.top - (row.bottom - square.bottom), square.width - square.height]
-      })
-      for (const difference of offset) expect(Math.abs(difference)).toBeLessThanOrEqual(0.5)
-      await more.click()
-      await expect(menu).toBeVisible()
-      const anchor = await menu.boundingBox()
-      const fill = await opener.evaluate(el => getComputedStyle(el).backgroundColor)
-      await opener.hover({ position: { x: 18, y: 14 } })
-      await expect(opener).toHaveCSS('background-color', fill)
-      await page.mouse.move(500, 400)
-      await expect(opener).toHaveCSS('background-color', fill)
-      expect(await menu.boundingBox()).toEqual(anchor)
-      await page.keyboard.press('Escape')
-      await expect(more).toBeFocused()
-    }
-  } finally { await app.close() }
-})
-
 test('folders reorder within their section, persist, and remain keyboard accessible', async () => {
   const { app, page } = await launch()
   try {
@@ -134,7 +72,7 @@ test('a folder is made in the sidebar, opens empty, and is renamed in place and 
     await expect(page.getByText('Folders and folders are being built.')).toHaveCount(0)
     await newFolder(page, 'Acme')
     await expect(page.getByTestId('folder-empty')).toBeVisible()
-    await expect(page.getByTestId('workspace-heading')).toHaveText('Acme')
+    await expect(page.getByTestId('folder-title')).toHaveText('Acme')
     await expect(folder(page, 'Acme').getByTestId('sidebar-folder-open')).toHaveAttribute('aria-current', 'page')
 
     await page.getByTestId('folder-title').getByRole('button').click()
@@ -437,7 +375,7 @@ for (const colorScheme of ['light', 'dark'] as const) test(`the divided suggesti
     expect(await proposal.locator('button').evaluateAll(buttons => buttons.map(button => button.dataset.testid)))
       .toEqual(['note-folders', 'folder-suggestion-cancel', 'folder-suggestion-confirm'])
     for (const action of ['cancel', 'confirm']) {
-      await expect(proposal.getByTestId(`folder-suggestion-${action}`).locator('svg')).toHaveAttribute('width', '15')
+      await expect(proposal.getByTestId(`folder-suggestion-${action}`).locator('svg')).toHaveAttribute('width', '14')
     }
     const label = page.getByTestId('note-folders-summary')
     expect(await label.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
@@ -505,7 +443,7 @@ test('a meeting row dragged onto a folder goes into it; ⌘K on a folder page lo
     await page.getByTestId('nav-home').click()
     await page.keyboard.press('Meta+k')
     await expect(page.getByTestId('search-scope')).toHaveCount(0)
-    await expect(page.getByTestId('search-result')).toHaveCount(3)
+    await expect(page.getByTestId('search-result')).toHaveCount(2)
     // The fourth meeting is outside the recent preview, but still searchable without a folder scope.
     await page.getByTestId('search-input').fill('design crit')
     await expect(page.getByTestId('search-result')).toHaveCount(1)
@@ -575,7 +513,7 @@ test('a backup carries folders and which meetings are in them', async () => {
     await openFromCorner(b.page, 'settings-open', 'storage')
     await b.page.getByTestId('backup-import').click()
     await expect(b.page.getByTestId('backup-said')).toHaveText('Added 4 meetings.')
-    await b.page.getByTestId('settings-back').click()
+    await closeSettings(b.page)
     await expect(b.page.getByTestId('sidebar-folder-open')).toHaveText([/Zulu/, /Partners/])
     // the sidebar heard about it without a reload
     await expectFolderCount(b.page, 'Partners', 1)

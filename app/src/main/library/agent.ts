@@ -12,6 +12,8 @@ const MODELS = new Set(['gemma-4-e4b', 'gemma-4-e4b-compact', 'gpt-oss-20b', 'ge
 export const agentEnabled = (enabled: boolean, modelId?: string): boolean => enabled && MODELS.has(modelId ?? '')
 export const AGENT_ROUNDS = 4
 export const AGENT_MS = 60000
+/** the budget when the notes model runs on the processor alone: reading one question took ~100 s there (#272) */
+export const AGENT_CPU_MS = 5 * AGENT_MS
 export const RESULT_TOKENS = 1500
 export type AgentReadTrace = Partial<ReadSelection> & { name: string; args: unknown; status: 'executed' | 'rejected' | 'failed' | 'unavailable' | 'skipped'; origin?: 'follow-up' | 'scope'; result?: unknown; error?: string }
 export type AgentCall = { name: string; args: unknown; raw?: LlamaTextJSON }
@@ -40,11 +42,14 @@ async function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T
   try { return await Promise.race([work, stopped]) } finally { signal.removeEventListener('abort', abort) }
 }
 
-export async function runAgent(o: { tools: AskTools; model: AgentModel; question: string; history: History; follow?: string[]; now: number; signal?: AbortSignal; onRead?: (trace: AgentReadTrace) => void; onStep?: (s: AgentStep) => void; onSources?: (s: LibrarySource[]) => void; onToken?: (text: string) => void; onReset?: () => void; clock?: () => number }) {
+export async function runAgent(o: { tools: AskTools; model: AgentModel; question: string; history: History; follow?: string[]; now: number; signal?: AbortSignal; onRead?: (trace: AgentReadTrace) => void; onStep?: (s: AgentStep) => void; onSources?: (s: LibrarySource[]) => void; onToken?: (text: string) => void; onReset?: () => void; clock?: () => number
+  /** how long it may take; longer when the notes model runs without the graphics card (#272) */
+  budgetMs?: number }) {
+  const budget = o.budgetMs ?? AGENT_MS
   const clock = o.clock ?? performance.now.bind(performance), start = clock()
-  const deadline = new AbortController(), timer = setTimeout(() => deadline.abort(), AGENT_MS)
+  const deadline = new AbortController(), timer = setTimeout(() => deadline.abort(), budget)
   const signal = o.signal ? AbortSignal.any([o.signal, deadline.signal]) : deadline.signal
-  const exploration = new AbortController(), explorationTimer = setTimeout(() => exploration.abort(), AGENT_MS - 10000)
+  const exploration = new AbortController(), explorationTimer = setTimeout(() => exploration.abort(), budget - 10000)
   const exploring = AbortSignal.any([signal, exploration.signal])
   const count: AgentModel['count'] = texts => untilStopped(o.model.count(texts), signal)
   const sources: LibrarySource[] = []
@@ -141,7 +146,7 @@ export async function runAgent(o: { tools: AskTools; model: AgentModel; question
     const execute = async (call: AgentCall, allowed: boolean, origin?: AgentReadTrace['origin']) => {
       const trace: AgentReadTrace = { name: call.name, args: call.args, status: 'skipped', ...(origin ? { origin } : {}) }
       let packed: string | Awaited<ReturnType<typeof pack>> = 'Tool round limit reached. Answer from existing sources.'
-      if (allowed && remaining >= 400 && !signal.aborted && clock() - start < AGENT_MS - 10000) {
+      if (allowed && remaining >= 400 && !signal.aborted && clock() - start < budget - 10000) {
         const began = clock()
         const args = call.args && typeof call.args === 'object' ? call.args as Record<string, unknown> : {}
         const query = ['words', 'question', 'title', 'person', 'folder', 'from', 'to'].flatMap(k => typeof args[k] === 'string' ? [args[k] as string] : []).join(' · ').slice(0, 400)
@@ -202,7 +207,7 @@ export async function runAgent(o: { tools: AskTools; model: AgentModel; question
     const recap = !!head.period?.recap && !mustSearch
     let history: ChatHistoryItem[] = [{ type: 'system', text: agentInstructions }, { type: 'user', text: prompt + '\n<initial_sources>\n' + headText + '\n</initial_sources>\n' + (recap ? 'The date range was resolved in code. Recap every meeting represented above, group related events, and cite their sources. Do not search for a topic quoted inside a summary.\n' : '') + task }, { type: 'model', response: [] }]
     while (!signal.aborted) {
-      const final = recap || recovering || supplemented || rounds >= AGENT_ROUNDS || exploration.signal.aborted || clock() - start >= AGENT_MS - 10000 || remaining < 400
+      const final = recap || recovering || supplemented || rounds >= AGENT_ROUNDS || exploration.signal.aborted || clock() - start >= budget - 10000 || remaining < 400
       if (final && mustSearch && !searched) throw new Error('The search did not finish before the answer budget ended')
       if (final && !recap && !recovering && !supplemented) {
         step({ kind: 'limit' })
@@ -222,7 +227,7 @@ export async function runAgent(o: { tools: AskTools; model: AgentModel; question
       result.text = normalizeCitations(result.text, sources)
       if (!result.calls.length || final) {
         if (!result.text.trim()) {
-          if (!recovering && (searched || final && sources.length > 0) && clock() - start < AGENT_MS && remaining >= 200) {
+          if (!recovering && (searched || final && sources.length > 0) && clock() - start < budget && remaining >= 200) {
             recovering = true
             priorPartial = streamed
             if (!priorPartial.trim()) o.onReset?.()
@@ -245,7 +250,7 @@ export async function runAgent(o: { tools: AskTools; model: AgentModel; question
         // shortcut: recognize English absence replies alongside the existing English question parsing.
         const absent = /\b(?:don't|do not|doesn't|does not) (?:hold|contain|include|provide)\b|\b(?:cannot|can't|couldn't) (?:find|answer)\b/i.test(result.text)
         const unread = unreadContext()
-        if ((!final || head.scoped) && (searched || head.scoped) && unread && absent && !cited.size && rounds < AGENT_ROUNDS && remaining - result.written - 100 >= 400 && !exploring.aborted && clock() - start < AGENT_MS - 10000) {
+        if ((!final || head.scoped) && (searched || head.scoped) && unread && absent && !cited.size && rounds < AGENT_ROUNDS && remaining - result.written - 100 >= 400 && !exploring.aborted && clock() - start < budget - 10000) {
           supplemented = true
           rounds++
           remaining -= result.written + 100 + taskTokens

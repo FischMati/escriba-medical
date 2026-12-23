@@ -1,5 +1,3 @@
-// Yogurt's vocabulary imports companyDomain. Contact filters keep Medical's own grouping.
-export { companyDomain } from './yogurtPeople'
 import type { Person } from './types'
 export const normalizedEmail = (value: unknown): string | null => typeof value === 'string' && /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(value.trim()) ? value.trim().toLowerCase() : null
 /** Only an address already identified as ours can fill an unlinked note's self row. */
@@ -53,21 +51,44 @@ export function resolvedPersonName(email: string, display: string | null, seen: 
   return names[0] || fallback
 }
 
+const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+/**
+ * Every email-only attendee a name could be: the address's local part, separators and accents aside, is the first name or
+ * its initial followed by the surname, its first part or its last part (Marina Costa de Souza is mcostadesouza,
+ * marina.costa, mcosta or msouza), or one of first, last, last.first, first + last initial.
+ */
+function emailAttendees(name: string, people: Person[]): Person[] {
+  const [first, ...rest] = fold(name).split(/\s+/).map(w => w.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean)
+  if (!first) return []
+  const last = rest.at(-1), initial = Array.from(first)[0]
+  const surnames = rest.flatMap((_, i) => [rest.slice(0, i + 1).join(''), rest.slice(i).join('')])
+  const locals = new Set(last ? [first, last, first + Array.from(last)[0], last + first, ...surnames.flatMap(s => [first + s, initial + s])] : [first])
+  return people.filter(p => {
+    const email = normalizedEmail(p.email)
+    return email && (personEmail(p.name) === email || echoesEmail(p.name.trim(), emailName(email))) && locals.has(fold(email.split('@')[0]).replace(/[._-]/g, ''))
+  })
+}
 /** One email-only attendee, never an ambiguous match. Callers exclude the owner and explicit display-name overrides. */
 export function matchingEmailAttendee(name: string, people: Person[]): Person | undefined {
-  const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-  const words = fold(name).trim().split(/\s+/), first = words[0], last = words.at(-1)!
-  if (!first) return
-  const locals = words.length === 1 ? [first] : [first, `${first}.${last}`, `${first}_${last}`, `${first}-${last}`, first + last, Array.from(first)[0] + last, first + Array.from(last)[0], `${last}.${first}`, last]
-  const matches = people.filter(p => {
-    const email = normalizedEmail(p.email)
-    return email && (personEmail(p.name) === email || echoesEmail(p.name.trim(), emailName(email))) && locals.includes(fold(email.split('@')[0]))
-  })
+  const matches = emailAttendees(name, people)
   return matches.length === 1 ? matches[0] : undefined
+}
+/**
+ * One note's name-only people (a call's participant names, a typed name) folded into the email-only attendee each one is:
+ * one row with the name and the address. Only a pair that nobody else on either side could be; two addresses never merge.
+ * `skip` keeps an address out (the owner's, a name the person set).
+ */
+export function mergeNamedPeople(people: Person[], skip: (p: Person) => boolean = () => false): Person[] {
+  const invitees = people.filter(p => p.email?.trim() && !skip(p))
+  const matches = people.filter(p => !p.email?.trim()).map(p => [p, emailAttendees(p.name, invitees)] as const)
+  const claims = (invitee: Person) => matches.filter(([, m]) => m.includes(invitee)).length
+  const into = new Map(matches.flatMap(([p, m]) => m.length === 1 && claims(m[0]) === 1 ? [[m[0], p] as const] : []))
+  const merged = new Set(into.values())
+  return people.filter(p => !merged.has(p)).map(p => into.has(p) ? { ...p, name: into.get(p)!.name } : p)
 }
 
 const personalDomains = new Set(['gmail.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'yahoo.com', 'proton.me', 'protonmail.com', 'mail.example'])
-export function medicalCompanyDomain(person: Person): string {
+export function companyDomain(person: Pick<Person, 'email'>): string {
   const domain = normalizedEmail(person.email)?.split('@')[1]
   return domain && !personalDomains.has(domain) ? domain : ''
 }
@@ -76,8 +97,9 @@ export function medicalCompanyDomain(person: Person): string {
 export function groupPeople<Row extends { p: Person }>(rows: Row[]) {
   const groups = new Map<string, { domain: string; label: string; people: Row[] }>()
   for (const row of rows) {
-    const domain = medicalCompanyDomain(row.p)
-    const label = domain ? domain.split('.')[0].replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : ''
+    const domain = companyDomain(row.p)
+    // north-line.example is North-Line: a hyphen is part of the name
+    const label = domain ? domain.split('.')[0].replace(/_+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : ''
     if (!groups.has(domain)) groups.set(domain, { domain, label, people: [] })
     groups.get(domain)!.people.push(row)
   }

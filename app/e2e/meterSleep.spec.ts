@@ -33,7 +33,7 @@ test('the level meter stops drawing while its window is hidden and once the room
     // the fake mic falls silent: the meter settles at rest, still drawn, and the loop sleeps
     await expect(wave).toHaveAttribute('data-live', '0', { timeout: 30_000 })
     await expect(wave).toHaveAttribute('data-level', '0.00')
-    expect((await meterHeights(wave)).map(Math.round)).toEqual([3, 3, 3, 3, 3])
+    expect((await meterHeights(wave)).map(Math.round)).toEqual([4, 4, 4, 4, 4])
     await page.waitForTimeout(500)
     await expect(wave).toHaveAttribute('data-live', '0')
   } finally { await app.close() }

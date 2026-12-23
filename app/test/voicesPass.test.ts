@@ -28,10 +28,10 @@ const wait = (ms = 5) => new Promise((r) => setTimeout(r, ms))
 /** two voices taking turns: the lines of the other side, each a voice of its own in turn */
 const twoVoices: TellApart = async (request) => ({ turns: request.spans.map((s, i) => ({ ...s, voice: i % 2 })), voices: 2 })
 
-function setup(o: { tellApart?: TellApart; on?: () => boolean; model?: () => string | undefined; recording?: () => boolean; smallMac?: boolean; summaryWaitMs?: number; speakers?: Array<string | null>; room?: Array<string | null>; passed?: Map<string, number>; audio?: (track: string) => string | null } = {}) {
+function setup(o: { source?: string; tellApart?: TellApart; on?: () => boolean; model?: () => string | undefined; recording?: () => boolean; smallMac?: boolean; summaryWaitMs?: number; speakers?: Array<string | null>; room?: Array<string | null>; passed?: Map<string, number>; audio?: (track: string) => string | null } = {}) {
   const store = openStore(join(tmp(), 'yogurt.db'))
   stores.push(store)
-  const m = store.createMeeting({ title: 'Sync', startedAt: 1, endedAt: 2, eventId: null, app: null, attendees: [], state: 'stopped' })
+  const m = store.createMeeting({ title: 'Sync', startedAt: 1, endedAt: 2, eventId: null, app: null, attendees: [], state: 'stopped', ...(o.source ? { source: o.source } : {}) })
   const speakers = o.speakers ?? [null, null, null, null]
   store.addSegments([
     ...(o.room ? o.room.map((speaker, i) => ({ meetingId: m.id, track: 'me' as const, startMs: 100_000 + i * 2000, endMs: 101_800 + i * 2000, text: `Room line ${i + 1}.`, speaker })) : [{ meetingId: m.id, track: 'me' as const, startMs: 0, endMs: 900, text: 'Shall we start?', speaker: null }]),
@@ -54,16 +54,21 @@ function setup(o: { tellApart?: TellApart; on?: () => boolean; model?: () => str
 }
 
 describe('telling the voices of a finished meeting apart', () => {
-  it('labels the lines of the other side that have no name, and leaves the mic\'s side alone', async () => {
-    const s = setup()
-    await s.voices.run(s.m.id)
-    expect(s.them()).toEqual(['Speaker 1', 'Speaker 2', 'Speaker 1', 'Speaker 2'])
-    expect(s.store.segments(s.m.id).find((x) => x.track === 'me')?.speaker).toBeNull()
-    expect(s.changed).toEqual([s.m.id])
-    expect(s.asked[0]).toMatchObject({ file: '/meetings/them.ogg', helper: '/bin/yogurt-audio', embedding: '/models/voices/voice.onnx' })
-  })
   // on call audio one voice can sound like two: numbering the lines the call app didn't name put Speaker 1 and Speaker 2
   // beside people it had named. A call that names people is left to its names.
+  // #230: Zoom marked nobody talking all call, but showed who was unmuted. Each voice spoke while one person was
+  // unmuted far more than usual, so it takes that name rather than a number.
+  it('names a voice after the one person unmuted while it spoke, when the call app marked nobody talking', async () => {
+    const halves: TellApart = async () => ({ turns: [{ startMs: 0, endMs: 25_000, voice: 0 }, { startMs: 25_000, endMs: 52_000, voice: 1 }], voices: 2 })
+    const s = setup({ tellApart: halves, speakers: Array(26).fill(null) })
+    s.store.saveRecordingSpeakers(s.m.id, [
+      { ms: 0, speaking: [], participants: ['Ana Ruiz', 'Bo Park', 'Me Myself'], me: 'Me Myself', unmuted: ['Ana Ruiz', 'Me Myself'] },
+      { ms: 25_000, speaking: [], participants: ['Ana Ruiz', 'Bo Park', 'Me Myself'], me: 'Me Myself', unmuted: ['Bo Park'] },
+    ])
+    await s.voices.run(s.m.id)
+    expect(s.them().slice(0, 12)).toEqual(Array(12).fill('Ana Ruiz'))
+    expect(s.them().slice(13)).toEqual(Array(13).fill('Bo Park'))
+  })
   it('on a call where the call app named someone, nothing is told apart: the lines with no name stay as they are', async () => {
     const s = setup({ speakers: ['Priya Nair', null, null, null] })
     await s.voices.run(s.m.id)
@@ -75,25 +80,26 @@ describe('telling the voices of a finished meeting apart', () => {
     let late!: () => void
     const s = setup({ tellApart: async (r, signal) => { late(); return twoVoices(r, signal) } })
     late = () => s.store.setSegmentSpeakers([{ id: s.store.segments(s.m.id).filter((x) => x.track === 'them')[1].id, speaker: 'Dana Lund' }])
+    s.store.saveRecordingSpeakers(s.m.id, [{ ms: 0, speaking: [], participants: ['Dana Lund', 'Me Myself'], me: 'Me Myself', unmuted: ['Dana Lund'] }])
     await s.voices.run(s.m.id)
     expect(s.them()).toEqual([null, 'Dana Lund', null, null])
   })
   it('does nothing when it is turned off in Settings', async () => {
-    const s = setup({ on: () => false })
+    const s = setup({ room: [null, null, null, null], on: () => false })
     await s.voices.run(s.m.id)
     await s.voices.forSummary(s.m.id)
     expect(s.asked).toEqual([])
-    expect(s.them()).toEqual([null, null, null, null])
+    expect(s.mic()).toEqual([null, null, null, null])
   })
   it('does nothing until the voice model is on the computer, and holds nothing back for it', async () => {
     let model: string | undefined
-    const s = setup({ model: () => model })
+    const s = setup({ room: [null, null, null, null], model: () => model })
     await s.voices.forSummary(s.m.id)
     expect(s.asked).toEqual([])
     expect(s.logs.join('\n')).toMatch(/voice model/)
     model = '/models/voices/voice.onnx'
     await s.voices.run(s.m.id)
-    expect(s.them()).toEqual(['Speaker 1', 'Speaker 2', 'Speaker 1', 'Speaker 2'])
+    expect(s.mic()).toEqual(['Speaker 1', 'Speaker 2', 'Speaker 1', 'Speaker 2'])
   })
   it('does nothing while the meeting records, or when every line already has a name', async () => {
     const s = setup({ speakers: ['Priya Nair', 'Priya Nair'] })
@@ -103,14 +109,14 @@ describe('telling the voices of a finished meeting apart', () => {
     expect(s.asked).toEqual([])
   })
   it('asked for twice at once, it runs once', async () => {
-    const s = setup()
+    const s = setup({ room: [null, null, null, null] })
     await Promise.all([s.voices.run(s.m.id), s.voices.run(s.m.id), s.voices.forSummary(s.m.id)])
     expect(s.asked).toHaveLength(1)
   })
   it('goes through the model queue: never next to a notes job', async () => {
     const order: string[] = []
     let release!: () => void
-    const s = setup({ tellApart: async (r, signal) => { order.push('voices'); return twoVoices(r, signal) } })
+    const s = setup({ room: [null, null, null, null], tellApart: async (r, signal) => { order.push('voices'); return twoVoices(r, signal) } })
     const summary = s.queue.enqueue(async () => { order.push('summary starts'); await new Promise<void>((r) => { release = r }); order.push('summary ends') }, 'enhance', 'other')
     const run = s.voices.run(s.m.id)
     await wait(20)
@@ -121,7 +127,7 @@ describe('telling the voices of a finished meeting apart', () => {
   it('on a small Mac a recording that starts stops it, and it runs again once the recording is over', async () => {
     let recording = false, tries = 0
     const stopped: boolean[] = []
-    const s = setup({ recording: () => recording, smallMac: true, tellApart: (r, signal) => new Promise((resolve, reject) => {
+    const s = setup({ room: [null, null, null, null], recording: () => recording, smallMac: true, tellApart: (r, signal) => new Promise((resolve, reject) => {
       if (++tries === 2) return resolve(twoVoices(r, signal))
       signal.addEventListener('abort', () => { stopped.push(true); reject(new Error('stopped')) })
     }) })
@@ -129,17 +135,17 @@ describe('telling the voices of a finished meeting apart', () => {
     await until(() => expect(tries).toBe(1))
     recording = true; s.queue.recordingChanged()
     await until(() => expect(stopped).toEqual([true]))
-    expect(s.them()).toEqual([null, null, null, null])
+    expect(s.mic()).toEqual([null, null, null, null])
     recording = false; s.queue.recordingChanged()
     await run
     expect(tries).toBe(2)
-    expect(s.them()).toEqual(['Speaker 1', 'Speaker 2', 'Speaker 1', 'Speaker 2'])
+    expect(s.mic()).toEqual(['Speaker 1', 'Speaker 2', 'Speaker 1', 'Speaker 2'])
   })
   it('a pass that fails is over, without throwing: the lines stay as they were', async () => {
-    const s = setup({ tellApart: async () => { throw new Error('the voices process ended (1)') } })
+    const s = setup({ room: [null, null, null, null], tellApart: async () => { throw new Error('the voices process ended (1)') } })
     await expect(s.voices.run(s.m.id)).resolves.toBeUndefined()
     await expect(s.voices.forSummary(s.m.id)).resolves.toBeUndefined()
-    expect(s.them()).toEqual([null, null, null, null])
+    expect(s.mic()).toEqual([null, null, null, null])
   })
 })
 
@@ -161,8 +167,9 @@ describe('a room heard on one microphone', () => {
     await s.voices.run(s.m.id)
     expect(s.mic()).toEqual(['Dana Lund', 'Speaker 1', 'Dana Lund', 'Speaker 1', 'Dana Lund', 'Speaker 1', 'Dana Lund'])
   })
-  it('on a call the mic is always the person: only the other side is told apart', async () => {
+  it('on a call the mic is always the person: only the other side is listened to, for the names Zoom gave', async () => {
     const s = setup()
+    s.store.saveRecordingSpeakers(s.m.id, [{ ms: 0, speaking: [], participants: ['Ana Ruiz', 'Me Myself'], me: 'Me Myself', unmuted: ['Ana Ruiz'] }])
     await s.voices.run(s.m.id)
     expect(s.mic()).toEqual([null])
     expect(s.asked[0]).toMatchObject({ file: '/meetings/them.ogg' })
@@ -260,30 +267,30 @@ describe('the summary waits for the voices, but not for long', () => {
   it('a slow pass is put behind the summary, and its labels land afterwards', async () => {
     const order: string[] = []
     let tries = 0
-    const s = setup({ summaryWaitMs: 30, tellApart: (r, signal) => new Promise((resolve, reject) => {
+    const s = setup({ room: [null, null, null, null], summaryWaitMs: 30, tellApart: (r, signal) => new Promise((resolve, reject) => {
       order.push(`voices ${++tries}`)
       if (tries === 2) return resolve(twoVoices(r, signal))
       signal.addEventListener('abort', () => reject(new Error('stopped')))
     }) })
     await s.voices.forSummary(s.m.id)
     // the wait is over, the pass is not
-    expect(s.them()).toEqual([null, null, null, null])
+    expect(s.mic()).toEqual([null, null, null, null])
     const summary = s.queue.enqueue(async () => { order.push('summary') }, 'enhance', s.m.id)
     await summary
     await s.voices.settled(s.m.id)
     expect(order).toEqual(['voices 1', 'summary', 'voices 2'])
-    expect(s.them()).toEqual(['Speaker 1', 'Speaker 2', 'Speaker 1', 'Speaker 2'])
+    expect(s.mic()).toEqual(['Speaker 1', 'Speaker 2', 'Speaker 1', 'Speaker 2'])
   })
   it('a pass that never ends holds the summary back no longer than that', async () => {
-    const s = setup({ summaryWaitMs: 20, tellApart: () => new Promise(() => {}) })
+    const s = setup({ room: [null, null, null, null], summaryWaitMs: 20, tellApart: () => new Promise(() => {}) })
     const before = Date.now()
     await s.voices.forSummary(s.m.id)
     expect(Date.now() - before).toBeLessThan(2000)
   })
   it('a quick pass is not waited on any longer than it takes', async () => {
-    const s = setup({ summaryWaitMs: 60_000 })
+    const s = setup({ room: [null, null, null, null], summaryWaitMs: 60_000 })
     await s.voices.forSummary(s.m.id)
-    expect(s.them()).toEqual(['Speaker 1', 'Speaker 2', 'Speaker 1', 'Speaker 2'])
+    expect(s.mic()).toEqual(['Speaker 1', 'Speaker 2', 'Speaker 1', 'Speaker 2'])
   })
 })
 
@@ -390,5 +397,43 @@ describe("where the worker finds sherpa-onnx's libraries", () => {
     expect(workerEnv({}, 'linux', '/x/sherpa').LD_LIBRARY_PATH).toBe('/x/sherpa')
     const env = { PATH: '/bin' }
     expect(workerEnv(env, 'darwin', '/x/sherpa')).toBe(env)
+  })
+})
+
+describe('on a call the voices never number anyone: the call app names people, or they stay Them', () => {
+  it('a call whose app named no one is left alone: nothing is listened to, nothing labeled', async () => {
+    const s = setup()
+    await s.voices.run(s.m.id)
+    expect(s.asked).toEqual([])
+    expect(s.them()).toEqual([null, null, null, null])
+    expect(s.changed).toEqual([])
+  })
+  it('Zoom showing who was unmuted still names a voice, and a voice no one fits stays as it is, without a number', async () => {
+    const halves: TellApart = async () => ({ turns: [{ startMs: 0, endMs: 25_000, voice: 0 }, { startMs: 25_000, endMs: 52_000, voice: 1 }], voices: 2 })
+    const s = setup({ tellApart: halves, speakers: Array(26).fill(null) })
+    // Ana alone unmuted for the first voice; for the second, two people: no one fits
+    s.store.saveRecordingSpeakers(s.m.id, [
+      { ms: 0, speaking: [], participants: ['Ana Ruiz', 'Bo Park', 'Cy Lee', 'Me Myself'], me: 'Me Myself', unmuted: ['Ana Ruiz', 'Me Myself'] },
+      { ms: 25_000, speaking: [], participants: ['Ana Ruiz', 'Bo Park', 'Cy Lee', 'Me Myself'], me: 'Me Myself', unmuted: ['Bo Park', 'Cy Lee'] },
+    ])
+    await s.voices.run(s.m.id)
+    expect(s.them().slice(0, 12)).toEqual(Array(12).fill('Ana Ruiz'))
+    expect(s.them().slice(13)).toEqual(Array(13).fill(null))
+  })
+  it('a room on one microphone is still told apart with numbers', async () => {
+    const s = setup({ room: [null, null, null, null] })
+    await s.voices.run(s.m.id)
+    expect(s.mic()).toEqual(['Speaker 1', 'Speaker 2', 'Speaker 1', 'Speaker 2'])
+  })
+})
+
+// #328: an uploaded recording is one file with no call behind it (a voice memo of a room), stored on the other side's
+// track. It is told apart with numbers like a room on one microphone, not left alone like a call.
+describe('an uploaded audio file', () => {
+  it('gets its voices numbered, though its lines sit on the other side\'s track', async () => {
+    const s = setup({ source: 'audio-file' })
+    await s.voices.run(s.m.id)
+    expect(s.asked[0]).toMatchObject({ file: '/meetings/them.ogg' })
+    expect(s.them()).toEqual(['Speaker 1', 'Speaker 2', 'Speaker 1', 'Speaker 2'])
   })
 })

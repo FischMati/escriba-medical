@@ -8,8 +8,10 @@ import type { AgendaEvent, CalendarStatus, MeetingCard } from '../../../shared/t
 import { rememberedScroll, useScrollMemory } from '../useScrollMemory'
 import { language, t } from '../../../shared/i18n'
 import { agendaNoteAction } from '../../../shared/agendaNote'
+import { matchesEvent } from '../../../shared/calendarIdentity'
 import { pickNext } from '../../../shared/comingUp'
 import { daysAgo, timeOf, useDay } from '../dates'
+import { eventTimeRange } from '../../../shared/dates'
 import { eventPhase, shiftDay, stepAgendaDay, weekDates } from '../agenda'
 import { useJoinWindow } from '../useJoinWindow'
 import { useAgendaCard } from '../useAgendaCard'
@@ -17,7 +19,7 @@ import { motion, scrollBehavior, usePopoverPresence } from '../motion'
 import { peopleSummary, personName, useMyName } from './People'
 
 type Actions = {
-  recording?: MeetingCard
+  recording?: Pick<MeetingCard, 'id' | 'eventId' | 'paused' | 'state'>
   onStart: (id: string) => Promise<void>
   onOpen: (id: string) => void
 }
@@ -60,9 +62,9 @@ export function Agenda({ revision, recording, onStart, onOpen, jumpTo }: Actions
         .then((day): Day => ({ at: selected, ...day }))
         .catch((): Day => ({ at: selected, status: 'error', events: [] }))
         .then((day) => {
+          if (startedIn !== generation.current) return undefined
           // Revoked access must not expose cached events when another date is selected.
           if (day.status !== 'granted') { generation.current++; days.current.clear() }
-          else if (startedIn !== generation.current) return undefined
           days.current.set(selected, day)
           return day
         })
@@ -84,12 +86,14 @@ export function Agenda({ revision, recording, onStart, onOpen, jumpTo }: Actions
     }
     // Keep a same-day refresh in place; never present an old day's actionable events under a new date.
     void load()
-    const timer = setInterval(() => void load(), 60_000)
+    const timer = setInterval(() => void load(), 5 * 60_000)
+    const clock = setInterval(() => setNow(Date.now()), 60_000)
     const focus = () => void load()
     const off = window.yogurt.meetings.onChange(() => void load())
     const offCalendars = window.yogurt.calendar.onChange(() => { generation.current++; days.current.clear(); pending.current.clear(); setLoaded(undefined); void load() })
+    const offEvents = window.yogurt.calendar.onEventsChange(() => void load())
     window.addEventListener('focus', focus)
-    return () => { seq.current++; off(); offCalendars(); clearInterval(timer); window.removeEventListener('focus', focus) }
+    return () => { seq.current++; off(); offCalendars(); offEvents(); clearInterval(timer); clearInterval(clock); window.removeEventListener('focus', focus) }
   }, [load, today, revision])
   const connect = () => void window.yogurt.calendar.connect().then(load, () => setLoaded({ at: selected, status: 'error', events: [] }))
   const chosen = new Date(selected)
@@ -162,7 +166,7 @@ export function Agenda({ revision, recording, onStart, onOpen, jumpTo }: Actions
           <h3>{failedCalendar ?? t('No meetings')}</h3>
           {failedCalendar && <button type="button" className="workspace-button" onClick={() => void load()}>{t('Try again')}</button>}
         </div>
-          : calendar.events.map((event) => <Event key={event.id} event={event} me={me} now={now} near={event.id === primary} initial={event.id === defaultEvent?.id} selected={event.id === detail?.id} onInspect={(button, pointer) => { opener.current = button; setInspected({ at: selected, id: event.id, pointer }) }} recording={recording} />)}
+          : calendar.events.map((event) => <Event key={event.id} event={event} me={me} now={now} near={event.id === primary} initial={event.id === defaultEvent?.id} selected={event.id === detail?.id} onInspect={(button, pointer) => { opener.current = button; if (detail?.id === event.id) closeDetails(); else setInspected({ at: selected, id: event.id, pointer }) }} recording={recording} />)}
       </div></>)}
     </LoadingContent></div></ScrollFade>
     {calendar?.status === 'granted' && shownDetail && <EventDetails motionProps={presence.props} key={shownDetail.id} event={shownDetail} recording={recording} onStart={onStart} now={now} onOpen={onOpen} onClose={closeDetails} opener={opener.current} />}
@@ -173,7 +177,7 @@ export function Event({ event, me, now, near, initial, selected, onInspect, reco
   loading?: boolean; event: AgendaEvent; me: string; now: number; near: boolean; initial: boolean; selected: boolean; onInspect: (button: HTMLButtonElement, pointer: boolean) => void
 }) {
   const phase = eventPhase(event, now)
-  const mine = recording?.eventId === event.id
+  const mine = !!recording && matchesEvent(event, recording.eventId)
   const row = useRef<HTMLElement>(null)
   const height = useRef<number | undefined>(undefined)
   const animation = useRef<Animation | undefined>(undefined)
@@ -208,7 +212,7 @@ function EventDetails({ motionProps, event, recording, onOpen, onStart, now, onC
   const panel = useRef<HTMLDialogElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState(false)
-  const noteId = recording?.eventId === event.id ? recording.id : event.note?.id
+  const noteId = recording && matchesEvent(event, recording.eventId) ? recording.id : event.note?.id
   const action = agendaNoteAction(event, recording, now)
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -246,7 +250,7 @@ function EventDetails({ motionProps, event, recording, onOpen, onStart, now, onC
       <button className="ghost-btn workspace-icon" aria-label={t('Close')} onClick={() => onClose()}><X size={16} aria-hidden="true" /></button>
     </div>
     <div className="agenda-inspector-line agenda-inspector-time"><Clock size={15} aria-hidden="true" /><div>
-      <p>{timeOf(event.start)} – {timeOf(event.end)}</p>
+      <p>{eventTimeRange(event.start, event.end)}</p>
       <p className="agenda-inspector-muted">{new Date(event.start).toLocaleDateString(language(), { weekday: 'long', month: 'short', day: 'numeric' })}</p>
     </div></div>
     {event.attendees.length > 0 && <ScrollFade><div ref={scroll} className="agenda-inspector-line agenda-inspector-scroll" data-testid="agenda-detail-scroll"><UsersRound size={15} aria-hidden="true" /><div className="agenda-inspector-people">
@@ -263,7 +267,7 @@ function EventDetails({ motionProps, event, recording, onOpen, onStart, now, onC
     {url && <a className="workspace-button" title={t('Join meeting')} href={url} target="_blank" rel="noreferrer"><span>{t('Join meeting')}</span><ExternalLink size={12} aria-hidden="true" /></a>}
     </div>}
     </div>}
-    {failed && <p role="alert" className="text-danger">{t("Yogurt couldn't start the notes. Try again in a moment.")}</p>}
+    {failed && <p role="alert" className="text-danger">{t("Yogurt couldn't start the notes.")}</p>}
     </div>
   </dialog>
 }

@@ -15,13 +15,14 @@ vi.mock('electron', () => ({
   ShareMenu: class { constructor(item: unknown) { shareMenus.push(item) } popup = popup },
   ClipboardItem: class { constructor(public items: Record<string, string>) {} },
   clipboard: { write: async (items: Array<{ items: Record<string, string> }>) => { if (state.clipboardFails) throw new Error('no'); written.push(items[0].items) } },
-  dialog: { showSaveDialog: async () => state.dialog },
+  dialog: { showSaveDialog: vi.fn(async () => state.dialog) },
 }))
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>()
   return { ...actual, writeFile: vi.fn(actual.writeFile), rename: vi.fn(actual.rename), rm: vi.fn(actual.rm) }
 })
 
+import { dialog } from 'electron'
 import type { Segment } from '../src/shared/types'
 import { hookShare } from '../src/main/share'
 
@@ -62,7 +63,7 @@ describe('share:app-link', () => {
     vi.stubGlobal('process', Object.create(process, { platform: { value: 'darwin' } }))
     const open = handlers.get('share:app-link')!
     expect(open(event, 20.5, 42, 'unrelated renderer data')).toBe(true)
-    expect(shareMenus).toEqual([{ urls: ['https://fischmati.github.io/escriba-medical'] }])
+    expect(shareMenus).toEqual([{ urls: ['https://yogurt.so'] }])
     expect(popup).toHaveBeenCalledWith({ window, x: 31, y: 63 })
     expect(open(event, -3, 501)).toBe(true)
     expect(popup).toHaveBeenLastCalledWith({ window, x: 0, y: 399 })
@@ -91,11 +92,14 @@ describe('share:copy', () => {
     includeCredit = on
     store.notes = () => ({ mine: 'my line', enhanced: '## Plan', edited: true })
     expect(await call('share:copy', 'm', 'notes', 'enhanced')).toBe('copied')
-    expect(written.at(-1)!['text/plain']).toBe(on ? 'Plan\n\nRecorded with Escriba Medical · fischmati.github.io/escriba-medical' : 'Plan')
+    // the meeting's title and date come first, so a pasted summary still says which meeting it was
+    expect(written.at(-1)!['text/plain']).toMatch(/^Sync\n\n.+\n\n/)
+    expect(written.at(-1)!['text/plain']).toMatch(on ? /\nPlan\n\nRecorded with Yogurt · yogurt\.so$/ : /\nPlan$/)
+    expect(written.at(-1)!['text/html']).toMatch(/^<h2>Sync<\/h2>/)
     if (on) {
-      expect(written.at(-1)!['text/html']).toMatch(/^<h2>Plan<\/h2><p[^>]*><small>Recorded with <a href="https:\/\/fischmati\.github\.io\/escriba-medical"[^>]*>Escriba Medical<\/a> · fischmati\.github\.io\/escriba-medical<\/small><\/p>$/)
+      expect(written.at(-1)!['text/html']).toMatch(/<h2>Plan<\/h2><p[^>]*><small>Recorded with <a href="https:\/\/yogurt\.so"[^>]*>Yogurt<\/a> · yogurt\.so<\/small><\/p>$/)
     } else {
-      expect(written.at(-1)!['text/html']).toBe('<h2>Plan</h2>')
+      expect(written.at(-1)!['text/html']).toMatch(/<h2>Plan<\/h2>$/)
     }
     const personal = { 'text/plain': 'my line', 'text/html': '<p>my line</p>' }
     expect(await call('share:copy', 'm', 'notes', 'mine')).toBe('copied')
@@ -113,6 +117,18 @@ describe('share:copy', () => {
       'text/html': '<p><strong>You</strong> (0:00)</p><p>Spoken words.</p>',
     })
   })
+  it('copies and saves the transcript as it reads on screen: clean', async () => {
+    hookShare({ store: store as never, includeRecordingCredit: () => includeCredit, window: () => undefined })
+    segments = [
+      { id: 1, meetingId: 'm', track: 'them', startMs: 0, endMs: 2000, text: 'Um, so I I think the plan is fine,', speaker: 'Ada' },
+      { id: 2, meetingId: 'm', track: 'me', startMs: 1500, endMs: 1800, text: 'Mm-hmm.', speaker: null },
+      { id: 3, meetingId: 'm', track: 'them', startMs: 2100, endMs: 4000, text: 'and we can ship it on Tuesday.', speaker: 'Ada' },
+    ]
+    expect(await call('share:copy', 'm', 'transcript', 'mine')).toBe('copied')
+    expect(written.at(-1)!['text/plain']).toBe('Ada (0:00)\nSo I think the plan is fine, and we can ship it on Tuesday.')
+    expect(await call('share:save', 'm', 'mine')).toBe('saved')
+    expect(readFileSync(state.dialog.filePath!, 'utf8').includes('I I think')).toBe(false)
+  })
   it('checks what it is given', async () => {
     expect(await call('share:copy', 5, 'notes', 'mine')).toBe('nothing')
     expect(await call('share:copy', 'm', 'other', 'mine')).toBe('nothing')
@@ -124,12 +140,12 @@ describe('share:copy', () => {
     expect(await call('share:copy', 'm', 'transcript', 'mine')).toBe('nothing')
     expect(written).toHaveLength(0)
   })
-  it('does not substitute My notes for an explicitly emptied Enhanced result', async () => {
-    store.notes = () => ({ mine: 'unrelated My notes', enhanced: '', edited: true })
+  it.each(['', '  \n ', '# ', '## ', '### ', '## \n\n### '])('does not copy a header or substitute My notes for an emptied Enhanced result (%j)', async enhanced => {
+    store.notes = () => ({ mine: 'unrelated My notes', enhanced, edited: true })
     expect(await call('share:copy', 'm', 'notes', 'enhanced')).toBe('nothing')
     expect(written).toHaveLength(0)
     expect(await call('share:save', 'm', 'enhanced')).toBe('saved')
-    expect(readFileSync(state.dialog.filePath!, 'utf8')).not.toContain('unrelated My notes')
+    expect(readFileSync(state.dialog.filePath!, 'utf8')).toContain('## My notes\n\nunrelated My notes')
   })
   it('says so when the clipboard refuses', async () => {
     state.clipboardFails = true
@@ -138,6 +154,21 @@ describe('share:copy', () => {
 })
 
 describe('share:save', () => {
+  it.each(['mine', 'enhanced'])('saves summary, personal notes and transcript from either tab (%s)', async side => {
+    store.notes = () => ({ mine: 'Personal action item', enhanced: '## Decisions\nShip the release', edited: true })
+    segments = [{ id: 1, meetingId: 'm', track: 'me', startMs: 0, endMs: 1000, text: 'Spoken decision.', speaker: null }]
+    expect(await call('share:save', 'm', side)).toBe('saved')
+    const text = readFileSync(state.dialog.filePath!, 'utf8')
+    expect(text).toContain('## Decisions\nShip the release')
+    expect(text).toContain('## My notes\n\nPersonal action item')
+    expect(text).toContain('## Transcript')
+    expect(text).toContain('Spoken decision.')
+  })
+
+  it('names the save panel after the menu action', async () => {
+    expect(await call('share:save', 'm', 'mine')).toBe('saved')
+    expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'Save as file' }))
+  })
   it('replaces an existing file where the dialog says, with complete Markdown and no temporary files', async () => {
     writeFileSync(state.dialog.filePath!, 'previous notes')
     expect(await call('share:save', 'm', 'mine')).toBe('saved')
@@ -147,7 +178,7 @@ describe('share:save', () => {
   it('reads the current credit preference for each Markdown export, including My notes', async () => {
     expect(await call('share:save', 'm', 'mine')).toBe('saved')
     const credited = readFileSync(state.dialog.filePath!, 'utf8')
-    const credit = ' · Recorded with [Escriba Medical](https://fischmati.github.io/escriba-medical)'
+    const credit = ' · Recorded with [Yogurt](https://yogurt.so)'
     expect(credited.split('\n')[2]).toContain(credit)
     includeCredit = false
     expect(await call('share:save', 'm', 'mine')).toBe('saved')

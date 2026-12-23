@@ -30,11 +30,11 @@ export function clock(ms: number): string {
 }
 
 /** Lines in a row from the same voice, so each turn shows its name and time once */
-export function turns<L extends Pick<Said, 'track' | 'startMs' | 'speaker'> & { endMs?: number }>(lines: L[], pauses?: ReadonlyMap<number, unknown>): L[][] {
+export function turns<L extends Pick<Said, 'track' | 'startMs' | 'speaker'> & { endMs?: number }>(lines: L[]): L[][] {
   const out: L[][] = []
   for (const l of lines) {
     const turn = out[out.length - 1], prev = turn?.[turn.length - 1]
-    const same = prev && !pauses?.has(l.startMs) && prev.track === l.track && prev.speaker === l.speaker && l.startMs - (prev.endMs ?? prev.startMs) < NEW_TURN_AFTER_MS
+    const same = prev && prev.track === l.track && prev.speaker === l.speaker && l.startMs - (prev.endMs ?? prev.startMs) < NEW_TURN_AFTER_MS
     if (same) turn.push(l)
     else out.push([l])
   }

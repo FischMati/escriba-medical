@@ -22,7 +22,7 @@ export const permissionCopy = (k: PermissionKind): { icon: typeof Mic; name: str
       pane: t('Calendars'), where: t('In Calendars, find Yogurt and turn it on.'),
     }
     case 'notifications': return {
-      icon: Bell, name: t('Notifications'), reason: t('You can get a reminder when Yogurt detects a call.'),
+      icon: Bell, name: t('Notifications'), reason: t('Meeting reminders show up as macOS notifications.'),
       pane: t('Notifications'), where: t('In Notifications, click Yogurt, then turn on Allow notifications.'),
     }
     case 'accessibility': return {

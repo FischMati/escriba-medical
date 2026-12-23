@@ -33,13 +33,16 @@ describe('people on a note', () => {
   })
 })
 
-it('the people chip uses two first names, excludes me and invites adding to an empty list', () => {
+it('the header uses five first names, excludes me and invites adding to an empty list', () => {
   const p = (name: string) => ({ name, email: null })
   expect(peopleChipSummary([], 'Sam Rivera').label).toBe('Add attendees')
   expect(peopleChipSummary([p(' sam rivera ')], 'Sam Rivera').label).toBe('Add attendees')
   expect(peopleChipSummary([p('Jamie Quill')], 'Sam Rivera').label).toBe('Jamie')
   expect(peopleChipSummary(['Jamie Quill', 'Sam Rivera', 'Bo Park'].map(p), 'Sam Rivera').label).toBe('Jamie, Bo')
-  expect(peopleChipSummary(['Jamie Quill', 'Bo Park', 'Ann Lee'].map(p), 'Sam Rivera')).toEqual({ names: 'Jamie, Bo', more: 1, label: 'Jamie, Bo and 1 more' })
+  expect(peopleChipSummary(['Jamie Quill', 'Bo Park', 'Ann Lee'].map(p), 'Sam Rivera')).toEqual({ names: 'Jamie, Bo, Ann', more: 0, label: 'Jamie, Bo, Ann' })
+  const attendees = ['Jamie Quill', 'Sam Rivera', 'Bo Park', 'Ann Lee', 'Di Wu', 'Eli Grey', 'Finn Day', 'Gia Ray'].map(p)
+  expect(peopleChipSummary(attendees.slice(0, 6), 'Sam Rivera')).toEqual({ names: 'Jamie, Bo, Ann, Di, Eli', more: 0, label: 'Jamie, Bo, Ann, Di, Eli' })
+  expect(peopleChipSummary(attendees, 'Sam Rivera')).toEqual({ names: 'Jamie, Bo, Ann, Di, Eli', more: 2, label: 'Jamie, Bo, Ann, Di, Eli and 2 more' })
 })
 
 it.each([
@@ -50,7 +53,7 @@ it.each([
   const initial = language()
   try {
     setLanguage(locale)
-    const attendees = ['דנה', 'Bo', ...Array(more).fill('Jo')].map(name => ({ name, email: null }))
+    const attendees = ['דנה', 'Bo', 'Ann', 'Di', 'Eli', ...Array(more).fill('Jo')].map(name => ({ name, email: null }))
     const { names, label } = peopleChipSummary(attendees, '')
     expect(label).toBe(`${names} ${phrase}`)
     const html = renderToStaticMarkup(createElement(People, { m: { attendees } as Meeting }))

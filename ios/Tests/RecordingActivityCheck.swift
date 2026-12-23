@@ -11,6 +11,9 @@ import Foundation
     static func recover() async { recoveries += 1 }
 }
 @MainActor final class RecordingController {
+    static var canStartOutOfSight = true
+    static var failsToStart = false
+    var failsToStop = false
     var id = UUID().uuidString
     var state = RecordingState()
     var starts = 0
@@ -27,12 +30,17 @@ import Foundation
     func start(model: AppModel) async {
         guard state.begin() else { return }
         starts += 1
+        if Self.failsToStart { state.fail("iOS refused"); return }
         _ = state.started(at: .now)
     }
     func pause() { _ = state.pause(.byYou, at: .now) }
     func resume() { _ = state.resume(at: .now) }
     func refreshActivity() async { refreshes += 1 }
-    func stopFromIntent() async { stops += 1; _ = state.stop(at: .now); _ = state.finished() }
+    func stopFromIntent() async {
+        stops += 1
+        guard state.stop(at: .now) else { return }
+        if failsToStop { state.fail("disk full") } else { _ = state.finished() }
+    }
 }
 
 @main struct RecordingActivityCheck {
@@ -132,6 +140,44 @@ import Foundation
         assert(RecordingActivity.recoveries == 1)
         do { try await RecordingCommands.perform(.togglePause, recordingID: recording.id); assertionFailure("cannot resume a dead process") } catch { }
         assert(RecordingActivity.recoveries == 2)
+        // Shortcuts, the Action Button and the Record control: no id means whichever recording is going.
+        try await RecordingCommands.perform(.stop)
+        assert(model.recording === recording && recording.stops == 1)
+        try await RecordingCommands.perform(.start)
+        let started = model.recording!
+        assert(started !== recording && started.starts == 1 && started.state.phase == .recording)
+        try await RecordingCommands.perform(.start)
+        try await RecordingCommands.perform(.toggle, recordingID: recording.id)
+        assert(model.recording === started && started.starts == 1 && started.stops == 0)
+        try await RecordingCommands.perform(.toggle)
+        assert(started.stops == 1 && started.state.phase == .finished)
+        try await RecordingCommands.perform(.toggle)
+        let next = model.recording!
+        assert(next !== started && next.starts == 1 && next.state.isLive)
+        try await RecordingCommands.perform(.togglePause, recordingID: next.id)
+        try await RecordingCommands.perform(.toggle)
+        assert(next.stops == 1 && next.state.phase == .finished)
+        // A Stop that fails says why; it never asks to open Record, which would start another recording.
+        try await RecordingCommands.perform(.start)
+        let stopFails = model.recording!
+        stopFails.failsToStop = true
+        do { try await RecordingCommands.perform(.toggle); assertionFailure("stop failure must surface") }
+        catch RecordingIntentError.failed(let message) { assert(message == "disk full") }
+        // What can't start out of sight asks for the Record screen, and leaves nothing running.
+        func asksForRecord(_ command: RecordingCommand) async -> Bool {
+            do { try await RecordingCommands.perform(command); return false }
+            catch RecordingIntentError.openApp { return RecordingController.active == nil }
+            catch { return false }
+        }
+        RecordingController.canStartOutOfSight = false
+        var asked = await asksForRecord(.start); assert(asked)
+        asked = await asksForRecord(.toggle); assert(asked)
+        RecordingController.canStartOutOfSight = true
+        RecordingController.failsToStart = true
+        asked = await asksForRecord(.start); assert(asked)
+        RecordingController.failsToStart = false
+        AppModel.current = nil
+        asked = await asksForRecord(.toggle); assert(asked)
         for text in [String(repeating: "👨‍👩‍👧‍👦", count: 400), String(repeating: "\\\"\n", count: 1000), "a" + String(repeating: "\u{0301}", count: 10_000)] {
             let rows = (0..<8).map { RecordingActivityLine(id: $0, text: text) }
             let payload = RecordingActivityState(elapsed: 3, paused: false, transcript: text, showsTranscript: true, lines: rows)
@@ -156,6 +202,6 @@ import Foundation
         let count = updates.count
         await lifecycle.refresh("four", state: sample("after stop"))
         assert(lifecycle.recordingID == nil && updates.count == count)
-        print("PASS: timing, bounded/private payload, serialized updates, pause/resume/stop, stale requests, restart cleanup, intent routing and errors")
+        print("PASS: timing, bounded/private payload, serialized updates, pause/resume/stop, stale requests, restart cleanup, intent routing and errors, start/stop/toggle without an id")
     }
 }

@@ -1,5 +1,5 @@
 import type { Track } from '../main/capture'
-import type { Store } from '../main/store'
+import type { Store } from './medicalStore'
 import { loadEscribaBridge, signedSession, type EscribaNativeBridge, type LegacyMeetingExport } from './bridge'
 
 type Tracks = Partial<Record<Track, AsyncIterable<Float32Array>>>

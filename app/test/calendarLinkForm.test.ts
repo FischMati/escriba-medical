@@ -3,12 +3,15 @@ import {afterEach,expect,it,vi} from 'vitest'
 import {CalendarLinkForm} from '../src/renderer/src/components/CalendarLinkForm'
 import {Checkbox} from '../src/renderer/src/components/Checkbox'
 import {CalendarSettings} from '../src/renderer/src/components/CalendarSettings'
+import {Agenda,Event} from '../src/renderer/src/components/Agenda'
+import {LoadingContent} from '../src/renderer/src/components/LoadingContent'
 import {capabilities} from '../src/shared/platform'
 import {calendarAddress} from '../src/shared/calendarLink'
 import {LOCALES,setLanguage,t} from '../src/shared/i18n'
 
 vi.mock('react',async original=>({...await original<typeof import('react')>(),useState:vi.fn(),useEffect:vi.fn(),useLayoutEffect:vi.fn(),useRef:vi.fn(),useId:()=> 'calendar-address',useCallback:vi.fn()}))
-afterEach(()=>{vi.clearAllMocks();vi.unstubAllGlobals();setLanguage('en')})
+vi.mock('../src/renderer/src/components/TrashToast',()=>({toasts:{add:vi.fn(),close:vi.fn()}}))
+afterEach(()=>{vi.clearAllMocks();vi.clearAllTimers();vi.useRealTimers();vi.unstubAllGlobals();setLanguage('en')})
 const walk=(node:ReactNode):ReactElement<any>[]=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='object'&&'props' in node?[node as ReactElement<any>,...walk((node as ReactElement<any>).props.children)]:[]
 function harness(render:()=>ReactNode) {
  const states:unknown[]=[],refs:{current:unknown}[]=[],effects:{deps?:readonly unknown[];cleanup?:()=>void}[]=[]
@@ -28,8 +31,68 @@ function harness(render:()=>ReactNode) {
   vi.mocked(useEffect).mock.calls.forEach(([effect,deps],i)=>{const old=effects[i];if(!old||!deps||deps.some((v,j)=>!Object.is(v,old.deps?.[j]))){old?.cleanup?.();effects[i]={deps,cleanup:effect()||undefined}}})
  }
  run()
- return {run,focus,get:(id:string)=>walk(tree).find(e=>e.props['data-testid']===id)!,type:(type:unknown)=>walk(tree).find(e=>e.type===type)!,all:()=>walk(tree)}
+ return {run,focus,stop:()=>effects.forEach(effect=>effect.cleanup?.()),get:(id:string)=>walk(tree).find(e=>e.props['data-testid']===id)!,type:(type:unknown)=>walk(tree).find(e=>e.type===type)!,all:()=>walk(tree)}
 }
+
+const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve() }
+function agenda(day=vi.fn().mockResolvedValue({status:'granted',events:[]})) {
+ vi.useFakeTimers({now:new Date(2026,11,10,10)})
+ const changes=new Set<()=>void>(),eventsChanged=new Set<()=>void>()
+ vi.stubGlobal('window',{addEventListener:vi.fn(),removeEventListener:vi.fn(),yogurt:{
+  settings:{get:async()=>({myName:'Me'})},meetings:{onChange:()=>()=>{}},
+  calendar:{day,onChange:(fn:()=>void)=>{changes.add(fn);return()=>changes.delete(fn)},onEventsChange:(fn:()=>void)=>{eventsChanged.add(fn);return()=>eventsChanged.delete(fn)}},
+ }})
+ const h=harness(()=>Agenda({revision:0,onStart:async()=>{},onOpen(){}}))
+ return {...h,day,change:()=>[...changes].forEach(fn=>fn()),eventsChanged:()=>[...eventsChanged].forEach(fn=>fn())}
+}
+it('refreshes Agenda event changes in place while calendar selection changes still reset it',async()=>{
+ const event={id:'meeting',title:'Original meeting',start:+new Date(2026,11,10,11),end:+new Date(2026,11,10,12),attendees:[],url:null}
+ const day=vi.fn().mockResolvedValue({status:'granted',events:[event]})
+ const h=agenda(day);await flush();h.run()
+ expect(h.type(LoadingContent).props.pending).toBe(false)
+ expect(h.type(Event).props.event.title).toBe('Original meeting')
+ let reply!:(value:unknown)=>void
+ day.mockImplementationOnce(()=>new Promise(resolve=>{reply=resolve}))
+ h.eventsChanged();h.run()
+ expect(day).toHaveBeenCalledTimes(2)
+ expect(h.type(LoadingContent).props.pending).toBe(false)
+ expect(h.type(Event).props.event.title).toBe('Original meeting')
+ reply({status:'granted',events:[{...event,title:'Updated meeting'}]});await flush();h.run()
+ expect(h.type(Event).props.event.title).toBe('Updated meeting')
+ day.mockImplementationOnce(()=>new Promise(resolve=>{reply=resolve}))
+ h.change();h.run()
+ expect(h.type(LoadingContent).props.pending).toBe(true)
+ expect(h.type(Event)).toBeUndefined()
+ reply({status:'granted',events:[{...event,title:'Selected calendar meeting'}]});await flush();h.run()
+ expect(h.type(Event).props.event.title).toBe('Selected calendar meeting')
+ h.stop();h.eventsChanged()
+ expect(day).toHaveBeenCalledTimes(3)
+})
+it('ignores a superseded failed read while a calendar change is loading',async()=>{
+ const h=agenda();await flush()
+ let stale!:(value:unknown)=>void,current!:(value:unknown)=>void
+ h.day.mockImplementationOnce(()=>new Promise(resolve=>{stale=resolve}))
+  .mockImplementationOnce(()=>new Promise(resolve=>{current=resolve}))
+ h.change();h.change()
+ stale({status:'denied',events:[]});await flush()
+ current({status:'granted',events:[]});await flush();h.run()
+ expect(h.day).toHaveBeenCalledTimes(3)
+ h.stop()
+})
+it('reads the Agenda every five minutes, while changes and focus can refresh it immediately',async()=>{
+ const h=agenda();await flush()
+ expect(h.day).toHaveBeenCalledOnce()
+ await vi.advanceTimersByTimeAsync(299_999)
+ expect(h.day).toHaveBeenCalledOnce()
+ await vi.advanceTimersByTimeAsync(1)
+ expect(h.day).toHaveBeenCalledTimes(2)
+ h.change();await flush()
+ expect(h.day).toHaveBeenCalledTimes(3)
+ for(const [name,fn] of vi.mocked(window.addEventListener).mock.calls)if(name==='focus')(fn as ()=>void)()
+ await flush();expect(h.day).toHaveBeenCalledTimes(4)
+ h.stop();await vi.advanceTimersByTimeAsync(300_000)
+ expect(h.day).toHaveBeenCalledTimes(4)
+})
 it.each(['', 'not a calendar', 'ftp://example.com/calendar.ics', 'javascript:alert(1)'])('does not submit an invalid calendar address %j',async url=>{
  const addLink=vi.fn();vi.stubGlobal('window',{yogurt:{calendar:{addLink}}})
  const h=harness(()=>CalendarLinkForm({only:'other',onConnected:vi.fn()}))
@@ -82,7 +145,7 @@ it('says plainly when a calendar is too big to read, not that it could not be re
  h.get('calendar-link-input').props.onChange({target:{value:'https://example.com/cal.ics'}});h.run()
  h.get('calendar-link-form').props.onSubmit({preventDefault(){}});h.run()
  finish({ok:false,error:'too-big'});await Promise.resolve();await Promise.resolve();h.run()
- expect(h.get('calendar-link-error').props.children).toBe('This calendar is too big for Escriba Medical to read.')
+ expect(h.get('calendar-link-error').props.children).toBe('This calendar is too big for Yogurt to read.')
  expect(h.get('calendar-link-error').props.children).not.toContain("couldn't reach")
 })
 it('uses the same keyboard dismissal in setup while keeping its existing extra action',()=>{
@@ -110,8 +173,7 @@ it.each([false,true])('restores Add focus after collapse and retains the mounted
 })
 it.each(['win32', 'linux'])('keeps focus on Meetings when an empty calendar form appears in Settings on %s', async platform => {
  const view = { status: 'notDetermined', calendars: [], hideEventsWithoutCallLink: false }
- // Escriba turns the calendar off on every system
- vi.stubGlobal('window', { yogurt: { capabilities: { ...capabilities(platform), calendarLink: true }, calendar: { list: async () => view } }, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+ vi.stubGlobal('window', { yogurt: { capabilities: capabilities(platform), calendar: { list: async () => view } }, addEventListener: vi.fn(), removeEventListener: vi.fn() })
  let connect = false
  const settings = harness(() => CalendarSettings({ connect }))
  await Promise.resolve()

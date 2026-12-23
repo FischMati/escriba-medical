@@ -49,6 +49,11 @@ export function setup(o: { enabled?: boolean; changes?: boolean; platform?: stri
     rename: rec('rename', (id: string, title: string) => { store.updateMeeting(id, { title, titleSource: 'user' }); return true }),
     setAttendees: rec('setAttendees', (id: string, people) => { store.updateMeeting(id, { attendees: people, keepAttendees: true }); return true }),
     linkEvent: rec('linkEvent', async (id: string, eventId: string) => { if (eventId !== EVENT.id) return false; store.updateMeeting(id, { eventId }); return true }),
+    prepare: rec('prepare', async (eventId: string) => {
+      if (eventId !== EVENT.id) return null
+      const had = store.meetingForEvent(EVENT.id)
+      return had?.id ?? store.createMeeting({ title: EVENT.title, startedAt: EVENT.start, endedAt: null, eventId: EVENT.id, app: null, attendees: EVENT.attendees, state: 'prepared' }).id
+    }),
     unlinkEvent: rec('unlinkEvent', (id: string) => { store.updateMeeting(id, { eventId: null }); return true }),
     trash: rec('trash', (id: string) => { store.trashMeeting(id); return 'trashed' as const }),
     restore: rec('restore', (id: string) => { store.restoreMeeting(id); return true }),

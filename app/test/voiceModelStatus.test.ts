@@ -39,7 +39,7 @@ it.each([
   if (state.phase === 'off') expect(html).toBe('')
   else {
     expect(html.replaceAll('&#x27;', "'")).toContain(text)
-    expect(html).toContain('class="settings-description settings-backup-status voice-model-status tabular-nums"')
+    expect(html).toContain('data-testid="voice-model-status"')
     expect(html).toContain('role="status"')
   }
   expect(html.includes('Retry download')).toBe(state.phase === 'failed')

@@ -269,8 +269,9 @@ describe('a meeting listened to while it is recorded', () => {
     expect(r.known.length).toBeGreaterThanOrEqual(planWindows(lines.slice(1)).wanted.length)
     expect(r.known.length).toBeLessThan(kept.length)
   })
-  it('on a call it is the other side that is listened to', async () => {
+  it('on a Zoom call it is the other side that is listened to', async () => {
     const s = setup({ room: false })
+    s.store.updateMeeting(s.m.id, { app: 'Zoom' })
     s.begin()
     s.store.addSegments([{ meetingId: s.m.id, track: 'me', startMs: 0, endMs: 2000, text: 'A few words of my own here.', speaker: 'me' }])
     for (let i = 0; i < 4; i++) s.say(i % 2 ? 0.5 : -0.5)
@@ -278,6 +279,14 @@ describe('a meeting listened to while it is recorded', () => {
     expect(readWindows(s.file).every((w) => w.track === 'them')).toBe(true)
     expect(s.early.ready(s.m.id, 'them', s.spans()).known.length).toBeGreaterThan(0)
     expect(s.early.ready(s.m.id, 'me', s.spans()).known).toEqual([])
+  })
+  it('a call in another app is not listened to: its voices are never told apart', async () => {
+    const s = setup({ room: false })
+    s.store.updateMeeting(s.m.id, { app: 'Chrome' })
+    s.begin()
+    for (let i = 0; i < 4; i++) s.say(i % 2 ? 0.5 : -0.5)
+    await s.early.roundNow(s.m.id)
+    expect(s.rounds).toEqual([])
   })
 })
 
