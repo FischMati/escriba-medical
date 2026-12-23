@@ -125,11 +125,10 @@ impl Vault {
         };
         conn.execute("INSERT INTO header (id, data) VALUES (1, ?1)", params![serde_json::to_vec(&header)?])?;
 
-        let identity = Identity::generate()?;
-        let vault = UnlockedVault::new(conn, mk, identity, profile);
-        vault.put_raw("identity", "self", &vault.identity.to_secret_bytes())?;
-        vault.put("profile", "self", &vault.profile)?;
-        Ok((vault, codes::group(&recovery_code)))
+        let k_records = mk.derive(b"escriba/v1/records");
+        put_raw(&conn, &k_records, "identity", "self", &Identity::generate()?.to_secret_bytes())?;
+        put_raw(&conn, &k_records, "profile", "self", &Zeroizing::new(serde_json::to_vec(&profile)?))?;
+        Ok((UnlockedVault::load(conn, mk)?, codes::group(&recovery_code)))
     }
 
     pub fn unlock(path: &Path, passphrase: &str, device_secret: &[u8]) -> Result<UnlockedVault> {
@@ -290,27 +289,20 @@ pub struct UnlockedVault {
 }
 
 impl UnlockedVault {
-    fn new(conn: Connection, mk: SecretKey, identity: Identity, profile: Profile) -> Self {
-        UnlockedVault {
-            local_captures: Default::default(),
-            k_records: mk.derive(b"escriba/v1/records"),
-            k_meeting_keys: mk.derive(b"escriba/v1/meeting-keys"),
-            mk,
-            conn,
-            identity,
-            profile,
-        }
-    }
-
     fn load(conn: Connection, mk: SecretKey) -> Result<Self> {
         let k_records = mk.derive(b"escriba/v1/records");
         let id_bytes = get_raw(&conn, &k_records, "identity", "self")?.ok_or(Error::NotFound("identidad"))?;
         let identity = Identity::from_secret_bytes(&id_bytes)?;
-        let profile: Profile = serde_json::from_slice(
-            &get_raw(&conn, &k_records, "profile", "self")?.ok_or(Error::NotFound("perfil"))?,
-        )?;
-        drop(k_records);
-        Ok(Self::new(conn, mk, identity, profile))
+        let profile = get_raw(&conn, &k_records, "profile", "self")?.ok_or(Error::NotFound("perfil"))?;
+        Ok(UnlockedVault {
+            local_captures: Default::default(),
+            k_records,
+            k_meeting_keys: mk.derive(b"escriba/v1/meeting-keys"),
+            mk,
+            conn,
+            identity,
+            profile: serde_json::from_slice(&profile)?,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -381,19 +373,9 @@ impl UnlockedVault {
 
     // ---------- registros genéricos ----------
 
-    fn put_raw(&self, kind: &str, id: &str, plain: &[u8]) -> Result<()> {
-        let body = crypto::seal(&self.k_records, &record_aad(kind, id), plain)?;
-        self.conn.execute(
-            "INSERT INTO records (kind, id, body) VALUES (?1, ?2, ?3)
-             ON CONFLICT (kind, id) DO UPDATE SET body = excluded.body",
-            params![kind, id, body],
-        )?;
-        Ok(())
-    }
-
     fn put<T: Serialize>(&self, kind: &str, id: &str, value: &T) -> Result<()> {
         let plain = Zeroizing::new(serde_json::to_vec(value)?);
-        self.put_raw(kind, id, &plain)
+        put_raw(&self.conn, &self.k_records, kind, id, &plain)
     }
 
     fn get<T: DeserializeOwned>(&self, kind: &str, id: &str) -> Result<Option<T>> {
@@ -882,7 +864,7 @@ impl UnlockedVault {
         tx.execute("DELETE FROM segments WHERE meeting_id = ?1", params![sid])?;
         tx.execute("DELETE FROM records WHERE kind = 'meeting' AND id = ?1", params![sid])?;
         // Lo que llegue después para esta sesión se descarta en vez de quedar esperando.
-        self.put_raw("tombstone", &sid, b"1")?;
+        self.put("tombstone", &sid, &1)?;
         tx.commit()?;
         self.conn.execute_batch("VACUUM")?;
         Ok(())
@@ -1558,6 +1540,16 @@ impl UnlockedVault {
         self.put("summary", &received.id.to_string(), &received)?;
         Ok(Incoming::SummaryShared { meeting_id })
     }
+}
+
+fn put_raw(conn: &Connection, key: &SecretKey, kind: &str, id: &str, plain: &[u8]) -> Result<()> {
+    let body = crypto::seal(key, &record_aad(kind, id), plain)?;
+    conn.execute(
+        "INSERT INTO records (kind, id, body) VALUES (?1, ?2, ?3)
+         ON CONFLICT (kind, id) DO UPDATE SET body = excluded.body",
+        params![kind, id, body],
+    )?;
+    Ok(())
 }
 
 fn get_raw(conn: &Connection, key: &SecretKey, kind: &str, id: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
