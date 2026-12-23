@@ -1,10 +1,10 @@
-import { useCallback, useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { needsVoiceName } from '../../../escriba/voiceLabels'
 import type { Meeting } from '../../../shared/types'
 import type { EscribaContact, EscribaSyncStatus, ReviewTurn, SharedSession } from '../../../escriba/preload'
 import { AudioLines, ChevronRight, Circle, Lock, Users } from '../components/Icons'
 import { People } from '../components/People'
-import { cleanError, MedicalContext, Messages, sessionChanged, syncOff, useAction } from './MedicalTools'
+import { cleanError, MedicalContext, Messages, sessionChanged, SmallButton, syncOff, useAction } from './MedicalTools'
 import { MedicalDialog } from './MedicalDialog'
 import { ContactSummary, Recipients, scope, ShareTiming } from './SessionStart'
 
@@ -13,7 +13,6 @@ function useSession(id: string, state?: string) {
   const [contacts, setContacts] = useState<EscribaContact[]>([])
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
-  const refresh = useCallback(() => setVersion(i => i + 1), [])
   useEffect(() => {
     let active = true
     void Promise.all([window.escriba.session.details(id), window.escriba.contacts.list()]).then(([s, c]) => {
@@ -25,13 +24,14 @@ function useSession(id: string, state?: string) {
     return () => { active = false }
   }, [id, state, version])
   useEffect(() => {
+    const refresh = () => setVersion(i => i + 1)
     const off = window.escriba.sync.onChanged(events => {
       if (events.some(ev => ev.kind !== 'segments')) refresh()
     })
     const onMeeting = state === 'recording' || state === 'receiving' ? () => {} : window.yogurt.meetings.onChange(refresh)
     window.addEventListener('medical:session', refresh)
     return () => { off(); onMeeting(); window.removeEventListener('medical:session', refresh) }
-  }, [refresh, state])
+  }, [state])
   return { session, contacts, error }
 }
 
@@ -42,19 +42,19 @@ export function useIncomingSessions() {
   const [ids, setIds] = useState<string[]>([])
   useEffect(() => {
     if (!enabled) return
-    let active = true, version = 0
+    let version = 0
     const refresh = () => {
       const request = ++version
       void window.escriba.session.incoming().then(next => {
-        if (active && request === version) setIds(old => old.join() === next.join() ? old : next)
-      }).catch(() => { if (active && request === version) setIds([]) })
+        if (request === version) setIds(old => old.join() === next.join() ? old : next)
+      }).catch(() => { if (request === version) setIds([]) })
     }
     const off = window.yogurt.meetings.onChange(refresh)
     window.addEventListener('focus', refresh)
     refresh()
-    return () => { active = false; off(); window.removeEventListener('focus', refresh) }
+    return () => { off(); window.removeEventListener('focus', refresh) }
   }, [enabled])
-  return enabled ? ids : []
+  return ids
 }
 
 type IncomingProps = { ids: string[]; navigate: (route: string) => void }
@@ -162,7 +162,7 @@ export function SessionLink({ id, state }: { id: string; state: string }) {
     <span>{label}</span>
     {ids.length > 0 && !!pending && <span className="medical-status" aria-label="Revisar sincronización" />}
   </button>
-    {!!session && !session.live && !session.inactive && state !== 'recording' && (session.hasTranscript || !!session.voices.length) && <button className="note-chip medical-session-link" data-testid="session-voices"
+    {!!session && !session.live && !session.inactive && state !== 'recording' && session.hasTranscript && <button className="note-chip medical-session-link" data-testid="session-voices"
       title="Corregir voces" aria-label="Corregir voces" aria-haspopup="dialog" onClick={() => medical?.open({ kind: 'session', id, voices: true })}>
       <AudioLines size={14} /><span>Voces</span>
     </button>}
@@ -236,8 +236,9 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
         {session.titlePending && <p className="escriba-muted">El título espera confirmación del equipo que grabó. Ambos necesitan la versión 0.2.5 o posterior.</p>}
         <div className="escriba-row between">
           <span className="escriba-muted">{connection(sync)}</span>
-          <button className="escriba-btn escriba-btn-ghost escriba-btn-sm" disabled={busy || sync?.disabled}
-            onClick={() => void run(() => window.escriba.sync.now(), '')}>Sincronizar ahora</button>
+          <SmallButton kind="ghost" disabled={busy || sync?.disabled} onClick={() => void run(() => window.escriba.sync.now(), '')}>
+            Sincronizar ahora
+          </SmallButton>
         </div>
       </div>}
       {session.mine && !session.planned && !(recording && linked.length) && meeting.state !== 'prepared' &&
@@ -259,7 +260,7 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
             </>}
           </div>
         </details>}
-      {!recording && !session.live && (session.hasTranscript || !!session.voices.length) && <button className="medical-review-link" onClick={() => setReview(true)}>
+      {!recording && !session.live && session.hasTranscript && <button className="medical-review-link" onClick={() => setReview(true)}>
         <AudioLines size={17} /><span>Corregir voces</span><ChevronRight size={15} />
       </button>}
       <details className="medical-section medical-attendees">
@@ -297,9 +298,9 @@ export function VoiceFields({ voices, rows, draft, update, suggestions, disabled
 }
 
 function VoiceReview({ id, session, back, close }: { id: string; session: SharedSession; back: () => void; close: () => void }) {
-  const [rows, setRows] = useState<ReviewTurn[]>([])
-  const [loaded, setLoaded] = useState<number>()
-  const [voiceList, setVoiceList] = useState(session.voices)
+  // Sin revision todavía no se leyó, o falta volver a leer después de guardar.
+  const [{ rows, voices, revision }, setReview] =
+    useState<{ rows: ReviewTurn[]; voices: SharedSession['voices']; revision?: number }>({ rows: [], voices: session.voices })
   const [mode, setMode] = useState<'pending' | 'estimated' | 'all' | 'groups'>('groups')
   const [edits, setEdits] = useState<Record<number, string>>({})
   const [draft, setDraft] = useState<Record<string, string>>({})
@@ -312,26 +313,24 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
     void window.escriba.session.review(id).then(result => {
       if (!active) return
       if (!result) { setError('Esta sesión ya no está disponible.'); return }
-      setRows(result.rows)
-      setVoiceList(result.voices)
-      setLoaded(result.revision)
+      setReview(result)
       if (!reload && result.voices.every(v => !groupable(v.label))) setMode('pending')
     }).catch(e => { if (active) setError(cleanError(e)) })
     return () => { active = false }
   }, [id, reload])
   const pending = rows.filter(r => needsVoiceName(r.label))
   const estimated = rows.filter(r => r.estimated)
-  const names = voiceList.filter(v => !needsVoiceName(v.label)).map(v => v.label)
+  const names = voices.filter(v => !needsVoiceName(v.label)).map(v => v.label)
   const turns = { pending, estimated, all: rows, groups: rows }[mode]
   const changedNames = Object.fromEntries(Object.entries(draft).filter(([k,v]) => v.trim() && v.trim() !== k))
   const different = Object.fromEntries(Object.entries(edits).filter(([,v]) => v.trim()))
   const count = Object.keys(mode === 'groups' ? changedNames : different).length
-  const stale = loaded !== undefined && loaded !== session.revision
+  const stale = revision !== undefined && revision !== session.revision
   const save = () => run(async () => {
-    if (loaded === undefined) return
-    if (mode === 'groups') await window.escriba.session.voices(id, loaded, changedNames)
-    else await window.escriba.session.turns(id, loaded, different)
-    setDraft({}); setEdits({}); setPage(0); setSaved(true); setLoaded(undefined); setReload(v => v + 1)
+    if (revision === undefined) return
+    if (mode === 'groups') await window.escriba.session.voices(id, revision, changedNames)
+    else await window.escriba.session.turns(id, revision, different)
+    setDraft({}); setEdits({}); setPage(0); setSaved(true); setReview(last => ({ ...last, revision: undefined })); setReload(v => v + 1)
     sessionChanged()
   })
   return <MedicalDialog title="Corregir voces" testId="medical-voices" onClose={close}>
@@ -352,10 +351,10 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
     {mode === 'estimated' && <p className="escriba-muted">Estas voces se estimaron a partir de los grupos de voz y el diálogo. Elegí el nombre para confirmarlo o corregirlo.</p>}
     {mode === 'groups' ? <div className="escriba-stack">
       <p className="escriba-muted">El nombre se aplica a todos los turnos de esa voz. Para corregir un solo turno, elegí Todos los fragmentos.</p>
-      <VoiceFields voices={voiceList.filter(v => groupable(v.label))} rows={rows} draft={draft}
+      <VoiceFields voices={voices.filter(v => groupable(v.label))} rows={rows} draft={draft}
         disabled={busy || stale} update={next => { setSaved(false); setDraft(next) }} />
     </div> : <>
-      {!turns.length && loaded !== undefined && <p>No quedan fragmentos en esta vista.</p>}
+      {!turns.length && revision !== undefined && <p>No quedan fragmentos en esta vista.</p>}
       {!!turns.length && <div className="medical-turns" key={page}>
         {turns.slice(page * 5, page * 5 + 5).map(r => {
           const pos = rows.indexOf(r)
@@ -385,7 +384,7 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
         <button className="medical-link" disabled={page * 5 + 5 >= turns.length} onClick={() => setPage(page + 1)}>Siguiente</button>
       </div>}
     </>}
-    <button className="escriba-btn escriba-btn-primary" disabled={busy || !count || stale || loaded === undefined} onClick={() => void save()}>
+    <button className="escriba-btn escriba-btn-primary" disabled={busy || !count || stale || revision === undefined} onClick={() => void save()}>
       {session.contacts.length ? 'Guardar y sincronizar voces' : 'Guardar voces'}
     </button>
   </MedicalDialog>

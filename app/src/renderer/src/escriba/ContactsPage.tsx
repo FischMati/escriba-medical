@@ -1,6 +1,6 @@
-import { useCallback, useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { ChevronRight, Mic, Plus, Users } from '../components/Icons'
-import { cleanError, MedicalContext, Messages, useAction } from './MedicalTools'
+import { cleanError, Field, MedicalContext, Messages, SmallButton, useAction } from './MedicalTools'
 import { ContactSummary, useSessionStart } from './SessionStart'
 import type { EscribaContact, EscribaInvite, EscribaSyncStatus } from '../../../escriba/preload'
 
@@ -19,46 +19,38 @@ function syncLabel(sync?: EscribaSyncStatus | null) {
 export function ContactsPage() {
   const syncStatus = useContext(MedicalContext)?.sync
   const start = useSessionStart()
-  const [loaded, setLoaded] = useState(false)
   const [query, setQuery] = useState('')
-  const [contacts, setContacts] = useState<EscribaContact[]>([])
+  const [contacts, setContacts] = useState<EscribaContact[]>()
   const [invites, setInvites] = useState<EscribaInvite[]>([])
   const [flow, setFlow] = useState<Flow | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
   const [label, setLabel] = useState('')
   const [joinCode, setJoinCode] = useState('')
   const [editedUrl, setEditedUrl] = useState<string | null>(null)
-  const [relayUrl, setRelayUrl] = useState('')
-  const [syncEnabled, setSyncEnabled] = useState(true)
+  const [settings, setSettings] = useState({ syncEnabled: true, relayUrl: '' })
   const { busy, error, setError, notice, setNotice, run: act } = useAction()
   const [copied, setCopied] = useState(false)
 
-  const load = useCallback(async () => {
-    try {
-      // Primero los ajustes: si un contacto no se puede leer, igual se ve lo que quedó guardado.
-      const st = await window.escriba.sync.settings()
-      setRelayUrl(st.relayUrl)
-      setSyncEnabled(st.syncEnabled)
-      const [c, i] = await Promise.all([window.escriba.contacts.list(), window.escriba.contacts.invitesList()])
-      setLoaded(true)
-      setContacts(c)
-      setInvites(i)
-    } catch (err) {
-      setError(cleanError(err))
-    }
-  }, [])
+  async function load() {
+    // Primero los ajustes: si un contacto no se puede leer, igual se ve lo que quedó guardado.
+    setSettings(await window.escriba.sync.settings())
+    const [c, i] = await Promise.all([window.escriba.contacts.list(), window.escriba.contacts.invitesList()])
+    setContacts(c)
+    setInvites(i)
+  }
 
   useEffect(() => {
-    void load()
-    return window.escriba.sync.onChanged(() => void load())
-  }, [load])
+    const refresh = () => void load().catch(err => setError(cleanError(err)))
+    refresh()
+    return window.escriba.sync.onChanged(refresh)
+  }, [])
 
   const run = (action: () => Promise<unknown>) => act(async () => {
     await action()
     await load()
   })
-  const searchable = contacts.length > 5
-  const shown = searchable ? contacts.filter(c => c.displayName.toLowerCase().includes(query.toLowerCase())) : contacts
+  const searchable = !!contacts && contacts.length > 5
+  const shown = searchable ? contacts.filter(c => c.displayName.toLowerCase().includes(query.toLowerCase())) : contacts ?? []
 
   return (
     <div className="native-home no-agenda"><div className="native-library medical-directory" data-testid="escriba-contacts-page">
@@ -78,45 +70,18 @@ export function ContactsPage() {
             <>
               <h3>Vincular un contacto</h3>
               <p className="escriba-muted">Creá una invitación o usá el código que te pasaron.</p>
-              <label className="escriba-field">
-                <span>Etiqueta opcional</span>
-                <input
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                  placeholder="Por ejemplo, Consultorio"
-                />
-              </label>
+              <Field label="Etiqueta opcional" value={label} onValue={setLabel} placeholder="Por ejemplo, Consultorio" />
               <div className="escriba-row between">
-                <button
-                  type="button"
-                  className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                  disabled={busy}
-                  onClick={() => setFlow({ step: 'join' })}
-                >
-                  Tengo un código
-                </button>
+                <SmallButton kind="ghost" disabled={busy} onClick={() => setFlow({ step: 'join' })}>Tengo un código</SmallButton>
                 <div className="escriba-row">
-                  <button
-                    type="button"
-                    className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                    onClick={() => setFlow(null)}
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    className="escriba-btn escriba-btn-primary escriba-btn-sm"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        const res = await window.escriba.contacts.inviteCreate(label.trim() || null)
-                        setCopied(false)
-                        setFlow({ step: 'code', code: res.code })
-                      })
-                    }
-                  >
+                  <SmallButton kind="ghost" onClick={() => setFlow(null)}>Cancelar</SmallButton>
+                  <SmallButton kind="primary" disabled={busy} onClick={() => void run(async () => {
+                    const res = await window.escriba.contacts.inviteCreate(label.trim() || null)
+                    setCopied(false)
+                    setFlow({ step: 'code', code: res.code })
+                  })}>
                     {busy ? 'Creando…' : 'Crear invitación'}
-                  </button>
+                  </SmallButton>
                 </div>
               </div>
             </>
@@ -130,20 +95,10 @@ export function ContactsPage() {
               </p>
               <div className="escriba-recovery-code">{flow.code}</div>
               <div className="escriba-row between">
-                <button
-                  type="button"
-                  className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                  onClick={() => setFlow(null)}
-                >
-                  Volver
-                </button>
-                <button
-                  type="button"
-                  className="escriba-btn escriba-btn-primary escriba-btn-sm"
-                  onClick={() => void navigator.clipboard?.writeText(flow.code).then(() => setCopied(true))}
-                >
+                <SmallButton kind="ghost" onClick={() => setFlow(null)}>Volver</SmallButton>
+                <SmallButton kind="primary" onClick={() => void navigator.clipboard?.writeText(flow.code).then(() => setCopied(true))}>
                   {copied ? 'Código copiado' : 'Copiar código'}
-                </button>
+                </SmallButton>
               </div>
             </>
           )}
@@ -160,31 +115,13 @@ export function ContactsPage() {
               }}
             >
               <h3>Usar un código de invitación</h3>
-              <label className="escriba-field">
-                <span>Código (20 símbolos)</span>
-                <input
-                  className="escriba-mono"
-                  autoFocus
-                  value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value)}
-                  placeholder="XXXXX-XXXXX-XXXXX-XXXXX"
-                />
-              </label>
+              <Field label="Código (20 símbolos)" className="escriba-mono" autoFocus value={joinCode} onValue={setJoinCode}
+                placeholder="XXXXX-XXXXX-XXXXX-XXXXX" />
               <div className="escriba-row between">
-                <button
-                  type="button"
-                  className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                  onClick={() => setFlow({ step: 'choice' })}
-                >
-                  Volver
-                </button>
-                <button
-                  type="submit"
-                  className="escriba-btn escriba-btn-primary escriba-btn-sm"
-                  disabled={busy || joinCode.replace(/[^0-9a-z]/gi, '').length !== 20}
-                >
+                <SmallButton kind="ghost" onClick={() => setFlow({ step: 'choice' })}>Volver</SmallButton>
+                <SmallButton kind="primary" type="submit" disabled={busy || joinCode.replace(/[^0-9a-z]/gi, '').length !== 20}>
                   {busy ? 'Enviando…' : 'Agregar contacto'}
-                </button>
+                </SmallButton>
               </div>
             </form>
           )}
@@ -197,13 +134,7 @@ export function ContactsPage() {
                   ? `${flow.contact.displayName} ya está en tus contactos.`
                   : `Esperando confirmación del equipo de ${flow.contact.displayName}.`}
               </p>
-              <button
-                type="button"
-                className="escriba-btn escriba-btn-primary escriba-btn-sm"
-                onClick={() => setFlow(null)}
-              >
-                Listo
-              </button>
+              <SmallButton kind="primary" onClick={() => setFlow(null)}>Listo</SmallButton>
             </>
           )}
         </div>
@@ -220,28 +151,16 @@ export function ContactsPage() {
                 <div key={inv.inviteId} className="escriba-list-item escriba-row between">
                   <span>{inv.label || 'Invitación'}</span>
                   <div className="escriba-row">
-                    <button
-                      type="button"
-                      className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                      disabled={busy}
-                      onClick={() =>
-                        void run(async () => {
-                          const code = await window.escriba.contacts.inviteCode(inv.inviteId)
-                          setCopied(false)
-                          setFlow({ step: 'code', code })
-                        })
-                      }
-                    >
+                    <SmallButton kind="ghost" disabled={busy} onClick={() => void run(async () => {
+                      const code = await window.escriba.contacts.inviteCode(inv.inviteId)
+                      setCopied(false)
+                      setFlow({ step: 'code', code })
+                    })}>
                       Ver código
-                    </button>
-                    <button
-                      type="button"
-                      className="escriba-btn escriba-btn-danger escriba-btn-sm"
-                      disabled={busy}
-                      onClick={() => void run(() => window.escriba.contacts.inviteCancel(inv.inviteId))}
-                    >
+                    </SmallButton>
+                    <SmallButton kind="danger" disabled={busy} onClick={() => void run(() => window.escriba.contacts.inviteCancel(inv.inviteId))}>
                       Anular
-                    </button>
+                    </SmallButton>
                   </div>
                 </div>
               ))}
@@ -249,8 +168,8 @@ export function ContactsPage() {
           )}
 
           <div className="directory-list">
-            {!loaded && !error && <p role="status">Cargando contactos…</p>}
-            {loaded && contacts.length === 0 && <div className="directory-empty">
+            {!contacts && !error && <p role="status">Cargando contactos…</p>}
+            {contacts?.length === 0 && <div className="directory-empty">
               <Users size={27} /><h3>Todavía no vinculaste contactos</h3>
               <p>En Agregar contacto podés crear una invitación o ingresar el código que recibiste.</p>
             </div>}
@@ -278,23 +197,15 @@ export function ContactsPage() {
                       ))}
                     </div>
                     <div className="escriba-row between">
-                      <button
-                        type="button"
-                        className={`escriba-btn ${c.verified ? 'escriba-btn-ghost' : 'escriba-btn-primary'} escriba-btn-sm`}
-                        disabled={!c.verified && c.status !== 'active'}
-                        onClick={() => void run(() => window.escriba.contacts.verify(c.id, !c.verified))}
-                      >
+                      <SmallButton kind={c.verified ? 'ghost' : 'primary'} disabled={!c.verified && c.status !== 'active'}
+                        onClick={() => void run(() => window.escriba.contacts.verify(c.id, !c.verified))}>
                         {c.verified ? 'Quitar verificación' : 'Los números coinciden'}
-                      </button>
-                      <button
-                        type="button"
-                        className="escriba-btn escriba-btn-danger escriba-btn-sm"
-                        onClick={() => {
-                          if (window.confirm(`¿Desvincular a ${c.displayName}?`)) void run(() => window.escriba.contacts.delete(c.id))
-                        }}
-                      >
+                      </SmallButton>
+                      <SmallButton kind="danger" onClick={() => {
+                        if (window.confirm(`¿Desvincular a ${c.displayName}?`)) void run(() => window.escriba.contacts.delete(c.id))
+                      }}>
                         Desvincular
-                      </button>
+                      </SmallButton>
                     </div>
                   </div>
                 )}
@@ -316,7 +227,7 @@ export function ContactsPage() {
                   <input
                     type="checkbox"
                     disabled={busy}
-                    checked={syncEnabled}
+                    checked={settings.syncEnabled}
                     onChange={(e) => {
                       const next = e.target.checked
                       void run(() => window.escriba.sync.setSettings({ syncEnabled: next }))
@@ -324,36 +235,24 @@ export function ContactsPage() {
                   />
                   <span>Sincronización de extremo a extremo</span>
                 </label>
-                <button
-                  type="button"
-                  className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                  disabled={busy || !syncEnabled}
-                  onClick={() => void run(() => window.escriba.sync.now())}
-                >
+                <SmallButton kind="ghost" disabled={busy || !settings.syncEnabled} onClick={() => void run(() => window.escriba.sync.now())}>
                   Sincronizar ahora
-                </button>
+                </SmallButton>
               </div>
               <div className="escriba-row medical-inputs">
                 <input
                   aria-label="Dirección del servidor"
-                  value={editedUrl ?? relayUrl}
+                  value={editedUrl ?? settings.relayUrl}
                   onChange={(e) => setEditedUrl(e.target.value)}
                   placeholder="Dirección del servidor"
                 />
-                <button
-                  type="button"
-                  className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await window.escriba.sync.setSettings({ relayUrl: editedUrl ?? relayUrl })
-                      setEditedUrl(null)
-                      setNotice('Servidor actualizado.')
-                    })
-                  }
-                >
+                <SmallButton kind="ghost" disabled={busy} onClick={() => void run(async () => {
+                  await window.escriba.sync.setSettings({ relayUrl: editedUrl ?? settings.relayUrl })
+                  setEditedUrl(null)
+                  setNotice('Servidor actualizado.')
+                })}>
                   Guardar servidor
-                </button>
+                </SmallButton>
               </div>
             </div>
           </details>

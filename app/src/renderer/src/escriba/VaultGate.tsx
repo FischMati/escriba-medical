@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Logo } from '../components/Logo'
 import type { EscribaApi, EscribaVaultStatus } from '../../../escriba/preload'
-import { Messages, useAction } from './MedicalTools'
+import { Field, Messages, useAction } from './MedicalTools'
 
 function hardToGuess(value: string): boolean {
   const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9]/].filter((re) => re.test(value)).length
@@ -58,7 +58,8 @@ export function VaultGate({
   status: EscribaVaultStatus
   onUnlocked: () => void
 }) {
-  const [recovering, setRecovering] = useState(false)
+  // Cómo se entra. Si no hay un acceso guardado que se pueda usar, «saved» también pide la contraseña.
+  const [mode, setMode] = useState<'saved' | 'password' | 'recover'>('saved')
   const [name, setName] = useState('')
   const [pass, setPass] = useState('')
   const [pass2, setPass2] = useState('')
@@ -70,7 +71,6 @@ export function VaultGate({
   // undefined: todavía se está consultando. null: no se pudo consultar.
   const [access, setAccess] = useState<Awaited<ReturnType<EscribaApi['vault']['access']>> | null>()
   const [remember, setRemember] = useState(false)
-  const [usePassword, setUsePassword] = useState(false)
   useEffect(() => {
     let active = true
     setAccess(undefined)
@@ -97,17 +97,21 @@ export function VaultGate({
         throw new Error('No se pudo quitar el acceso guardado.')
       }
       setAccess({ ...access, saved: false })
-      setUsePassword(false)
     })
   }
-  const needsConsent = !!access?.saved && !access.followsDevice
+  function switchTo(next: typeof mode) {
+    setMode(next)
+    setError('')
+    setPass('')
+  }
+  const entersWithSaved = access?.saved && access.available && mode === 'saved'
   const option = access && (access.supported || access.saved) && <div>
     <label className="escriba-check">
       <input type="checkbox" data-testid="remember-access" checked={remember} disabled={busy}
         onChange={event => toggleRemember(event.target.checked)} />
       <span>Recordar contraseña</span>
     </label>
-    {remember && (!access.saved || usePassword || !access.available) && <small>
+    {remember && !entersWithSaved && <small>
       La bóveda quedará abierta mientras el equipo esté desbloqueado. Quien lo use podrá entrar.
     </small>}
   </div>
@@ -122,7 +126,6 @@ export function VaultGate({
 
   function handleCreate(e: React.FormEvent) {
     e.preventDefault()
-    if (!canCreate) return
     void run(async () => {
       const res = await window.escriba.vault.create(name.trim(), pass, remember)
       setPass('')
@@ -148,7 +151,6 @@ export function VaultGate({
 
   function handleRecover(e: React.FormEvent) {
     e.preventDefault()
-    if (!canRecover) return
     void run(async () => {
       await window.escriba.vault.recover(code.trim(), pass)
       setCode('')
@@ -165,43 +167,19 @@ export function VaultGate({
         <p className="escriba-muted">
           Las sesiones se guardan cifradas en este equipo.
         </p>
-        <label className="escriba-field">
-          <span>Nombre para tus contactos</span>
-          <input
-            autoFocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={80}
-            placeholder="Nombre o alias"
-            data-testid="escriba-create-name"
-          />
-        </label>
-        <label className="escriba-field">
-          <span>Contraseña</span>
-          <input
-            type="password"
-            aria-describedby={reqsId}
-            value={pass}
-            onChange={(e) => setPass(e.target.value)}
-            autoComplete="new-password"
-            data-testid="escriba-create-pass"
-          />
+        <Field label="Nombre para tus contactos" autoFocus value={name} onValue={setName}
+          maxLength={80} placeholder="Nombre o alias" data-testid="escriba-create-name" />
+        <Field label="Contraseña" type="password" aria-describedby={reqsId} value={pass} onValue={setPass}
+          autoComplete="new-password" data-testid="escriba-create-pass">
           <ul className="escriba-reqs" id={reqsId}>
             <li className={longEnough ? 'met' : ''}>Al menos 10 caracteres</li>
             <li className={hardToGuess(pass) ? 'met' : ''}>Usá una frase difícil de adivinar</li>
           </ul>
-        </label>
-        <label className="escriba-field">
-          <span>Repetí la contraseña</span>
-          <input
-            type="password"
-            value={pass2}
-            onChange={(e) => setPass2(e.target.value)}
-            autoComplete="new-password"
-            data-testid="escriba-create-pass2"
-          />
+        </Field>
+        <Field label="Repetí la contraseña" type="password" value={pass2} onValue={setPass2}
+          autoComplete="new-password" data-testid="escriba-create-pass2">
           {pass2 && pass2 !== pass && <small className="escriba-error-inline">Las contraseñas no coinciden</small>}
-        </label>
+        </Field>
         {option}
         <Messages error={error} />
         <button
@@ -214,34 +192,17 @@ export function VaultGate({
         </button>
       </form>
     )
-    if (recovering) return (
+    if (mode === 'recover') return (
       <form onSubmit={handleRecover} className="escriba-stack">
         <h1>Recuperar acceso</h1>
-        <label className="escriba-field">
-          <span>Código de recuperación</span>
-          <input
-            className="escriba-mono"
-            autoFocus
-            spellCheck={false}
-            autoComplete="off"
-            value={code}
-            onChange={(e) => { setCode(e.target.value); setError('') }}
-            placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
-          />
-        </label>
-        <label className="escriba-field">
-          <span>Contraseña nueva</span>
-          <input
-            type="password"
-            aria-describedby={reqsId}
-            value={pass}
-            onChange={(e) => { setPass(e.target.value); setError('') }}
-            autoComplete="new-password"
-          />
+        <Field label="Código de recuperación" className="escriba-mono" autoFocus spellCheck={false} autoComplete="off"
+          value={code} onValue={(value) => { setCode(value); setError('') }} placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" />
+        <Field label="Contraseña nueva" type="password" aria-describedby={reqsId}
+          value={pass} onValue={(value) => { setPass(value); setError('') }} autoComplete="new-password">
           <ul className="escriba-reqs" id={reqsId}>
             <li className={longEnough ? 'met' : ''}>Al menos 10 caracteres</li>
           </ul>
-        </label>
+        </Field>
         <Messages error={error} />
         <button
           type="submit"
@@ -253,14 +214,15 @@ export function VaultGate({
         <button
           type="button"
           className="escriba-link"
-          onClick={() => { setRecovering(false); setError(''); setPass('') }}
+          onClick={() => switchTo('password')}
         >
           Volver
         </button>
       </form>
     )
     if (access === undefined) return <p className="escriba-muted" role="status">Comprobando el acceso…</p>
-    if (access?.saved && access.available && !usePassword) {
+    if (entersWithSaved) {
+      const needsConsent = !access.followsDevice
       const openLabel = needsConsent ? 'Abrir y recordar en este equipo' : 'Desbloquear'
       return (
         <div className="escriba-stack">
@@ -279,7 +241,7 @@ export function VaultGate({
           {needsConsent && <button type="button" className="escriba-link" disabled={busy}
             onClick={() => useDevice(false)}>Abrir solo esta vez</button>}
           <button type="button" className="escriba-link" disabled={busy}
-            onClick={() => { setError(''); setUsePassword(true) }}>Usar contraseña de Escriba</button>
+            onClick={() => switchTo('password')}>Usar contraseña de Escriba</button>
         </div>
       )
     }
@@ -293,18 +255,9 @@ export function VaultGate({
             Ingresá tu contraseña de Escriba para abrir tu bóveda anterior.
           </div>
         )}
-        <label className="escriba-field">
-          <span>Contraseña de Escriba</span>
-          <input
-            ref={passRef}
-            type="password"
-            autoFocus
-            value={pass}
-            onChange={(e) => { setPass(e.target.value); setError('') }}
-            autoComplete="current-password"
-            data-testid="escriba-unlock-pass"
-          />
-        </label>
+        <Field label="Contraseña de Escriba" ref={passRef} type="password" autoFocus
+          value={pass} onValue={(value) => { setPass(value); setError('') }}
+          autoComplete="current-password" data-testid="escriba-unlock-pass" />
         {option}
         <Messages error={error} />
         <button
@@ -316,12 +269,12 @@ export function VaultGate({
           {busy ? 'Verificando…' : 'Desbloquear'}
         </button>
         {access?.saved && access.available && <button type="button" className="escriba-link" disabled={busy}
-          onClick={() => { setError(''); setPass(''); setUsePassword(false) }}>Volver al acceso guardado</button>}
+          onClick={() => switchTo('saved')}>Volver al acceso guardado</button>}
         <button
           type="button"
           className="escriba-link"
           disabled={busy}
-          onClick={() => { setRecovering(true); setError(''); setPass('') }}
+          onClick={() => switchTo('recover')}
         >
           Usar el código de recuperación
         </button>

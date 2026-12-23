@@ -1,5 +1,5 @@
 import { MedicalDialog } from './MedicalDialog'
-import { Messages, useAction } from './MedicalTools'
+import { Field, Messages, SmallButton, useAction } from './MedicalTools'
 import { useEffect, useState } from 'react'
 import type { EscribaLicenseStatus } from '../../../escriba/preload'
 
@@ -8,14 +8,11 @@ function ProfileName() {
   const [name, setName] = useState('')
   const { busy, error, setError, notice, setNotice, run } = useAction()
   useEffect(() => {
-    let active = true
     void window.escriba.vault.status().then(status => {
-      if (!active) return
       if (status.displayName == null) throw new Error('No se pudo leer el nombre.')
       setSaved(status.displayName)
       setName(status.displayName)
-    }).catch(() => { if (active) setError('No se pudo leer tu nombre. Volvé a abrir Cuenta.') })
-    return () => { active = false }
+    }).catch(() => setError('No se pudo leer tu nombre. Volvé a abrir Cuenta.'))
   }, [])
   const next = name.trim()
   function save(event: React.FormEvent) {
@@ -35,10 +32,9 @@ function ProfileName() {
         <input id="medical-profile-name" data-testid="medical-profile-name" value={name} maxLength={80}
           disabled={saved === undefined || busy} autoComplete="off" aria-describedby="medical-profile-hint" required
           onChange={event => { setName(event.target.value); setNotice(''); setError('') }} />
-        <button type="submit" className="escriba-btn escriba-btn-primary escriba-btn-sm"
-          disabled={busy || saved === undefined || !next || next === saved}>
+        <SmallButton kind="primary" type="submit" disabled={busy || saved === undefined || !next || next === saved}>
           {busy ? 'Guardando…' : 'Guardar nombre'}
-        </button>
+        </SmallButton>
       </div>
       <p className="escriba-muted" id="medical-profile-hint">
         Se actualiza en Contactos. Las sesiones y los nombres de las voces quedan como están.
@@ -49,10 +45,8 @@ function ProfileName() {
 }
 
 function LicenseChip({ license }: { license: EscribaLicenseStatus }) {
-  if (license.state === 'valid') {
-    return <span className="escriba-chip ok">{`Activa (${license.name ?? license.plan ?? 'Escriba Medical'})`}</span>
-  }
-  if (license.state === 'trial') return <span className="escriba-chip warn">{`Prueba gratuita · ${license.daysLeft ?? 0} días`}</span>
+  if (license.state === 'valid') return <span className="escriba-chip ok">{`Activa (${license.name})`}</span>
+  if (license.state === 'trial') return <span className="escriba-chip warn">{`Prueba gratuita · ${license.daysLeft} días`}</span>
   return <span className="escriba-chip err">Acceso de solo lectura</span>
 }
 
@@ -114,21 +108,11 @@ export function LicenseAndVaultModal({
             aria-label="Clave de licencia"
             placeholder="Clave de licencia"
           />
-          <button
-            type="submit"
-            className="escriba-btn escriba-btn-primary escriba-btn-sm"
-            disabled={busy || !keyInput.trim()}
-          >
-            Activar
-          </button>
+          <SmallButton kind="primary" type="submit" disabled={busy || !keyInput.trim()}>Activar</SmallButton>
           {license?.state === 'valid' && (
-            <button
-              type="button"
-              className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-              onClick={() => void run(async () => onLicenseChange(await window.escriba.license.remove()))}
-            >
+            <SmallButton kind="ghost" onClick={() => void run(async () => onLicenseChange(await window.escriba.license.remove()))}>
               Quitar
-            </button>
+            </SmallButton>
           )}
         </form>
       </div>
@@ -147,32 +131,10 @@ export function LicenseAndVaultModal({
         </label>}
         {!savedAccess && <p className="escriba-muted">Para recordar tu contraseña, marcá «Recordar contraseña» al desbloquear la bóveda.</p>}
         <div className="medical-passwords">
-          <label className="escriba-field">
-            Contraseña actual
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={curPass}
-              onChange={(e) => setCurPass(e.target.value)}
-            />
-          </label>
-          <label className="escriba-field">
-            Nueva contraseña
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={newPass}
-              onChange={(e) => setNewPass(e.target.value)}
-              placeholder="Al menos 10 caracteres"
-            />
-          </label>
-          <button
-            type="submit"
-            className="escriba-btn escriba-btn-ghost escriba-btn-sm"
-            disabled={busy || !curPass || newPass.length < 10}
-          >
-            Cambiar contraseña
-          </button>
+          <Field label="Contraseña actual" type="password" autoComplete="current-password" value={curPass} onValue={setCurPass} />
+          <Field label="Nueva contraseña" type="password" autoComplete="new-password" value={newPass} onValue={setNewPass}
+            placeholder="Al menos 10 caracteres" />
+          <SmallButton kind="ghost" type="submit" disabled={busy || !curPass || newPass.length < 10}>Cambiar contraseña</SmallButton>
         </div>
       </form>
     </MedicalDialog>

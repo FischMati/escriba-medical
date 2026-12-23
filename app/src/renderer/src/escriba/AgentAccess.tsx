@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { McpAction, McpProposal, McpReview, McpStatus, EscribaApi } from '../../../escriba/preload'
 import { needsVoiceName } from '../../../escriba/voiceLabels'
 import { VoiceFields } from './SessionDialog'
 import { MedicalDialog } from './MedicalDialog'
-import { sessionChanged } from './MedicalTools'
+import { Field, sessionChanged, useAction } from './MedicalTools'
 
 function useAccess(id?: string) {
   const [status, setStatus] = useState<McpStatus>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const latest = useRef(0)
-  const run = useCallback(async (action: McpAction, reviewed?: string, review?: McpReview) => {
+  async function run(action: McpAction, reviewed?: string, review?: McpReview) {
     const request = ++latest.current
     setBusy(true)
     setError('')
@@ -21,13 +21,13 @@ function useAccess(id?: string) {
     }
     catch { if (request === latest.current) setError(action === 'allow' ? 'La sesión cambió. Volvé a abrir la vista previa.' : 'No se pudo conectar. Revisá mcp_config.json en Antigravity.') }
     finally { if (request === latest.current) setBusy(false) }
-  }, [id])
+  }
   useEffect(() => {
     const refresh = () => { void run('status') }
     refresh()
     window.addEventListener('medical:proposal-decided', refresh)
     return () => window.removeEventListener('medical:proposal-decided', refresh)
-  }, [run])
+  }, [id])
   return { status, error, busy, run }
 }
 
@@ -66,8 +66,7 @@ function ConfirmVoices({ id, suggestions, preview, otherNames, setOtherNames }: 
 }) {
   const [review, setReview] = useState<Review>()
   const [draft, setDraft] = useState<Record<string, string>>({})
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
+  const { busy: saving, error, setError, run } = useAction()
   useEffect(() => {
     let active = true
     void window.escriba.session.review(id).then(data => {
@@ -81,19 +80,16 @@ function ConfirmVoices({ id, suggestions, preview, otherNames, setOtherNames }: 
   const changes = Object.fromEntries(Object.entries(draft).filter(([label, name]) => name.trim() && label !== name.trim()))
   const changed = Object.keys(changes).length > 0
   const valid = (name: string) => /\p{L}/u.test(name) && !needsVoiceName(name)
-  async function confirm() {
-    if (!review || saving) return
-    setSaving(true)
-    setError('')
-    try {
-      const revision = changed ? await window.escriba.session.voices(id, review.revision, changes) : review.revision
-      if (changed) sessionChanged()
-      const result = await preview(revision)
-      if (!result?.text) setError('No se pudo verificar la transcripción. Volvé a abrir la sesión para revisar los nombres.')
-    } catch {
-      setError('No se pudieron guardar los nombres. Revisalos y, si cambió la sesión, volvé a abrirla.')
-    } finally { setSaving(false) }
-  }
+  const confirm = (revision: number) => run(async () => {
+    if (changed) {
+      revision = await window.escriba.session.voices(id, revision, changes).catch(() => {
+        throw new Error('No se pudieron guardar los nombres. Revisalos y, si cambió la sesión, volvé a abrirla.')
+      })
+      sessionChanged()
+    }
+    const result = await preview(revision)
+    if (!result?.text) throw new Error('No se pudo verificar la transcripción. Volvé a abrir la sesión para revisar los nombres.')
+  })
   if (!review) return <p role="status">{error || 'Buscando las voces…'}</p>
   return <>
     <p>Podés continuar sin asignar nombres. Si nombrás una voz, se actualizan todas sus intervenciones{review.shared && ' y se sincronizan con quienes comparten la sesión'}.</p>
@@ -102,17 +98,15 @@ function ConfirmVoices({ id, suggestions, preview, otherNames, setOtherNames }: 
     <VoiceFields voices={review.voices} rows={review.rows} draft={draft} update={setDraft} suggestions={suggestions} disabled={saving} />
     {!!otherNames.length && <p className="escriba-muted">Estos nombres adicionales solo se reemplazan en la vista para Antigravity.</p>}
     {otherNames.map((name, i) => <div key={i} className="escriba-row">
-      <label className="escriba-field">Otro nombre o apodo del participante
-        <input value={name} disabled={saving} maxLength={60} autoComplete="off" spellCheck={false}
-          onChange={e => setOtherNames(otherNames.map((n, j) => i === j ? e.target.value : n))} />
-      </label>
+      <Field label="Otro nombre o apodo del participante" value={name} disabled={saving} maxLength={60} autoComplete="off" spellCheck={false}
+        onValue={value => setOtherNames(otherNames.map((n, j) => i === j ? value : n))} />
       <button disabled={saving} className="medical-link" onClick={() => setOtherNames(otherNames.filter((_, j) => i !== j))}>Quitar</button>
     </div>)}
     <div><button disabled={saving || otherNames.length >= 100} className="medical-link"
       onClick={() => setOtherNames([...otherNames, ''])}>+ Agregar otro nombre o apodo para ocultar</button></div>
     {error && <p role="alert" className="escriba-error-inline">{error}</p>}
     <button className="escriba-btn escriba-btn-primary" data-testid="medical-confirm-voices"
-      disabled={saving || !Object.values(draft).every(value => !value.trim() || valid(value)) || !otherNames.every(valid)} onClick={() => void confirm()}>
+      disabled={saving || !Object.values(draft).every(value => !value.trim() || valid(value)) || !otherNames.every(valid)} onClick={() => void confirm(review.revision)}>
       {changed ? 'Guardar nombres y ver vista previa' : 'Ver vista previa'}
     </button>
   </>
