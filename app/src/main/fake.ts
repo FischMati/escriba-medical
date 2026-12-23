@@ -156,7 +156,7 @@ export const fakeNow = () => Date.now() + skew
  *   permissions()                 what permissions.status() says now
  *   accessibility(on)             the person changes Accessibility access in System Settings
  *   permission([kind, access])    the person changes any of them in System Settings (mic, systemAudio, notifications, accessibility, calendar)
- *   notice() / noticeClick()      the system notification shown with the card (null: none); a click on it
+ *   notice() / noticeClick()      the system notification of a recording that stopped by itself (null: none); a click on it
  *   micDevices(list | null)       the Mac's mics are now these ({uid, name, default}; null: the usual three)
  *   chatMeetings()                two finished meetings with transcripts and notes, indexed for chat across meetings (their ids)
  *   prompts()                     what whisper and the notes model were given so far
