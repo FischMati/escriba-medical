@@ -27,17 +27,14 @@ export function ContactsPage() {
   const [label, setLabel] = useState('')
   const [joinCode, setJoinCode] = useState('')
   const [editedUrl, setEditedUrl] = useState<string | null>(null)
-  const [relayUrl, setRelayUrl] = useState('')
-  const [syncEnabled, setSyncEnabled] = useState(true)
+  const [settings, setSettings] = useState({ syncEnabled: true, relayUrl: '' })
   const { busy, error, setError, notice, setNotice, run: act } = useAction()
   const [copied, setCopied] = useState(false)
 
   const load = useCallback(async () => {
     try {
       // Primero los ajustes: si un contacto no se puede leer, igual se ve lo que quedó guardado.
-      const st = await window.escriba.sync.settings()
-      setRelayUrl(st.relayUrl)
-      setSyncEnabled(st.syncEnabled)
+      setSettings(await window.escriba.sync.settings())
       const [c, i] = await Promise.all([window.escriba.contacts.list(), window.escriba.contacts.invitesList()])
       setContacts(c)
       setInvites(i)
@@ -233,7 +230,7 @@ export function ContactsPage() {
                   <input
                     type="checkbox"
                     disabled={busy}
-                    checked={syncEnabled}
+                    checked={settings.syncEnabled}
                     onChange={(e) => {
                       const next = e.target.checked
                       void run(() => window.escriba.sync.setSettings({ syncEnabled: next }))
@@ -241,19 +238,19 @@ export function ContactsPage() {
                   />
                   <span>Sincronización de extremo a extremo</span>
                 </label>
-                <SmallButton kind="ghost" disabled={busy || !syncEnabled} onClick={() => void run(() => window.escriba.sync.now())}>
+                <SmallButton kind="ghost" disabled={busy || !settings.syncEnabled} onClick={() => void run(() => window.escriba.sync.now())}>
                   Sincronizar ahora
                 </SmallButton>
               </div>
               <div className="escriba-row medical-inputs">
                 <input
                   aria-label="Dirección del servidor"
-                  value={editedUrl ?? relayUrl}
+                  value={editedUrl ?? settings.relayUrl}
                   onChange={(e) => setEditedUrl(e.target.value)}
                   placeholder="Dirección del servidor"
                 />
                 <SmallButton kind="ghost" disabled={busy} onClick={() => void run(async () => {
-                  await window.escriba.sync.setSettings({ relayUrl: editedUrl ?? relayUrl })
+                  await window.escriba.sync.setSettings({ relayUrl: editedUrl ?? settings.relayUrl })
                   setEditedUrl(null)
                   setNotice('Servidor actualizado.')
                 })}>
