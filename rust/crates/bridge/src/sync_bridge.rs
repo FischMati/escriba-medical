@@ -7,13 +7,14 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::OnceLock,
+    time::Duration,
 };
 
 use escriba_core::{
     division::{LONG_PAUSE_MS, RequestStatus},
     identity::Identity,
     invite::InviteSecrets,
-    model::{Contact, ContactStatus, Meeting, MeetingStatus, RawSegment, Segment},
+    model::{Contact, ContactStatus, Meeting, MeetingStatus, OutboxItem, RawSegment, Segment},
     now_ms,
     vault::{Incoming, UnlockedVault},
 };
@@ -64,7 +65,7 @@ fn relay_client() -> &'static RelayClient {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContactDto {
-    pub id: String,
+    pub id: Uuid,
     pub display_name: String,
     pub relay_url: String,
     pub status: ContactStatus,
@@ -76,7 +77,7 @@ pub struct ContactDto {
 fn to_contact_dto(v: &UnlockedVault, c: Contact) -> ContactDto {
     ContactDto {
         safety_number: v.safety_number(&c),
-        id: c.id.to_string(),
+        id: c.id,
         display_name: c.display_name,
         relay_url: c.relay_url,
         status: c.status,
@@ -100,7 +101,7 @@ pub struct SyncStatusDto {
     pub online: bool,
     pub disabled: bool,
     pub pending: usize,
-    pub inactive_contacts: Vec<String>,
+    pub inactive_contacts: Vec<Uuid>,
     pub error: Option<String>,
     pub at: i64,
 }
@@ -108,15 +109,15 @@ pub struct SyncStatusDto {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum SyncEventDto {
-    Paired { name: String, contact_id: String },
-    PairConfirmed { name: String, contact_id: String },
-    ContactNameChanged { contact_id: String },
-    MeetingShared { meeting_id: String, title: String, from: String },
-    MeetingUpdated { meeting_id: String },
-    SpeakersUpdated { meeting_id: String },
-    TitleUpdated { meeting_id: String, previous: String },
-    Segments { meeting_id: String, count: usize },
-    SummaryShared { meeting_id: String, from: String },
+    Paired { name: String, contact_id: Uuid },
+    PairConfirmed { name: String, contact_id: Uuid },
+    ContactNameChanged { contact_id: Uuid },
+    MeetingShared { meeting_id: Uuid, title: String, from: String },
+    MeetingUpdated { meeting_id: Uuid },
+    SpeakersUpdated { meeting_id: Uuid },
+    TitleUpdated { meeting_id: Uuid, previous: String },
+    Segments { meeting_id: Uuid, count: usize },
+    SummaryShared { meeting_id: Uuid, from: String },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -129,7 +130,7 @@ pub struct SyncTickResult {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DivisionInfoDto {
-    pub meeting_id: String,
+    pub meeting_id: Uuid,
     pub mine: bool,
     pub recording: bool,
     pub participants: Vec<ParticipantDto>,
@@ -144,7 +145,7 @@ pub struct DivisionInfoDto {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ParticipantDto {
-    pub id: String,
+    pub id: Uuid,
     pub name: String,
 }
 
@@ -179,7 +180,7 @@ fn division_segments(v: &UnlockedVault, id: &Uuid) -> Result<Vec<DivisionSegment
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SplitResultDto {
-    pub child_id: String,
+    pub child_id: Uuid,
     pub child_title: String,
     pub child_started_at: i64,
     pub parent_segments: Vec<DivisionSegmentDto>,
@@ -575,12 +576,8 @@ pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<Div
         let participants: Vec<ParticipantDto> = m
             .shared_with
             .iter()
-            .filter_map(|cid| {
-                s.vault.contact(cid).ok().map(|c| ParticipantDto {
-                    id: c.id.to_string(),
-                    name: c.display_name,
-                })
-            })
+            .filter_map(|cid| s.vault.contact(cid).ok())
+            .map(|c| ParticipantDto { id: c.id, name: c.display_name })
             .collect();
         let author_name = if mine {
             None
@@ -599,7 +596,7 @@ pub fn division_info(meeting_id: &str, metadata_only: bool) -> Result<Option<Div
             .map(|(&seq, r)| (seq, r.pause_ms()))
             .collect();
         Ok(Some(DivisionInfoDto {
-            meeting_id: m.id.to_string(),
+            meeting_id: m.id,
             mine,
             recording: m.status == MeetingStatus::Recording,
             participants,
@@ -620,7 +617,7 @@ pub fn division_split(meeting_id: &str, seq: u32) -> Result<SplitResultDto, Stri
     with_vault(|s| {
         let child = s.vault.meeting(&s.vault.split_meeting(&uid, seq)?)?;
         Ok(SplitResultDto {
-            child_id: child.id.to_string(),
+            child_id: child.id,
             child_title: child.title,
             child_started_at: child.started_at.unwrap_or(child.created_at),
             parent_segments: division_segments(&s.vault, &uid)?,
@@ -654,6 +651,13 @@ fn still_enabled(v: &UnlockedVault, identity: &Identity) -> Result<bool, String>
     Ok(v.settings::<SyncSettings>()?.sync_enabled)
 }
 
+/// `None`: se pausó la sincronización mientras se esperaba la red.
+fn while_enabled<T>(
+    identity: &Identity, f: impl FnOnce(&UnlockedVault) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    with_vault(|s| still_enabled(&s.vault, identity)?.then(|| f(&s.vault)).transpose())
+}
+
 fn paused_sync(events: Vec<SyncEventDto>, pending: usize) -> SyncTickResult {
     SyncTickResult {
         status: SyncStatusDto { online: false, disabled: true, pending, inactive_contacts: vec![], error: None, at: now_ms() },
@@ -663,11 +667,88 @@ fn paused_sync(events: Vec<SyncEventDto>, pending: usize) -> SyncTickResult {
 
 // Resolve a failed mailbox to local contact IDs only. Never expose mailbox
 // addresses or mark an unrelated live session as interrupted.
-fn inactive_ids(contacts: &[Contact], failed: &HashSet<(String, String)>) -> Vec<String> {
+fn inactive_ids(contacts: &[Contact], failed: &HashSet<(String, String)>) -> Vec<Uuid> {
     contacts.iter()
         .filter(|c| failed.contains(&(c.relay_url.clone(), c.identity.mailbox_id())))
-        .map(|c| c.id.to_string())
+        .map(|c| c.id)
         .collect()
+}
+
+fn to_event(incoming: Incoming) -> Option<SyncEventDto> {
+    Some(match incoming {
+        Incoming::DeliveryConfirmed => return None,
+        Incoming::ContactNameChanged { contact_id } => SyncEventDto::ContactNameChanged { contact_id },
+        Incoming::Paired { contact, .. } => SyncEventDto::Paired { name: contact.display_name, contact_id: contact.id },
+        Incoming::PairConfirmed { contact } => {
+            SyncEventDto::PairConfirmed { name: contact.display_name, contact_id: contact.id }
+        }
+        Incoming::MeetingShared { meeting, from } => {
+            SyncEventDto::MeetingShared { meeting_id: meeting.id, title: meeting.title, from: from.display_name }
+        }
+        Incoming::TitleUpdated { meeting_id, previous } => SyncEventDto::TitleUpdated { meeting_id, previous },
+        Incoming::SpeakersUpdated { meeting_id } => SyncEventDto::SpeakersUpdated { meeting_id },
+        Incoming::MeetingUpdated { meeting_id } => SyncEventDto::MeetingUpdated { meeting_id },
+        Incoming::Segments { meeting_id, count } => SyncEventDto::Segments { meeting_id, count },
+        Incoming::SummaryShared { meeting_id, from } => {
+            SyncEventDto::SummaryShared { meeting_id, from: from.display_name }
+        }
+    })
+}
+
+#[derive(Default)]
+struct Sent {
+    pending: usize,
+    inactive: HashSet<(String, String)>,
+    error: Option<String>,
+}
+
+/// Si un destino falla, lo demás que iba ahí espera a la próxima vez, para que llegue en orden.
+async fn send_outbox(identity: &Identity, outbox: Vec<OutboxItem>) -> Result<Sent, String> {
+    let mut sent = Sent { pending: outbox.len(), ..Default::default() };
+    let mut failed = HashSet::new();
+    for item in outbox {
+        let dest = (item.relay_url, item.mailbox);
+        if failed.contains(&dest) {
+            continue;
+        }
+        // The snapshot can outlive the contact or even this unlock. Never
+        // dispatch the remaining backlog after disabling sync or unlinking.
+        let Some(queued) = while_enabled(identity, |v| Ok(v.outbox_pending(&item.id)?))? else { break };
+        if queued {
+            match relay_client().send(&dest.0, &dest.1, item.envelope).await {
+                // Ya salió: se saca de la bandeja aunque se haya pausado en el medio.
+                Ok(()) => with_vault(|s| {
+                    still_enabled(&s.vault, identity)?;
+                    Ok(s.vault.outbox_done(&item.id)?)
+                })?,
+                Err(e) => {
+                    if matches!(e, ClientError::RecipientInactive) {
+                        sent.inactive.insert(dest.clone());
+                    } else {
+                        sent.error.get_or_insert_with(|| e.to_string());
+                    }
+                    failed.insert(dest);
+                    continue;
+                }
+            }
+        }
+        sent.pending -= 1;
+    }
+    Ok(sent)
+}
+
+async fn acknowledge(relay: &str, identity: &Identity, ids: &[String]) {
+    for batch in ids.chunks(4) {
+        if !with_vault(|s| still_enabled(&s.vault, identity)).unwrap_or(false) {
+            break;
+        }
+        let ack = |i: usize| async move {
+            if let Some(id) = batch.get(i) {
+                let _ = relay_client().ack(relay, identity, id).await;
+            }
+        };
+        tokio::join!(ack(0), ack(1), ack(2), ack(3));
+    }
 }
 
 /// Un ciclo completo de sincronización E2EE contra el relay:
@@ -675,224 +756,67 @@ fn inactive_ids(contacts: &[Contact], failed: &HashSet<(String, String)>) -> Vec
 /// 2) Envía sobres cifrados de la bandeja de salida (respetando orden por destino).
 /// 3) Descarga, verifica firmas Ed25519, descifra HPKE y aplica sobres entrantes + ACK.
 pub async fn sync_tick() -> Result<SyncTickResult, String> {
-    let (outbox, identity, settings, split_events) = with_vault(|s| {
-        let mut st: SyncSettings = s.vault.settings()?;
-        if st.relay_url.trim().is_empty() {
-            st.relay_url = default_relay_url();
+    let ready = with_vault(|s| {
+        let v = &s.vault;
+        let settings = settings(v)?;
+        if !settings.sync_enabled {
+            return Ok(None);
         }
-        if !st.sync_enabled {
-            return Ok((Vec::new(), None, st, Vec::new()));
-        }
-        let changed = s.vault.apply_waiting_split_requests()?;
-        let split_evs: Vec<SyncEventDto> = changed
-            .into_iter()
-            .map(|id| SyncEventDto::MeetingUpdated {
-                meeting_id: id.to_string(),
-            })
-            .collect();
-        let id = Identity::from_secret_bytes(&s.vault.identity().to_secret_bytes())?;
-        let ob = s.vault.sync_outbox()?;
-        Ok((ob, Some(id), st, split_evs))
+        let split = v.apply_waiting_split_requests()?;
+        let identity = Identity::from_secret_bytes(&v.identity().to_secret_bytes())?;
+        Ok(Some((settings.relay_url, identity, split, v.sync_outbox()?)))
     })?;
-
-    if !settings.sync_enabled {
-        return Ok(paused_sync(split_events, 0));
-    }
-    let identity = identity.ok_or_else(|| "Bóveda bloqueada".to_string())?;
-    let client = relay_client();
-
-    let mut pending = outbox.len();
-    let mut failed_dest: HashSet<(String, String)> = HashSet::new();
-    let mut send_error: Option<String> = None;
-    let mut inactive = HashSet::new();
-
-    for item in outbox {
-        let dest = (item.relay_url.clone(), item.mailbox.clone());
-        if failed_dest.contains(&dest) {
-            continue;
-        }
-        // The snapshot can outlive the contact or even this unlock. Never
-        // dispatch the remaining backlog after disabling sync or unlinking.
-        let Some(pending_here) = with_vault(|s| {
-            if !still_enabled(&s.vault, &identity)? {
-                return Ok(None);
-            }
-            Ok(Some(s.vault.outbox_pending(&item.id)?))
-        })? else {
-            return Ok(paused_sync(split_events, pending));
-        };
-        if !pending_here {
-            pending = pending.saturating_sub(1);
-            continue;
-        }
-        match client
-            .send(&item.relay_url, &item.mailbox, item.envelope.clone())
-            .await
-        {
-            Ok(()) => {
-                pending = pending.saturating_sub(1);
-                with_vault(|s| {
-                    if s.vault.identity().public() != identity.public() {
-                        return Err("Cambió la bóveda".into());
-                    }
-                    Ok(s.vault.outbox_done(&item.id)?)
-                })?;
-            }
-            Err(e) => {
-                if matches!(e, ClientError::RecipientInactive) {
-                    inactive.insert(dest.clone());
-                } else {
-                    send_error.get_or_insert_with(|| e.to_string());
-                }
-                failed_dest.insert(dest);
-            }
-        }
-    }
-
-    if !with_vault(|s| still_enabled(&s.vault, &identity))? {
-        return Ok(paused_sync(split_events, pending));
-    }
-    let inactive_contacts = if inactive.is_empty() {
-        Vec::new()
-    } else {
-        with_vault(|s| {
-            let contacts = s.vault.contacts()?;
-            Ok(inactive_ids(&contacts, &inactive))
-        })?
+    let Some((relay, identity, split, outbox)) = ready else {
+        return Ok(paused_sync(Vec::new(), 0));
     };
-    let messages = match client.fetch(&settings.relay_url, &identity).await {
-        Ok(msgs) => msgs,
-        Err(e) => {
-            return Ok(SyncTickResult {
-                status: SyncStatusDto {
-                    online: false,
-                    disabled: false,
-                    pending,
-                    inactive_contacts,
-                    error: Some(e.to_string()),
-                    at: now_ms(),
-                },
-                events: split_events,
-            });
-        }
+    let mut events: Vec<_> = split.into_iter().map(|meeting_id| SyncEventDto::MeetingUpdated { meeting_id }).collect();
+
+    let sent = send_outbox(&identity, outbox).await?;
+    let Some(contacts) = while_enabled(&identity, |v| Ok(v.contacts()?))? else {
+        return Ok(paused_sync(events, sent.pending));
+    };
+    let status = |error: Option<String>| SyncStatusDto {
+        online: error.is_none(),
+        disabled: false,
+        pending: sent.pending,
+        inactive_contacts: inactive_ids(&contacts, &sent.inactive),
+        error,
+        at: now_ms(),
     };
 
-    let mut events = split_events;
-    let mut slots_to_delete: Vec<(String, String)> = Vec::new();
-    let mut acknowledgements = Vec::new();
+    let messages = match relay_client().fetch(&relay, &identity).await {
+        Ok(messages) => messages,
+        Err(e) => return Ok(SyncTickResult { status: status(Some(e.to_string())), events }),
+    };
+    let mut used_invites = Vec::new();
+    let mut applied = Vec::new();
     for m in messages {
-        let Some(processed) = with_vault(|s| {
-            if !still_enabled(&s.vault, &identity)? {
-                return Ok(None);
-            }
-            Ok(Some(s.vault.process_incoming(&m.data)))
-        })? else {
-            return Ok(paused_sync(events, pending));
+        let Some(processed) = while_enabled(&identity, |v| Ok(v.process_incoming(&m.data)))? else {
+            return Ok(paused_sync(events, sent.pending));
         };
         match processed {
-            Ok(ev) => {
-                acknowledgements.push(m.id);
-                match ev {
-                    Incoming::DeliveryConfirmed => {}
-                    Incoming::ContactNameChanged { contact_id } => {
-                        events.push(SyncEventDto::ContactNameChanged { contact_id: contact_id.to_string() });
-                    }
-                    Incoming::Paired {
-                        contact,
-                        invite_id,
-                        delete_token,
-                    } => {
-                        slots_to_delete.push((invite_id, delete_token));
-                        events.push(SyncEventDto::Paired {
-                            name: contact.display_name,
-                            contact_id: contact.id.to_string(),
-                        });
-                    }
-                    Incoming::PairConfirmed { contact } => {
-                        events.push(SyncEventDto::PairConfirmed {
-                            name: contact.display_name,
-                            contact_id: contact.id.to_string(),
-                        });
-                    }
-                    Incoming::MeetingShared { meeting, from } => {
-                        events.push(SyncEventDto::MeetingShared {
-                            meeting_id: meeting.id.to_string(),
-                            title: meeting.title,
-                            from: from.display_name,
-                        });
-                    }
-                    Incoming::TitleUpdated { meeting_id, previous } => {
-                        events.push(SyncEventDto::TitleUpdated { meeting_id: meeting_id.to_string(), previous });
-                    }
-                    Incoming::SpeakersUpdated { meeting_id } => {
-                        events.push(SyncEventDto::SpeakersUpdated {
-                            meeting_id: meeting_id.to_string(),
-                        });
-                    }
-                    Incoming::MeetingUpdated { meeting_id } => {
-                        events.push(SyncEventDto::MeetingUpdated {
-                            meeting_id: meeting_id.to_string(),
-                        });
-                    }
-                    Incoming::Segments { meeting_id, count } => {
-                        events.push(SyncEventDto::Segments {
-                            meeting_id: meeting_id.to_string(),
-                            count,
-                        });
-                    }
-                    Incoming::SummaryShared { meeting_id, from } => {
-                        events.push(SyncEventDto::SummaryShared {
-                            meeting_id: meeting_id.to_string(),
-                            from: from.display_name,
-                        });
-                    }
+            Ok(incoming) => {
+                if let Incoming::Paired { invite_id, delete_token, .. } = &incoming {
+                    used_invites.push((invite_id.clone(), delete_token.clone()));
                 }
+                events.extend(to_event(incoming));
             }
-            Err(e) if e.is_transient() => {} // esperar la clave, el corte o la base local
-            Err(_) => {
-                // Un ACK perdido o un sobre inválido no deben bloquear la página siguiente.
-                acknowledgements.push(m.id);
-            }
+            Err(e) if e.is_transient() => continue, // esperar la clave, el corte o la base local
+            Err(_) => {} // Un ACK perdido o un sobre inválido no deben bloquear la página siguiente.
         }
+        applied.push(m.id);
     }
 
     // Apply everything in order first. A backlog of 100 envelopes should not
     // delay the reader by 100 network round trips. A missing ACK is safe to
     // retry on the next fetch because the vault deduplicates signed envelopes.
-    let acknowledge = async {
-        for batch in acknowledgements.chunks(4) {
-            if !with_vault(|s| still_enabled(&s.vault, &identity)).unwrap_or(false) {
-                break;
-            }
-            let base = &settings.relay_url;
-            let signer = &identity;
-            let ack = |i: usize| async move {
-                if let Some(id) = batch.get(i) {
-                    let _ = client.ack(base, signer, id).await;
-                }
-            };
-            tokio::join!(ack(0), ack(1), ack(2), ack(3));
-        }
-    };
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), acknowledge).await;
+    let _ = tokio::time::timeout(Duration::from_secs(3), acknowledge(&relay, &identity, &applied)).await;
 
-    for (invite_id, delete_token) in slots_to_delete {
-        let _ = client
-            .delete_slot(&settings.relay_url, &invite_id, &delete_token)
-            .await;
+    for (invite_id, delete_token) in used_invites {
+        let _ = relay_client().delete_slot(&relay, &invite_id, &delete_token).await;
     }
 
-    Ok(SyncTickResult {
-        status: SyncStatusDto {
-            online: send_error.is_none(),
-            disabled: false,
-            pending,
-            inactive_contacts,
-            error: send_error,
-            at: now_ms(),
-        },
-        events,
-    })
+    Ok(SyncTickResult { status: status(sent.error.clone()), events })
 }
 
 #[cfg(test)]
@@ -954,7 +878,7 @@ mod tests {
         let mut failed = HashSet::from([("https://other.example".into(), mailbox.clone())]);
         assert!(inactive_ids(&contacts, &failed).is_empty());
         failed.insert((c.relay_url.clone(), mailbox));
-        assert_eq!(inactive_ids(&contacts, &failed), vec![bruno.to_string()]);
+        assert_eq!(inactive_ids(&contacts, &failed), vec![bruno]);
         drop((va, _vb));
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1278,7 +1202,7 @@ mod tests {
         assert!(still_enabled(&a, b.identity()).is_err());
         a.save_settings(&SyncSettings { sync_enabled: false, ..Default::default() }).unwrap();
         assert!(!still_enabled(&a, a.identity()).unwrap());
-        let result = paused_sync(vec![SyncEventDto::MeetingUpdated { meeting_id: m.id.to_string() }], snapshot.len());
+        let result = paused_sync(vec![SyncEventDto::MeetingUpdated { meeting_id: m.id }], snapshot.len());
         assert!(result.status.disabled && !result.status.online && result.status.error.is_none());
         assert_eq!(result.events.len(), 1);
         a.save_settings(&SyncSettings::default()).unwrap();
