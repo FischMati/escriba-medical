@@ -116,6 +116,7 @@ CLAUDE.md
 /app/src/escriba-work/audioScribe/captureActivity.ts
 /app/src/escriba-work/audioScribe/conversationWatcher.ts
 /app/src/escriba-work/audioScribe/recordingAppend.ts
+/app/src/escriba-work/audioScribe/shortAck.ts
 /app/src/escriba-work/audioScribe/workWatcher.ts
 /app/src/main/asr/aec.ts
 /app/src/main/asr/aec3.ts
@@ -239,6 +240,7 @@ CLAUDE.md
 /app/test/recordingShortcut.test.ts
 /app/test/recordingTime.test.ts
 /app/test/recordingToast.test.ts
+/app/test/shortAck.test.ts
 /app/test/startRecording.test.ts
 /app/test/toastPosition.test.ts
 /app/test/transcriptFind.test.ts
