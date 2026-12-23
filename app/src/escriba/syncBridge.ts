@@ -573,7 +573,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     editableSession(id)
     deps.store.writeAtomically(() => {
       const result = deps.store.db.prepare(
-        'UPDATE segments SET text = ? WHERE meeting_id = ? AND id = ? AND hidden = 0 AND text = ? AND start_ms = ? AND end_ms = ?',
+        'UPDATE segments SET text = ?, corrected = 1 WHERE meeting_id = ? AND id = ? AND hidden = 0 AND text = ? AND start_ms = ? AND end_ms = ?',
       ).run(text, id, row.localId, row.text, row.startMs, row.endMs)
       if (Number(result.changes) !== 1) throw new Error('La transcripción cambió.')
       getBridge().syncCorrectTranscript(id, revision, row.seq, row.text.trim(), text.trim(), offsets)
@@ -613,6 +613,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       inactive: local.source === 'escriba-idle',
       partial: !!m?.partial,
       deferred: !!local.transcriptionDeferred,
+      textCorrected: deps.store.hasCorrections(id),
       hasTranscript: !!m?.segments.length || (!info && !!deps.store.segments(id, { last: 1 }).length),
       titlePending: !!plans.pending(id),
       mine: info?.mine ?? true,

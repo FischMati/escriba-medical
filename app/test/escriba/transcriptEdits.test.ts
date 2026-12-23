@@ -1,0 +1,61 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { loadEscribaBridge } from '../../src/escriba/bridge'
+import { registerEscribaIpc } from '../../src/escriba/syncBridge'
+import { openStore } from '../../src/main/store'
+
+const { handlers } = vi.hoisted(() => ({ handlers: new Map<string, (event: unknown, arg: unknown) => any>() }))
+vi.mock('electron', () => ({ ipcMain: { handle: (name: string, fn: (event: unknown, arg: unknown) => any) => handlers.set(name, fn) } }))
+
+const cleanups: Array<() => void> = []
+beforeEach(() => {
+  vi.stubEnv('ESCRIBA_TEST_DEVICE_SECRET', randomUUID())
+  vi.stubEnv('ESCRIBA_FAST_KDF_FOR_TESTS', '1')
+})
+afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); vi.unstubAllEnvs() })
+
+async function session() {
+  const dir = mkdtempSync(join(tmpdir(), 'escriba-cambios-'))
+  const bridge = loadEscribaBridge()
+  await bridge.vaultCreate(dir, 'Prueba', 'clave-de-prueba-2026')
+  bridge.syncSaveSettings(false, 'https://relay.invalid')
+  const store = openStore(':memory:')
+  const ipc = registerEscribaIpc({
+    store, userDataDir: () => dir, meetingsDir: () => join(dir, 'meetings'), isVaultActive: () => true, onMeetingsChanged() {}, broadcast() {},
+  })
+  cleanups.push(() => { ipc.stop(); store.close(); bridge.vaultLock(); rmSync(dir, { recursive: true, force: true }) })
+  const { id } = store.createMeeting({ title: 'Consulta', startedAt: 1, endedAt: 20_000, eventId: null, app: null, attendees: [], state: 'done', transcriptionState: 'done' })
+  const line = (startMs: number, text: string) => ({ meetingId: id, track: 'me' as const, startMs, endMs: startMs + 4000, text, speaker: 'me' })
+  const call = (channel: string, arg: unknown = id) => handlers.get(`escriba:session:${channel}`)!({}, arg)
+  const correct = async (before: string, after: string) => {
+    const { revision } = await call('review')
+    const signed = bridge.vaultExportLegacySessions([id], true)[0].segments.find(s => !s.hidden && s.text.includes(before))!
+    const local = store.segments(id).find(s => s.text === signed.text)!
+    ipc.correctText(id, revision, { ...signed, localId: local.id }, signed.text.replace(before, after), [])
+  }
+  const readAgain = (...lines: ReturnType<typeof line>[]) => {
+    store.beginTranscriptionReplacement(id)
+    store.addTranscriptionDraft(id, lines)
+    store.commitTranscriptionDraft(id)
+  }
+  store.addSegments([line(1000, 'Toma 50 mg por noche.'), line(6000, 'Seguimos igual.')])
+  return { id, store, bridge, ipc, line, call, correct, readAgain }
+}
+
+it('avisa que hay palabras corregidas hasta que se vuelve a transcribir', async () => {
+  const s = await session()
+  const corrected = async () => (await s.call('details')).textCorrected
+  expect(await corrected()).toBe(false)
+  await s.correct('50 mg', '25 mg')
+  expect(s.store.segments(s.id)[0].text).toBe('Toma 25 mg por noche.')
+  expect(await corrected()).toBe(true)
+  s.readAgain(s.line(1000, 'Toma 25 mg por la noche.'))
+  expect(await corrected()).toBe(false)
+})
+
+it('la relectura automática no toca una sesión con palabras corregidas', () => {
+  expect(readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')).toContain('store.hasCorrections(id)) return null')
+})

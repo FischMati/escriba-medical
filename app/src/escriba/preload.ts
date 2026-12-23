@@ -80,6 +80,7 @@ export type SharedSession = {
   deferred?: boolean
   inactive?: boolean
   partial?: boolean
+  textCorrected?: boolean
   hasTranscript?: boolean
   titlePending: boolean
   mine: boolean

@@ -342,6 +342,7 @@ export class Store {
         this.db.exec('COMMIT')
       } catch (e) { this.db.exec('ROLLBACK'); throw e }
     }
+    if (!segmentCols.includes('corrected')) this.db.exec('ALTER TABLE segments ADD COLUMN corrected INTEGER NOT NULL DEFAULT 0')
     // hidden lines are never in the search index, so their deletes and updates must not touch it (an FTS 'delete' of a row
     // that was never indexed corrupts the index). Made fresh on every open: a database from before keeps its old triggers otherwise.
     this.db.exec(`DROP TRIGGER IF EXISTS segments_au; DROP TRIGGER IF EXISTS segments_ad;
@@ -670,6 +671,11 @@ export class Store {
       }
       this.db.exec('COMMIT')
     } catch (e) { this.db.exec('ROLLBACK'); throw e }
+  }
+
+  /** The person corrected words of this transcript: reading the recording again would lose them. */
+  hasCorrections(id: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM segments WHERE meeting_id = ? AND corrected = 1').get(id)
   }
 
   /** The language of the most recent meeting that has one (Apple's speech starts out listening in it) */

@@ -1235,7 +1235,8 @@ app.whenReady().then(async () => {
     ready: () => !!setup.backup()?.full,
     meeting: (id) => {
       const m = store.meeting(id)
-      if (!m || m.trashedAt != null) return null
+      // a session whose words were corrected by hand is never read again on its own
+      if (!m || m.trashedAt != null || store.hasCorrections(id)) return null
       return { busy: m.state === 'recording' || transcriptOpen(id) || savedTranscriptions.owns(id) || !!m.transcriptionPending, audio: (['me', 'them'] as const).some((t) => !!encryptedTrackFile(meetingDir(id), t, audioKinds)) }
     },
     start: (id) => savedTranscriptions.start(id, true),
