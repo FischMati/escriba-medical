@@ -141,6 +141,8 @@ export function qwenServer(infer: Infer, detect: Detect = containsSpeech, cpu = 
             ({ parts, spoken } = await readByLanguage({ start: from, end: until, speech, main, spoken, read,
               listen: async (start, end) => (await read(start, end, 'auto', 0)).heard ?? [] }))
           }
+          // Where the model itself hears no speech, what it writes is made up.
+          parts = parts.filter(part => part.reading.heard?.[0]?.language !== 'none')
           for (const part of parts) {
             if (!part.reading.text) continue
             // Qwen gives no times. Each part has those of its first and last speech.

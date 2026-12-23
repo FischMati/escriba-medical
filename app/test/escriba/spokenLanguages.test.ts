@@ -152,6 +152,14 @@ describe('durante una reunión', () => {
     expect(infer.mock.calls.map(([c]) => c.language)).toEqual(['es'])
   })
 
+  it('no guarda nada donde el modelo no oye voz, ni en vivo ni al final', async () => {
+    const { meeting, chunk, whisper } = connect([{ to: 3, language: 'none' }], speech([0, 1]))
+    const read = meeting()
+    expect(await read(chunk('me'), { partial: true })).toEqual([])
+    expect(await read(chunk('me'))).toEqual([])
+    expect(whisper).not.toHaveBeenCalled()
+  })
+
   it('conserva los tiempos por palabra que da Whisper', async () => {
     const { meeting, chunk, infer, whisper } = connect([{ to: 9, language: 'es' }], speech([0, 9]))
     const words = [{ word: ' Otra', start: 0, end: .5 }, { word: ' lectura.', start: .5, end: 1 }]
