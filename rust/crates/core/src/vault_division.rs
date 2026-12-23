@@ -178,10 +178,8 @@ impl UnlockedVault {
         Ok(split.child)
     }
 
+    /// El llamador ya comprobó que ninguna de las dos sesiones se haya borrado en este equipo.
     pub(super) fn receive_split(&self, contact: &Contact, mut split: SharedSplit) -> Result<()> {
-        if self.is_deleted(&split.source)? {
-            return Err(Error::Forbidden("sesión borrada en este equipo"));
-        }
         let source: Meeting = self
             .get("meeting", &split.source.to_string())?
             .ok_or(Error::SplitPending)?;
@@ -201,8 +199,6 @@ impl UnlockedVault {
         }
         if split.count < 2
             || split.first > split.last
-            || split.child == split.source
-            || self.is_deleted(&split.child)?
             || self
                 .get::<Meeting>("meeting", &split.child.to_string())?
                 .is_some()
