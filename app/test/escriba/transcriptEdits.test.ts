@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { loadEscribaBridge } from '../../src/escriba/bridge'
-import { registerEscribaIpc } from '../../src/escriba/syncBridge'
+import { reconcileVaultIntoStore, registerEscribaIpc } from '../../src/escriba/syncBridge'
 import { createIndexer } from '../../src/main/library/indexer'
 import { Library } from '../../src/main/library/store'
 import { openStore } from '../../src/main/store'
@@ -65,6 +65,31 @@ it('también avisa si una frase quedó repartida entre dos voces', async () => {
   expect((await s.call('details')).textCorrected).toBe(true)
 })
 
+it('también avisa por lo corregido con una versión que todavía no lo marcaba', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'escriba-anterior-'))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'yogurt.db')
+  const before = openStore(file)
+  const { id } = before.createMeeting({ title: 'Consulta', startedAt: 1, endedAt: 20_000, eventId: null, app: null, attendees: [], state: 'done' })
+  const line = (startMs: number, text: string) => ({ track: 'me' as const, startMs, endMs: startMs + 4000, text, speaker: 'me' })
+  const lines = [line(1000, 'Toma 25 mg por noche.'), line(6000, 'Seguimos igual.')]
+  before.addSegments(lines.map(row => ({ ...row, meetingId: id })))
+  before.db.exec('ALTER TABLE segments DROP COLUMN corrected')
+  before.close()
+
+  const signed = [{ ...line(1000, 'Toma 50 mg por noche.'), hidden: true }, lines[1], lines[0]]
+  const bridge = {
+    vaultExportLegacySessions: () => [{ id, title: 'Consulta', language: 'es', startedAt: 1, endedAt: 20_000, isMine: true, hasAudio: false, summary: null, summaryEdited: false, segments: signed.map((row, seq) => ({ hidden: false, ...row, seq })) }],
+    vaultExportLegacyAudioEnc: async () => false,
+  }
+  const store = openStore(file)
+  cleanups.push(() => store.close())
+  await reconcileVaultIntoStore(store, dir, bridge)
+  expect(store.hasCorrections(id)).toBe(true)
+  store.deleteSegments([store.segments(id)[0].id])
+  expect(store.hasCorrections(id)).toBe(false)
+})
+
 it('una sesión abierta para poner nombres y vuelta a transcribir se puede dividir en cualquier frase, y conserva la pausa sugerida', async () => {
   const s = await session()
   const cuts = async () => (await handlers.get('escriba:division:info')!({}, { meetingId: s.id })).segments
@@ -83,6 +108,29 @@ it('una sesión abierta para poner nombres y vuelta a transcribir se puede divid
   await handlers.get('escriba:division:dismiss')!({}, { meetingId: s.id, seq })
   s.readAgain(s.line(1000, 'Toma 50 mg por la noche.'), s.line(6000, 'Sigue igual.'), s.line(11_000, 'Buen día. Adelante.'))
   expect(await cuts()).toEqual([[false, false], [true, false], [true, false]])
+})
+
+it('la pausa queda delante de lo nuevo aunque lo anterior se transcriba después o se corrija, y ahí se divide', async () => {
+  const s = await session()
+  const texts = (id: string) => s.store.segments(id).map(row => row.text)
+  const pause = async () => {
+    const pauses = await handlers.get('escriba:division:pauses')!({}, { meetingId: s.id })
+    expect(pauses).toMatchObject([{ startMs: 21_000 }])
+    return pauses[0].seq
+  }
+  s.store.updateMeeting(s.id, { state: 'recording' })
+  s.ipc.resumed(s.id, 20_000, 20_000)
+  s.store.updateMeeting(s.id, { state: 'done' })
+  s.store.addSegments([s.line(12_000, 'Nos vemos el lunes.'), s.line(21_000, 'Buen día.')])
+  s.ipc.transcriptSettled(s.id)
+  await pause()
+  await s.correct('lunes', 'martes')
+  await pause()
+  await s.correct('Buen', 'Muy buen')
+
+  const child = await handlers.get('escriba:division:split')!({}, { meetingId: s.id, seq: await pause() })
+  expect(texts(s.id)).toEqual(['Toma 50 mg por noche.', 'Seguimos igual.', 'Nos vemos el martes.'])
+  expect(texts(child)).toEqual(['Muy buen día.'])
 })
 
 it('«Preguntar» lee la corrección aunque tenga la misma cantidad de letras', async () => {

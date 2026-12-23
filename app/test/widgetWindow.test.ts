@@ -371,6 +371,14 @@ describe('finished meeting notifications', () => {
     await Promise.resolve()
     expect(state.notifications).toHaveLength(1)
   })
+  it('leaves out the title when names are hidden', async () => {
+    vi.resetModules()
+    const { createWidget } = await import('../src/main/widget')
+    widget = createWidget({ open, stop: vi.fn(), foreground: () => false, namesHidden: () => true, platform: 'darwin' })
+    state.start!({ id: 'meeting', title: 'Review', startedAt: 0 })
+    finish(); await Promise.resolve()
+    expect(state.notifications.map(notice => notice.options)).toEqual([{ title: 'Meeting captured', body: '', silent: true }])
+  })
   it('skips the success banner when the person ended it from the pill, but keeps the in-app notice', async () => {
     send('widget:stop')
     finish(); await Promise.resolve()

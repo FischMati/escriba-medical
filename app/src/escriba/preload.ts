@@ -71,6 +71,8 @@ export type EscribaDivisionInfo = {
   resumes: Record<number, number>
   pendingSplitRequest?: { seq: number; status: 'queued' | 'recording' | 'unavailable'; author: string | null } | null
   segments: EscribaDivisionSegment[]
+  /** The first session keeps its summary as it is, which could tell what was said in the second. */
+  summaryStays: boolean
 }
 
 export type ReviewTurn = { seq: number; text: string; startMs: number; label: string; estimated: boolean }

@@ -240,6 +240,8 @@ export type DbFactory = (file: string) => DatabaseSync
 export class Store {
   /** public only so tests can poke at tables */
   readonly db: DatabaseSync
+  /** Opened for the first time by a version that tells a corrected line apart: the ones from before, only the vault knows. */
+  readonly correctionsUnmarked: boolean
   constructor(file: string, openDb?: DbFactory) {
     this.db = openDb ? openDb(file) : new DatabaseSync(file)
     this.db.exec(`
@@ -342,7 +344,8 @@ export class Store {
         this.db.exec('COMMIT')
       } catch (e) { this.db.exec('ROLLBACK'); throw e }
     }
-    if (!segmentCols.includes('corrected')) this.db.exec('ALTER TABLE segments ADD COLUMN corrected INTEGER NOT NULL DEFAULT 0')
+    this.correctionsUnmarked = !segmentCols.includes('corrected')
+    if (this.correctionsUnmarked) this.db.exec('ALTER TABLE segments ADD COLUMN corrected INTEGER NOT NULL DEFAULT 0')
     if (!segmentCols.includes('after_gap')) this.db.exec('ALTER TABLE segments ADD COLUMN after_gap INTEGER NOT NULL DEFAULT 0')
     // hidden lines are never in the search index, so their deletes and updates must not touch it (an FTS 'delete' of a row
     // that was never indexed corrupts the index). Made fresh on every open: a database from before keeps its old triggers otherwise.

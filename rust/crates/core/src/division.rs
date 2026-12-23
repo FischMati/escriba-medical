@@ -6,10 +6,13 @@ use uuid::Uuid;
 
 pub const LONG_PAUSE_MS: u64 = 30 * 60_000;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Resume {
     pub closed_at: Option<i64>,
     pub resumed_at: i64,
+    /// En qué momento del audio empieza lo que se grabó al seguir. Las pausas viejas no lo tienen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
 }
 
 impl Resume {
@@ -47,7 +50,12 @@ pub(crate) struct Origin {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DivisionState {
+    /// Cada pausa, por el primer número de lo que se dijo después.
     pub resumes: BTreeMap<u32, Resume>,
+    /// Las que se anotaron con su momento del audio. Lo de antes puede transcribirse después de seguir grabando:
+    /// `follow` las ubica entre las líneas cada vez que cambian.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pauses: Vec<Resume>,
     pub dismissed: BTreeSet<u32>,
     pub cuts: Vec<Cut>,
     pub(crate) origins: Vec<Origin>,
@@ -63,8 +71,53 @@ impl DivisionState {
             .or_insert(Resume {
                 closed_at: end,
                 resumed_at: now,
+                at_ms: None,
             })
             .resumed_at = now;
+    }
+
+    /// Las líneas cambiaron: `lines` son las que hay, en el orden en que se habló, y `number` dice dónde quedó cada una
+    /// de las de antes. Una pausa sin su momento del audio, y lo que la persona descartó, siguen a su línea.
+    pub(crate) fn follow(&mut self, lines: &[Segment], number: impl Fn(u32) -> Option<u32>) -> bool {
+        let before = (self.resumes.clone(), self.dismissed.clone());
+        let mut dismissed = BTreeSet::new();
+        let mut resumes = BTreeMap::new();
+        let mut silenced = Vec::new();
+        for (seq, pause) in std::mem::take(&mut self.resumes) {
+            let ignored = self.dismissed.remove(&seq);
+            if pause.at_ms.is_some() {
+                silenced.extend(ignored.then_some(pause.at_ms));
+            } else if let Some(seq) = number(seq) {
+                dismissed.extend(ignored.then_some(seq));
+                resumes.insert(seq, pause);
+            }
+        }
+        dismissed.extend(self.dismissed.iter().filter_map(|&seq| number(seq)));
+        for pause in &self.pauses {
+            let after = |s: &Segment| s.start_ms + s.end_ms >= 2 * pause.at_ms.unwrap_or(0);
+            let (left, right) = lines.split_at(lines.iter().position(after).unwrap_or(lines.len()));
+            let Some(seq) = right.iter().map(|s| s.seq).min() else { continue };
+            // Lo que se corrigió en una sesión ya compartida lleva un número posterior: cortar ahí lo pasaría de lado.
+            if left.iter().any(|s| s.seq > seq) {
+                continue;
+            }
+            // Si una toma intermedia quedó sin texto, sigue siendo el mismo límite.
+            resumes.entry(seq)
+                .and_modify(|first: &mut Resume| {
+                    first.resumed_at = pause.resumed_at;
+                    first.at_ms = pause.at_ms;
+                })
+                .or_insert_with(|| pause.clone());
+            dismissed.extend(silenced.contains(&pause.at_ms).then_some(seq));
+        }
+        self.resumes = resumes;
+        self.dismissed = dismissed;
+        before.0 != self.resumes || before.1 != self.dismissed
+    }
+
+    /// Se siguió grabando después de una pausa, aunque de lo nuevo todavía no haya texto.
+    pub fn resumed(&self) -> bool {
+        !self.resumes.is_empty() || !self.pauses.is_empty()
     }
 
     pub fn pause_ms(&self, left: &Segment, right: &Segment) -> u64 {
@@ -81,12 +134,10 @@ impl DivisionState {
         self.moved_to(seq).is_some()
     }
 
-    pub(crate) fn next_after_cuts(&self) -> u32 {
-        self.cuts
-            .iter()
-            .map(|c| c.last.saturating_add(1))
-            .max()
-            .unwrap_or(0)
+    /// Los números que se llevó un corte, o que se firmaron en otra sesión, no se vuelven a usar.
+    pub(crate) fn next_free(&self) -> u32 {
+        let taken = self.cuts.iter().map(|c| c.last).chain(self.origins.iter().map(|o| o.last));
+        taken.max().map_or(0, |last| last.saturating_add(1))
     }
 
     pub(crate) fn origin_certificate(&self, id: &Uuid) -> Vec<u8> {

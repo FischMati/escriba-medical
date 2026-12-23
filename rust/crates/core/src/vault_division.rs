@@ -1,8 +1,9 @@
 //! Un corte local y su bandeja de salida se confirman juntos. En el otro
 //! equipo, process_incoming abarca el corte completo y el recibo del sobre.
 use super::*;
+use std::collections::BTreeMap;
 use crate::{
-    division::{Cut, DivisionState, LONG_PAUSE_MS, Origin, SharedSplit},
+    division::{Cut, DivisionState, Origin, SharedSplit},
     speakers::{SpeakerNotes, Turn, voice_aliases},
 };
 
@@ -59,6 +60,72 @@ impl UnlockedVault {
             }
         }
         self.put("meeting", &id.to_string(), &m)
+    }
+
+    /// Deja la copia firmada de una sesión propia como se lee, que es como se divide: cada pausa, delante de lo primero
+    /// que se dijo al seguir grabando. Mientras nadie más la tenga, las líneas ocultas se borran, porque viajarían igual
+    /// al compartirla, y si los números no siguen el orden en que se habló, se firma con números nuevos.
+    pub fn arrange(&self, id: &Uuid) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let changed = self.arrange_in_transaction(id)?;
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    pub(super) fn arrange_in_transaction(&self, id: &Uuid) -> Result<bool> {
+        let mut m = self.meeting(id)?;
+        let private = m.shared_with.is_empty();
+        if !self.is_mine(&m) || !private && m.division.pauses.is_empty() {
+            return Ok(false);
+        }
+        let mut notes = self.speaker_notes(id)?;
+        let before = self.segments(id)?;
+        let mut lines = before.clone();
+        lines.retain(|s| !private || !notes.hidden.contains(&s.seq));
+        lines.sort_by_key(|s| (s.start_ms, s.seq));
+        let mut number: BTreeMap<u32, u32> = lines.iter().map(|s| (s.seq, s.seq)).collect();
+        if private && !lines.is_sorted_by_key(|s| s.seq) {
+            for (s, seq) in lines.iter_mut().zip(self.next_seq(&m)?..) {
+                number.insert(s.seq, seq);
+                s.seq = seq;
+                s.sig = self.identity.sign(&Segment::signing_bytes(
+                    id, seq, s.start_ms, s.end_ms, s.speaker.as_deref(), &s.text,
+                ));
+            }
+        }
+        let rewritten = lines.len() < before.len() || number.iter().any(|(old, new)| old != new);
+        if rewritten {
+            let key = self.meeting_key(id)?;
+            for table in ["segments", "call_names"] {
+                self.conn.execute(&format!("DELETE FROM {table} WHERE meeting_id=?1"), [id.to_string()])?;
+            }
+            for s in &lines {
+                self.store_segment(id, &key, s)?;
+            }
+            for (old, name) in std::mem::take(&mut notes.call_names) {
+                if let Some(&seq) = number.get(&old) {
+                    self.store_call_name(id, &key, seq, &name)?;
+                }
+            }
+            notes.turns = notes.turns.into_iter()
+                .filter_map(|(old, turns)| Some((*number.get(&old)?, turns)))
+                .collect();
+            notes.hidden.clear();
+            self.store_speaker_notes(id, &key, &notes)?;
+        }
+        let free = self.next_seq(&m)?;
+        let placed = m.division.follow(&lines, |old| match before.iter().find(|s| s.seq == old) {
+            // todavía no se dijo nada
+            None => Some(free),
+            // una línea reemplazada deja su lugar a la que quedó ahí
+            Some(line) => number.get(&old).copied()
+                .or_else(|| lines.iter().find(|s| s.end_ms > line.start_ms).map(|s| s.seq)),
+        });
+        if !rewritten && !placed {
+            return Ok(false);
+        }
+        self.put("meeting", &id.to_string(), &m)?;
+        Ok(true)
     }
 
     /// El llamador ya comprobó el límite dentro de la misma transacción.
@@ -283,12 +350,15 @@ impl UnlockedVault {
         child.division.verify_origins(&child.id, &child.owner)?;
 
         let in_tail = |seq: u32| (cut.first..=cut.last).contains(&seq);
+        let rebased = |r: &Resume| Resume { at_ms: r.at_ms.map(|at| at.saturating_sub(offset)), ..r.clone() };
         source.division.resumes.retain(|&seq, resume| {
             if in_tail(seq) && seq != cut.first {
-                child.division.resumes.insert(seq, resume.clone());
+                child.division.resumes.insert(seq, rebased(resume));
             }
             !in_tail(seq)
         });
+        let after = source.division.pauses.partition_point(|r| r.at_ms <= Some(offset));
+        child.division.pauses = source.division.pauses.split_off(after).iter().map(rebased).collect();
         source.division.dismissed.retain(|&seq| {
             if in_tail(seq) {
                 child.division.dismissed.insert(seq);

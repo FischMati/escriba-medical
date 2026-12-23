@@ -266,3 +266,121 @@ fn un_corte_antes_de_la_sesion_reconstruye_el_estado_y_respeta_el_borrado_local(
     ));
     assert_eq!(b.meetings().unwrap().len(), 1);
 }
+
+const HOUR: i64 = 3_600_000;
+
+fn said(start_ms: u64, text: &str) -> RawSegment {
+    RawSegment { start_ms, end_ms: start_ms + 900, speaker: Some("Voz 1".into()), text: text.into() }
+}
+
+fn texts(v: &UnlockedVault, id: &uuid::Uuid) -> Vec<String> {
+    v.segments(id).unwrap().into_iter().map(|s| s.text).collect()
+}
+
+/// Delante de qué frase está cada pausa.
+fn pauses(v: &UnlockedVault, id: &uuid::Uuid) -> Vec<String> {
+    let lines = v.segments(id).unwrap();
+    v.meeting(id).unwrap().division.resumes.keys()
+        .map(|seq| lines.iter().find(|s| s.seq == *seq).unwrap().text.clone())
+        .collect()
+}
+
+fn correct(v: &UnlockedVault, id: &uuid::Uuid, before: &str, text: &str) {
+    let hidden = v.hidden_echoes(id).unwrap();
+    let line = v.segments(id).unwrap().into_iter().find(|s| s.text == before && !hidden.contains(&s.seq)).unwrap();
+    v.correct_transcript(id, v.speaker_notes(id).unwrap().revision, line.seq, before, text, &[0]).unwrap();
+}
+
+#[test]
+fn cada_pausa_queda_delante_de_lo_que_se_dijo_al_seguir_grabando() {
+    use escriba_core::speakers::{SpeakerEdit, Turn};
+    let v = new_vault("Consultorio");
+    let id = v.create_meeting("Mañana", "es", &[]).unwrap().id;
+    v.append_transcript(&id, &[said(0, "Uno A"), said(1000, "Uno B")]).unwrap();
+    v.finish_recording_at(&id, false, vec![], 10 * HOUR).unwrap();
+    // Dos personas más antes de terminar de transcribir a la primera.
+    v.remember_pause(&id, 10 * HOUR, 11 * HOUR, 3000).unwrap();
+    v.remember_pause(&id, 12 * HOUR, 13 * HOUR, 6000).unwrap();
+    v.append_transcript(&id, &[said(2000, "Uno C"), said(3100, "Dos A"), said(4100, "Dos B"), said(6100, "Tres A")]).unwrap();
+    assert!(v.arrange(&id).unwrap());
+    assert_eq!(pauses(&v, &id), ["Dos A", "Tres A"]);
+    assert!(!v.arrange(&id).unwrap());
+
+    let voice = vec![Turn { at: 0, voice: Some("Persona 1".into()) }];
+    let last = v.segments(&id).unwrap().last().unwrap().seq;
+    v.edit_speakers(&id, 0, SpeakerEdit::Turns { seq: last, turns: voice.clone() }).unwrap();
+    v.dismiss_split(&id, last).unwrap();
+    correct(&v, &id, "Uno C", "Uno C bis");
+    correct(&v, &id, "Dos A", "Dos A bis");
+    assert_eq!(texts(&v, &id), ["Uno A", "Uno B", "Uno C bis", "Dos A bis", "Dos B", "Tres A"]);
+    assert_eq!(pauses(&v, &id), ["Dos A bis", "Tres A"]);
+    // Lo que se marcó en una línea la sigue a su número nuevo.
+    let last = v.segments(&id).unwrap().last().unwrap().seq;
+    assert_eq!(v.speaker_notes(&id).unwrap().turns, [(last, voice)].into());
+    assert_eq!(v.meeting(&id).unwrap().division.dismissed, [last].into());
+
+    let cut = *v.meeting(&id).unwrap().division.resumes.keys().next().unwrap();
+    let child = v.split_meeting(&id, cut).unwrap();
+    assert_eq!(texts(&v, &id), ["Uno A", "Uno B", "Uno C bis"]);
+    assert_eq!(v.meeting(&child).unwrap().started_at, Some(11 * HOUR));
+    correct(&v, &child, "Dos B", "Dos B bis");
+    assert_eq!(texts(&v, &child), ["Dos A bis", "Dos B bis", "Tres A"]);
+    assert_eq!(pauses(&v, &child), ["Tres A"]);
+    correct(&v, &id, "Uno A", "Uno A bis");
+    assert_eq!((v.verify_transcript(&id).unwrap(), v.verify_transcript(&child).unwrap()), (3, 3));
+
+    // Se sigue con la primera persona: la pausa va desde que se fue.
+    v.remember_pause(&id, 10 * HOUR, 15 * HOUR, 8000).unwrap();
+    v.append_transcript(&id, &[said(8100, "Uno D")]).unwrap();
+    v.arrange(&id).unwrap();
+    assert_eq!(pauses(&v, &id), ["Uno D"]);
+    assert_eq!(v.meeting(&id).unwrap().division.resumes.values().next().unwrap().pause_ms(), 5 * HOUR as u64);
+}
+
+#[test]
+fn una_pausa_anotada_sin_su_momento_del_audio_sigue_a_su_linea() {
+    let v = new_vault("Consultorio");
+    let id = v.create_meeting("Mañana", "es", &[]).unwrap().id;
+    v.append_transcript(&id, &[said(0, "Uno A"), said(1000, "Uno B")]).unwrap();
+    v.finish_recording_at(&id, false, vec![], escriba_core::now_ms() - HOUR).unwrap();
+    v.start_meeting(&id).unwrap();
+    v.append_transcript(&id, &[said(3000, "Dos A"), said(4000, "Dos B")]).unwrap();
+    v.end_meeting(&id).unwrap();
+    for (before, text) in [("Uno B", "Uno B bis"), ("Dos A", "Dos A bis"), ("Dos B", "Dos B bis")] {
+        correct(&v, &id, before, text);
+        assert_eq!(pauses(&v, &id), [if before == "Uno B" { "Dos A" } else { "Dos A bis" }]);
+    }
+    // Se retoma otra vez y no se dice nada: no hay dónde ponerla hasta que haya texto.
+    v.finish_recording_at(&id, false, vec![], escriba_core::now_ms() - HOUR).unwrap();
+    v.start_meeting(&id).unwrap();
+    v.end_meeting(&id).unwrap();
+    correct(&v, &id, "Uno A", "Uno A bis");
+    v.append_transcript(&id, &[said(6000, "Tres A")]).unwrap();
+    assert_eq!(pauses(&v, &id), ["Dos A bis", "Tres A"]);
+}
+
+#[test]
+fn corregir_lo_ultimo_de_la_primera_persona_en_una_sesion_compartida_retira_la_sugerencia() {
+    let owner = new_vault("Origen");
+    let guest = new_vault("Destino");
+    let (contact, _) = pair(&owner, &guest);
+    let id = owner.create_meeting("Mañana", "es", &[]).unwrap().id;
+    owner.append_transcript(&id, &[said(0, "Uno A"), said(1000, "Uno B")]).unwrap();
+    owner.finish_recording_at(&id, false, vec![], 10 * HOUR).unwrap();
+    owner.remember_pause(&id, 10 * HOUR, 11 * HOUR, 3000).unwrap();
+    owner.append_transcript(&id, &[said(3100, "Dos A")]).unwrap();
+    owner.share_existing_meeting(&id, &[contact.id]).unwrap();
+    owner.finish_recording_at(&id, false, vec![], 12 * HOUR).unwrap();
+    deliver(&owner, &guest);
+    assert_eq!((pauses(&owner, &id), pauses(&guest, &id)), (vec!["Dos A".into()], vec!["Dos A".into()]));
+
+    // Lo firmado ya lo tiene la otra persona: se conserva, y lo corregido lleva un número posterior al de la pausa.
+    correct(&owner, &id, "Uno B", "Uno B bis");
+    deliver(&owner, &guest);
+    for v in [&owner, &guest] {
+        assert_eq!(texts(v, &id), ["Uno A", "Uno B", "Dos A", "Uno B bis"]);
+        assert_eq!(v.hidden_echoes(&id).unwrap(), [1].into());
+        assert!(pauses(v, &id).is_empty());
+        assert_eq!(v.verify_transcript(&id).unwrap(), 4);
+    }
+}

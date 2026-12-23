@@ -590,6 +590,7 @@ function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeo
   let recordingIndicator = visibility.recordingIndicator
   updateRecordingIcon = hookRecordingIcon({ show: !BACKGROUND, indicator: () => recordingIndicator, window: () => win, os: process.platform })
   const widget = createWidget({
+    namesHidden: () => true,
     recordingIndicator: () => recordingIndicator,
     notch: () => displayNotch,
     os: platform, windowOs: process.platform,
@@ -1881,6 +1882,8 @@ app.whenReady().then(async () => {
     store, userDataDir, meetingsDir: () => join(userDataDir(), 'meetings'), isVaultActive: () => vaultGate.isVaultActive(),
     onMeetingsChanged: (index = true) => { win?.webContents.send('meetings:changed'); if (index) void indexer.schedule() },
     onNotesChanged: id => win?.webContents.send('notes:changed', notes.view(id)),
+    // one under way was reading what is now two sessions
+    summarize: id => { void notes.stop(id).then(() => notes.writeAgain(id)) },
     isVisible: () => !!win?.isVisible() && !win.isMinimized(),
     broadcast: (ch, payload) => { win?.webContents.send(ch, payload) },
   })

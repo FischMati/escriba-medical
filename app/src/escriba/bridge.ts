@@ -247,7 +247,7 @@ export type EscribaNativeBridge = {
   ): number
   syncLocalCapture(id: string, active: boolean): void
   syncBeginLive(meetingId: string, title: string, language: string, startedAt: number, recipients: string[]): void
-  syncRememberPause(id: string, title: string, language: string, startedAt: number, endedAt: number, resumedAt: number, segments: string): void
+  syncRememberPause(id: string, title: string, language: string, startedAt: number, endedAt: number, resumedAt: number, startMs: number, segments: string): void
   syncOpenLiveIds(): string[]
   syncLiveTranscript(meetingId: string, segmentsJson: string, snapshot: boolean, endedAt?: number | null, partial?: boolean, echoesJson?: string): void
   syncUpdateSharedMeeting(

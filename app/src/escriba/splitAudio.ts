@@ -11,11 +11,13 @@ type Cut = NonNullable<LegacyMeetingExport['cuts']>[number]
  * its words.
  */
 export function ownAudio(
-  id: string, store: Pick<Store, 'meeting' | 'segments'>, tracks: Tracks,
+  id: string, store: Pick<Store, 'db' | 'meeting' | 'segments'>, tracks: Tracks,
   bridge: Pick<EscribaNativeBridge, 'vaultExportLegacySessions'> = loadEscribaBridge(),
 ): Tracks {
   const session = (key: string) => bridge.vaultExportLegacySessions([key], true).find(m => m.id === key)
-  const cuts = session(id)?.cuts ?? []
+  // brought back from a backup, the vault no longer knows it
+  const kept = store.db.prepare('SELECT cuts FROM medical_cuts WHERE meeting_id = ?').get(id)
+  const cuts: Cut[] = session(id)?.cuts ?? JSON.parse(String(kept?.cuts ?? '[]'))
   if (!cuts.length) return tracks
   /** Where the lines that left end, those divided again since too. */
   const endOf = (cut: Cut): number => {
