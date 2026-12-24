@@ -2,7 +2,7 @@ import { generateKeyPairSync, sign } from 'node:crypto'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loadEscribaBridge, type LegacyMeetingExport } from '../../src/escriba/bridge'
 import { openVaultDatabase } from '../../src/escriba/encryptedDb'
 import { SessionPlans } from '../../src/escriba/sessionPlans'
@@ -60,6 +60,7 @@ afterEach(() => {
     const d = dirs.pop()!
     rmSync(d, { recursive: true, force: true })
   }
+  vi.unstubAllEnvs()
 })
 
 it('aplica el nombre al grupo exacto en cada turno, incluidos los segmentos con varias voces', () => {
@@ -142,6 +143,7 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
   })
 
   it('refleja sesiones en vault.db y las divide con firma Ed25519', async () => {
+    vi.stubEnv('ESCRIBA_TEST_DEVICE_SECRET', 'division-test-device-secret')
     const bridge = loadEscribaBridge()
     const dir = tempDir('escriba-div-')
     await bridge.vaultCreate(dir, 'Mati', 'clave-super-segura-2026')
