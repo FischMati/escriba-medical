@@ -1,8 +1,7 @@
-/**
- * Yogurt's cases about something Medical does its own way, by file. They are skipped and stay as Yogurt wrote them;
- * how Medical does it is checked in the file named next to them.
- */
-export const replaced: Record<string, { cases: string[]; by: string }> = {
+import type { Replaced } from '../setup/yogurtTests'
+
+/** Yogurt's cases about something Medical does its own way. How it does it is checked in the file named next to them. */
+export const replaced: Replaced = {
   'builderConfig.test.ts': { by: 'brandingAndPackaging.test.ts', cases: [
     'declares the companion Bonjour service alongside its Local Network explanation',
     'Windows and Linux builds have fixed file names, like the Mac one',

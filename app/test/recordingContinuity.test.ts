@@ -16,6 +16,7 @@ import {
   stopMeeting, stopSavePending,
 } from '../src/main/meeting'
 import { continueMeeting, hookRecordingContinuity } from '../src/main/recordingContinuity'
+import { stopForSleep } from '../src/main/sleepNotice'
 import { openStore, type Meeting } from '../src/main/store'
 
 const limit = 20 * 60_000
@@ -28,6 +29,7 @@ afterEach(async () => {
   await settleRecording()
   cleanup.splice(0).reverse().forEach(fn => fn())
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 // Drive the real frame parser, microphone acknowledgments, capture restarts and
@@ -271,16 +273,14 @@ it('ends a Zoom recording once if the helper refuses to mute, even with the mic 
 })
 
 it('stops on suspend even when paused and a metadata write fails, then starts a fresh clock on explicit resume', async () => {
-  const r = rig(), { id } = r.start(), callEnded = vi.fn(), say = vi.fn()
+  const r = rig(), { id } = r.start(), callEnded = vi.fn()
+  vi.stubEnv('YOGURT_BACKGROUND', '1')
   setRecordingPaused(id, true)
   vi.spyOn(r.store, 'updateMeeting').mockImplementationOnce(() => { throw new Error('SQLITE_FULL') })
-  r.continuity.suspend(callEnded, say)
-  // sleep with nothing being recorded has nothing to say
-  r.continuity.suspend(callEnded, say)
+  stopForSleep(callEnded, vi.fn())
   await recordingFinished(id)
   expect(r.helpers[0].commands).toEqual(['pause', 'stop'])
   expect(callEnded).toHaveBeenCalledExactlyOnceWith(id)
-  expect(say).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id }))
   expect(activeMeeting()).toBeNull()
   expect(activeCapture()).toBeNull()
   expect(stopSavePending(id)).toBe(true)
@@ -290,10 +290,7 @@ it('stops on suspend even when paused and a metadata write fails, then starts a 
   expect(resumeMeeting(id, { part: 1, startMs: 100 })?.id).toBe(id)
   expect(r.continuity.inactiveMs()).toBe(0)
   expect(r.blocker.start).toHaveBeenCalledTimes(2)
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  r.continuity.suspend(() => { throw new Error('Window closed') }, say)
-  expect(warn).toHaveBeenCalledWith('CALL suspend-stop could not notify the recording widget')
-  expect(activeMeeting()).toBeNull()
+  stopForSleep(callEnded, vi.fn())
   expect(r.blocker.stop).toHaveBeenCalledTimes(2)
 })
 

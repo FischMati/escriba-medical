@@ -3,12 +3,6 @@ import { fileURLToPath } from 'node:url'
 const source = (file: string) => fileURLToPath(new URL('./src/' + file, import.meta.url))
 const local = (file: string) => source('escriba/' + file)
 
-// CaptureActivity needs a speech level. Medical supplies a local value,
-// not the streaming client, vendor services or credentials from Work.
-export const recordingAliases = {
-  '@vendor-natively/electron/audio/sttGapRecovery': local('activityThreshold.ts'),
-}
-
 // The Medical reader stands in only where the upstream ASR creates its own, its lines only where that one makes them,
 // and its echo rule only where lines are hidden.
 // The Medical spelling rule stands in everywhere: transcript, notes, chat and library.

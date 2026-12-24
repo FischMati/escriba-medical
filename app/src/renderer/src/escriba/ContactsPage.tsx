@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { ChevronRight, Mic, Plus, Users } from '../components/Icons'
-import { cleanError, Field, MedicalContext, Messages, SmallButton, useAction } from './MedicalTools'
+import { errorText } from '../errorText'
+import { Field, MedicalContext, Messages, SmallButton, useAction } from './MedicalTools'
 import { ContactSummary, useSessionStart } from './SessionStart'
 import type { EscribaContact, EscribaInvite, EscribaSyncStatus } from '../../../escriba/preload'
 
@@ -40,7 +41,7 @@ export function ContactsPage() {
   }
 
   useEffect(() => {
-    const refresh = () => void load().catch(err => setError(cleanError(err)))
+    const refresh = () => void load().catch(err => setError(errorText(err)))
     refresh()
     return window.escriba.sync.onChanged(refresh)
   }, [])

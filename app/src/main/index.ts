@@ -89,7 +89,6 @@ import { helperWatch, killAllWatches } from './callNames/watch'
 import { macFullName } from './user'
 import { setJargon, setOwnerName } from './vocab'
 import { cleanJargon } from '../shared/jargon'
-import { hookDictation, hookSharing, readDictation, warmDictation } from '../escriba/offSurfaces'
 import { hookMicShortcut } from './micShortcut'
 import { hookRecordingShortcut } from './recordingShortcut'
 import { hookOpenShortcut } from './openShortcut'
@@ -141,8 +140,8 @@ import { medicalSpeech, whisperFiles } from '../escriba/medicalSpeech'
 import { backupCatalog, whisperBackup } from '../escriba/whisperBackup'
 import { createQwen3Asr } from '../escriba/qwen3Asr'
 import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaGranolaEnabled, escribaMcpEnabled } from '../escriba/disabledSurfaces'
-import { registerDisabledAutoExportIpc, registerDisabledGranolaIpc, registerDisabledMcpIpc } from './disabledSurfaces'
-import { sayStoppedBySleep } from './sleepNotice'
+import { hookDictation, hookSharing, readDictation, registerDisabledAutoExportIpc, registerDisabledGranolaIpc, registerDisabledMcpIpc, warmDictation } from './disabledSurfaces'
+import { stopForSleep } from './sleepNotice'
 import { loadEscribaBridge } from '../escriba/bridge'
 import { createVaultGate } from '../escriba/vaultGate'
 import { SessionPlans } from '../escriba/sessionPlans'
@@ -589,7 +588,7 @@ function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeo
   powerMonitor.on('suspend', () => {
     suspended = true
     try { preCall.cancel() } catch { console.warn('CALL suspend-stop could not cancel a reminder') }
-    continuity.suspend(widget.callEnded, m => sayStoppedBySleep(() => goTo(`/note/${m.id}`)))
+    stopForSleep(widget.callEnded, id => goTo(`/note/${id}`))
   })
   powerMonitor.on('lock-screen', () => { locked = true; preCall.cancel() })
   powerMonitor.on('resume', () => { suspended = false; signals.invalidateCalendar() })

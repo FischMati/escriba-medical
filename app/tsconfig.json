@@ -4,8 +4,7 @@
     "jsx": "react-jsx",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node"],
-    "allowImportingTsExtensions": true,
-    "paths": { "@vendor-natively/electron/audio/sttGapRecovery": ["./src/escriba/activityThreshold.ts"] }
+    "allowImportingTsExtensions": true
   },
   "include": ["src", "test", "e2e", "*.ts"]
 }

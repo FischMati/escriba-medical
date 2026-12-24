@@ -4,7 +4,8 @@ import type { Meeting } from '../../../shared/types'
 import type { EscribaContact, EscribaSyncStatus, ReviewTurn, SharedSession } from '../../../escriba/preload'
 import { AudioLines, ChevronRight, Circle, Lock, Users } from '../components/Icons'
 import { People } from '../components/People'
-import { cleanError, MedicalContext, Messages, sessionChanged, SmallButton, syncOff, useAction } from './MedicalTools'
+import { errorText } from '../errorText'
+import { MedicalContext, Messages, sessionChanged, SmallButton, syncOff, useAction } from './MedicalTools'
 import { MedicalDialog } from './MedicalDialog'
 import { ContactSummary, Recipients, scope, ShareTiming } from './SessionStart'
 
@@ -20,7 +21,7 @@ function useSession(id: string, state?: string) {
       setSession(s)
       setContacts(c.filter(x => x.status === 'active'))
       setError(s ? '' : 'La sesión ya no está disponible.')
-    }).catch(e => { if (active) setError(cleanError(e)) })
+    }).catch(e => { if (active) setError(errorText(e)) })
     return () => { active = false }
   }, [id, state, version])
   useEffect(() => {
@@ -178,7 +179,7 @@ export function SessionDialog({ id, voices, close }: { id: string; voices?: bool
   const [wantsLive, setLive] = useState(true)
   const sync = useContext(MedicalContext)?.sync
   useEffect(() => {
-    const load = () => void window.yogurt.meetings.get(id).then(setMeeting).catch(e => setFailure(cleanError(e)))
+    const load = () => void window.yogurt.meetings.get(id).then(setMeeting).catch(e => setFailure(errorText(e)))
     load()
     return window.yogurt.meetings.onChange(load)
   }, [id])
@@ -315,7 +316,7 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
       if (!result) { setError('Esta sesión ya no está disponible.'); return }
       setReview(result)
       if (!reload && result.voices.every(v => !groupable(v.label))) setMode('pending')
-    }).catch(e => { if (active) setError(cleanError(e)) })
+    }).catch(e => { if (active) setError(errorText(e)) })
     return () => { active = false }
   }, [id, reload])
   const pending = rows.filter(r => needsVoiceName(r.label))

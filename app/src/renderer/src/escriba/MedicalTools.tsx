@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, type ComponentProps } from 'react'
 import { Lock, UserRound, Users } from '../components/Icons'
+import { errorText } from '../errorText'
 import type { EscribaLicenseStatus, EscribaSyncStatus } from '../../../escriba/preload'
 
 export type ShareChoice = { recipients: string[]; when: 'live' | 'end' } | null | undefined
@@ -21,12 +22,6 @@ export const syncOff = (sync?: EscribaSyncStatus | null) => !!sync?.disabled && 
 /** Avisa a la nota abierta que cambió con quién se comparte o quién habla. */
 export const sessionChanged = () => window.dispatchEvent(new Event('medical:session'))
 
-/** Electron antepone el nombre del canal al error que viene de la bóveda. */
-export function cleanError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err)
-  return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
-}
-
 /** Una acción por vez: al empezar limpia los avisos anteriores y, si falla, deja el motivo a la vista. */
 export function useAction() {
   const [busy, setBusy] = useState(false)
@@ -40,7 +35,7 @@ export function useAction() {
     try {
       await action()
     } catch (err) {
-      setError(cleanError(err))
+      setError(errorText(err))
     } finally {
       setBusy(false)
     }

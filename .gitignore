@@ -149,6 +149,7 @@ CLAUDE.md
 /app/src/main/micShortcut.ts
 /app/src/main/micWatch.ts
 /app/src/main/mics.ts
+/app/src/main/notes/nextSteps.ts
 /app/src/main/openShortcut.ts
 /app/src/main/preCallLog.ts
 /app/src/main/recordingIcon.ts
@@ -163,7 +164,9 @@ CLAUDE.md
 /app/src/main/widget.ts
 /app/src/main/widgetModel.ts
 /app/src/main/windows.ts
+/app/src/preload/listen.ts
 /app/src/renderer/src/components/LevelBars.tsx
+/app/src/renderer/src/components/MeetingReminderSetting.tsx
 /app/src/renderer/src/components/MeetingRow.tsx
 /app/src/renderer/src/components/MicMenu.tsx
 /app/src/renderer/src/components/MicShortcutSetting.tsx
@@ -182,6 +185,7 @@ CLAUDE.md
 /app/src/renderer/src/components/ShortcutKeys.tsx
 /app/src/renderer/src/components/ShortcutSetting.tsx
 /app/src/renderer/src/components/StartRecording.tsx
+/app/src/renderer/src/errorText.ts
 /app/src/renderer/src/escribaReading.css
 /app/src/renderer/src/recorder.ts
 /app/src/renderer/src/recordingShortcuts.css
@@ -192,6 +196,7 @@ CLAUDE.md
 /app/src/renderer/src/windows/Widget.tsx
 /app/src/renderer/src/windows/notch.css
 /app/src/renderer/src/windows/widgetMorph.ts
+/app/src/shared/brandedText.ts
 /app/src/shared/calendarIdentity.ts
 /app/src/shared/dates.ts
 /app/src/shared/dictation.ts
@@ -204,6 +209,7 @@ CLAUDE.md
 /app/src/shared/transcriptReplacement.ts
 /app/src/shared/widgetGesture.ts
 /app/src/shared/widgetMorph.ts
+/app/test/brandedText.test.ts
 /app/test/callAttribute.test.ts
 /app/test/callParse.test.ts
 /app/test/callWatchArgs.test.ts
@@ -216,6 +222,7 @@ CLAUDE.md
 /app/test/displayNotch.test.ts
 /app/test/echo.test.ts
 /app/test/echoDetect.test.ts
+/app/test/errorText.test.ts
 /app/test/float.test.ts
 /app/test/keepAwake.test.ts
 /app/test/keepErrorHandlers.test.ts
@@ -223,12 +230,14 @@ CLAUDE.md
 /app/test/liveWords.test.ts
 /app/test/macTeamsTree.test.ts
 /app/test/meeting.test.ts
+/app/test/meetingReminderSetting.test.ts
 /app/test/micDevice.test.ts
 /app/test/micResources.test.ts
 /app/test/micShortcut.test.ts
 /app/test/micToggle.test.ts
 /app/test/micVoice.test.ts
 /app/test/micWatch.test.ts
+/app/test/nextSteps.test.ts
 /app/test/openShortcut.test.ts
 /app/test/permissions.test.ts
 /app/test/pipeline.test.ts
@@ -243,6 +252,7 @@ CLAUDE.md
 /app/test/recordingShortcut.test.ts
 /app/test/recordingTime.test.ts
 /app/test/recordingToast.test.ts
+/app/test/setup/yogurtTests.ts
 /app/test/shortAck.test.ts
 /app/test/sleepNotice.test.ts
 /app/test/startRecording.test.ts

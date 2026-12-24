@@ -47,7 +47,7 @@ it('Resume pauses the reading instead of refusing, and starts it again when reco
  const resume=main.slice(main.indexOf("ipcMain.handle('meetings:resume'"),main.indexOf('const waitsForMeeting'))
  expect(resume).toContain('(existing.transcriptionAgain && transcriptionBusy(existing.transcriptionState))')
  expect(resume).toContain('continueMeeting(store, id, append)')
- expect(main).toContain('continuity.suspend(widget.callEnded, m => sayStoppedBySleep(')
+ expect(main).toContain('stopForSleep(widget.callEnded, id => goTo(`/note/${id}`))')
  expect(resume.indexOf('savedTranscriptions.pause()')).toBeGreaterThan(resume.indexOf('resumingId = id'))
  expect(resume.indexOf('if (!started) void savedTranscriptions.pump()')).toBeGreaterThan(resume.indexOf('resumingId = null'))
 })

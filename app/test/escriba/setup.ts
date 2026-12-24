@@ -1,13 +1,10 @@
-import { basename } from 'node:path'
-import { beforeEach, expect, vi } from 'vitest'
+import { vi } from 'vitest'
+import { yogurtTests } from '../setup/yogurtTests'
 import { replaced } from './replaced'
 
-// Yogurt's own tests stay as Yogurt wrote them: they run with Medical's adapters off, so they show that its screens still
-// behave as Yogurt's under the few lines Medical adds. What Medical adds is checked in test/escriba, which this leaves alone.
-const file = expect.getState().testPath ?? ''
-if (!/[\\/]test[\\/]escriba[\\/]/.test(file)) {
-  const own = replaced[basename(file)]
-  beforeEach(({ task, skip }) => { if (own?.cases.includes(task.name)) skip('Medical: test/escriba/' + own.by) })
+// Yogurt's own tests run with Medical's adapters off, so they show that its screens still behave as Yogurt's under the
+// few lines Medical adds. What Medical adds is checked in test/escriba, which this leaves alone.
+if (yogurtTests('escriba', replaced)) {
   const nothing = () => null
   vi.doMock('../../src/shared/project', () => ({ projectWebsite: 'https://yogurt.so', projectRepository: 'https://github.com/FrigadeHQ/yogurt' }))
   vi.doMock('../../src/escriba/i18n', () => ({ medicalText: (...text: unknown[]) => text }))

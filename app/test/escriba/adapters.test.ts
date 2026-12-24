@@ -2,21 +2,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it } from 'vitest'
 import { hasSessionAudio } from '../../src/escriba/encryptedAudio'
-import { medicalText } from '../../src/escriba/i18n'
 import { openStore, Store } from '../../src/escriba/medicalStore'
-import { hookDictation, hookSharing } from '../../src/escriba/offSurfaces'
 import { openStore as openYogurtStore } from '../../src/main/store'
 import { splitAtPauses } from '../../src/renderer/src/escriba/SessionPause'
-import es from '../../src/shared/locales/es.json'
-
-const ipc = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>())
-vi.mock('electron', () => ({ ipcMain: { handle: (channel: string, answer: (...args: unknown[]) => unknown) => { ipc.set(channel, answer) } } }))
 
 const folders: string[] = []
 const folder = () => { const dir = mkdtempSync(join(tmpdir(), 'escriba-adapters-')); folders.push(dir); return dir }
-afterEach(() => { folders.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true })); ipc.clear() })
+afterEach(() => folders.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true })))
 
 const session = { title: 'Control anual', startedAt: 1, endedAt: 2, eventId: null, app: null, attendees: [], state: 'stopped' as const }
 const line = (meetingId: string, startMs: number, text: string) => ({ meetingId, track: 'them' as const, startMs, endMs: startMs + 1000, text, speaker: null })
@@ -74,29 +68,6 @@ it('counts a recording that is already encrypted, never an empty file or one tha
   for (const file of ['metadata.json', 'me-clean.wav.enc', 'part.1.json']) expect(has(file), file).toBe(false)
   expect(has('them.m4a', '')).toBe(false)
   expect(hasSessionAudio(join(dir, 'ninguna'))).toBe(false)
-})
-
-it('answers what the window may still ask about dictation and shared links, without offering either', async () => {
-  const dictation = hookDictation({} as never), sharing = hookSharing({} as never)
-  expect(ipc.get('dictation:settings')!()).toMatchObject({ on: false, available: false })
-  expect(ipc.get('dictation:history')!()).toEqual([])
-  expect(ipc.get('sharing:list')!()).toEqual([])
-  for (const action of ['get', 'create', 'update', 'stop', 'copy', 'retry']) {
-    expect(ipc.get('sharing:' + action)!({}, 'una-sesion')).toMatchObject({ meetingId: 'una-sesion', available: false, summary: '', title: '' })
-  }
-  expect(sharing.live('una-sesion')).toBe(false)
-  await sharing.settled('una-sesion')
-  dictation.stop(); sharing.stop()
-})
-
-it("says it Medical's way, then Yogurt's, always with Medical's name and never touching what a person wrote", () => {
-  const say = (lang: string, text: string, vars?: Record<string, string>) => {
-    const [tables, at, key, values] = medicalText({ es: es as never, en: {} }, lang, text, vars)
-    return [tables[at][key], values]
-  }
-  expect(say('es', 'Meetings with {name}', { name: 'Yogurt griego' })).toEqual(['Sesiones con {name}', { name: 'Yogurt griego' }])
-  expect(say('es', 'Open Yogurt')).toEqual(['Abrir Escriba Medical', undefined])
-  expect(say('en', 'Recorded with {app}', { app: 'Yogurt' })).toEqual(['Recorded with {app}', { app: 'Escriba Medical' }])
 })
 
 it('starts another turn after a long pause, even if the same person goes on', () => {

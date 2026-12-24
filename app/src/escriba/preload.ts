@@ -1,4 +1,5 @@
 import { ipcRenderer } from 'electron'
+import { listen } from '../preload/listen'
 import type { NoteView, StartResult, YogurtApi } from '../shared/types'
 import { medicalCapabilities } from './capabilities'
 import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaGranolaEnabled, escribaMcpEnabled } from './disabledSurfaces'
@@ -120,13 +121,6 @@ export type EscribaApi = {
   }
 }
 
-/** Escucha un canal y devuelve cómo dejar de escucharlo. */
-const on = <T>(channel: string) => (cb: (value: T) => void) => {
-  const listener = (_e: unknown, value: T) => cb(value)
-  ipcRenderer.on(channel, listener)
-  return () => { ipcRenderer.removeListener(channel, listener) }
-}
-
 /** Yogurt's own bridge, without what Medical turns off. */
 export const medicalYogurt = (api: YogurtApi): YogurtApi => ({ ...api, capabilities: medicalCapabilities(api.os, process.env) })
 
@@ -134,10 +128,10 @@ export const escribaPreloadApi: EscribaApi = {
   features: { mcp: escribaMcpEnabled(), autoExport: escribaAutoExportEnabled(), companion: escribaCompanionEnabled(), granola: escribaGranolaEnabled() },
   recordingMenu: {
     request: () => ipcRenderer.invoke('nav:recording-request'),
-    onRequest: on('nav:recording-request'),
+    onRequest: listen('nav:recording-request'),
     confirm: (token, confirmed) => ipcRenderer.invoke('nav:confirm-recording', token, confirmed),
   },
-  onProposal: on('escriba:mcp:proposal'),
+  onProposal: listen('escriba:mcp:proposal'),
   decideProposal: (token, accept) => ipcRenderer.invoke('escriba:mcp:decision', token, accept),
   medicalMcp: (action, id, reviewed, review) => ipcRenderer.invoke('escriba:medical-mcp', action, id, reviewed, review),
   session: {
@@ -165,16 +159,16 @@ export const escribaPreloadApi: EscribaApi = {
     changePassphrase: (currentPassphrase, newPassphrase) => ipcRenderer.invoke('escriba:vault:change-passphrase', { currentPassphrase, newPassphrase }),
     lock: () => ipcRenderer.invoke('escriba:vault:lock'),
     touch: () => ipcRenderer.invoke('escriba:vault:touch'),
-    onReady: on('escriba:vault:ready'),
-    onLocked: on('escriba:vault:locked'),
+    onReady: listen('escriba:vault:ready'),
+    onLocked: listen('escriba:vault:locked'),
   },
   sync: {
     status: () => ipcRenderer.invoke('escriba:sync:status'),
     now: () => ipcRenderer.invoke('escriba:sync:now'),
     settings: () => ipcRenderer.invoke('escriba:sync:settings'),
     setSettings: (opts) => ipcRenderer.invoke('escriba:sync:set-settings', opts),
-    onStatus: on('escriba:sync:status'),
-    onChanged: on('escriba:sync:changed'),
+    onStatus: listen('escriba:sync:status'),
+    onChanged: listen('escriba:sync:changed'),
   },
   contacts: {
     list: () => ipcRenderer.invoke('escriba:contacts:list'),
@@ -188,7 +182,7 @@ export const escribaPreloadApi: EscribaApi = {
     shareMeeting: (meetingId, contactIds) => ipcRenderer.invoke('escriba:meetings:share', { meetingId, contactIds }),
   },
   division: {
-    onPausesChanged: on('escriba:division:changed'),
+    onPausesChanged: listen('escriba:division:changed'),
     pauses: (meetingId) => ipcRenderer.invoke('escriba:division:pauses', { meetingId }),
     info: (meetingId) => ipcRenderer.invoke('escriba:division:info', { meetingId }),
     split: (meetingId, seq) => ipcRenderer.invoke('escriba:division:split', { meetingId, seq }),

@@ -10,7 +10,6 @@ import { firstRunPlan } from '../../src/shared/onboarding'
 import { MARK, MARK_TILE } from '../../src/shared/logo'
 import { BootScreen, MacLaunch } from '../../src/renderer/src/components/BootScreen'
 import { Logo } from '../../src/renderer/src/components/Logo'
-import { MeetingReminderSetting } from '../../src/renderer/src/components/MeetingReminderSetting'
 import { titleBarOverlay, windowChrome } from '../../src/main/windowChrome'
 import { escribaGranolaEnabled } from '../../src/escriba/disabledSurfaces'
 import { resolveLegacyEscribaDir, resolveLegacyModelsDir } from '../../src/escriba/legacyPaths'
@@ -48,24 +47,6 @@ describe('Escriba disabled surfaces (Calendario y Granola)', () => {
       })
       expect(plan.granola).toBeUndefined()
       expect(plan.steps.map((s) => s.kind)).not.toContain('calendar')
-    }
-  })
-
-  it('oculta la opción before-calendar en MeetingReminderSetting cuando calendar está apagado', () => {
-    const prev = (globalThis as { window?: unknown }).window
-    ;(globalThis as { window?: unknown }).window = { yogurt: { capabilities: medicalCapabilities('darwin') } }
-    try {
-      const html = renderToStaticMarkup(
-        createElement(MeetingReminderSetting, {
-          value: 'before-calendar',
-          onChange: () => {},
-          onConnect: () => {},
-        }),
-      )
-      expect(html).not.toContain('before-calendar')
-      expect(html).toContain('value="on-call"')
-    } finally {
-      ;(globalThis as { window?: unknown }).window = prev
     }
   })
 })

@@ -1,6 +1,7 @@
 import { dismissPause, pauseLength } from './SessionPause'
 import { MedicalDialog } from './MedicalDialog'
-import { cleanError, Messages, SmallButton, useAction } from './MedicalTools'
+import { errorText } from '../errorText'
+import { Messages, SmallButton, useAction } from './MedicalTools'
 import { useEffect, useState } from 'react'
 import type { EscribaDivisionInfo } from '../../../escriba/preload'
 import { clock } from '../../../shared/transcript'
@@ -38,7 +39,7 @@ export function SessionDivisionModal({
   useEffect(() => {
     void load().then(data => {
       if (initialSeq != null && data?.segments.some(row => row.boundary === initialSeq && row.pauseMs)) setSelectedSeq(initialSeq)
-    }).catch(err => setError(cleanError(err)))
+    }).catch(err => setError(errorText(err)))
   }, [meetingId, initialSeq])
 
   const confirmLabel = info?.mine ? 'Confirmar división' : 'Solicitar división'
@@ -69,7 +70,7 @@ export function SessionDivisionModal({
       if (seq === selectedSeq) setSelectedSeq(null)
       await load()
     } catch (err) {
-      setError(cleanError(err))
+      setError(errorText(err))
     }
   }
 

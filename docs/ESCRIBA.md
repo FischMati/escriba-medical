@@ -22,7 +22,7 @@ Esta base es un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) 
   - **Transcripción:** `Qwen3-ASR-1.7B.Q8_0.gguf` (`2,17 GB`) + `mmproj` (`0,36 GB`) en `escriba-llm-worker` sin red (con reutilización automática de archivos descargados en `v0.1.x` y descarga explícita `unload()` al terminar la grabación). `Whisper Turbo Q8_0` (`0,87 GB`, `whisper-server` local de Yogurt) vuelve a escuchar los trozos que Qwen repite, no reconoce o lee en otro idioma. Se baja aparte, después de Qwen, y sin él Qwen trabaja solo (`qwenServer.ts`, `medicalReader.ts`, `whisperBackup.ts`).
   - **Resúmenes y Preguntar:** catálogo local de Yogurt vía `node-llama-cpp` (`gemma-4-e4b` Q4_0 `5,15 GB` o `compact` `3,86 GB`) con el **prompt verbatim de Yogurt** (sin selector de plantillas propias).
   - **Hablantes en llamadas:** captura dual-track (`me`/`them`) + cancelación de eco AEC3 + lectores de nombres (Zoom, Meet, Teams). Parakeet, `sherpa-onnx` y la diarización presencial fueron retirados.
-- **Superficies upstream desactivadas por defecto:** Calendario, Granola, MCP general de Yogurt, Auto-Export en texto plano y Companion LAN (`capabilities.ts`, `disabledSurfaces.ts`, `offSurfaces.ts` y `sections.ts` en `app/src/escriba/`).
+- **Superficies upstream desactivadas por defecto:** Calendario, Granola, MCP general de Yogurt, Auto-Export en texto plano y Companion LAN (`capabilities.ts`, `disabledSurfaces.ts` y `sections.ts` en `app/src/escriba/`; las respuestas, en `main/disabledSurfaces.ts` de Core).
 
 ---
 
@@ -91,16 +91,15 @@ Los archivos de Yogurt quedan como vienen. Lo que Medical hace distinto vive en 
 | --- | --- |
 | `medicalStore.ts` | Correcciones a mano, renglones por limpiar y escrituras anidadas de la base cifrada |
 | `transcription.ts`, `medicalAsr.ts` | El lector con Qwen de `escriba-core` en lugar del de `app/src/main/asr/`, que queda sin uso |
-| `i18n.ts`, `locales/es.json`, `brand.ts` | Los textos y el nombre de Medical, sin tocar los idiomas de Yogurt |
-| `capabilities.ts`, `offSurfaces.ts`, `disabledSurfaces.ts`, `sections.ts` | Lo que Medical apaga: agenda, dictado, enlaces públicos, Granola, exportación automática y MCP general |
+| `i18n.ts`, `locales/es.json` | Los textos y el nombre de Medical, sin tocar los idiomas de Yogurt |
+| `capabilities.ts`, `disabledSurfaces.ts`, `sections.ts` | Lo que Medical apaga: agenda, dictado, enlaces públicos, Granola, exportación automática y MCP general |
 | `MedicalNote.tsx`, `MedicalShareItems.tsx`, `useRecordingNotice.ts` | Con quién se comparte la sesión, el título y los avisos de la grabación |
 | `sessionFile.ts` | «Guardar como archivo» lleva solo las notas que están en pantalla, porque «Mis notas» son privadas |
-| `nextSteps.ts` | «Próximos pasos» en el idioma del resumen: el modelo suele copiar en inglés el título que pide Yogurt |
 
 1. `git merge --no-commit <commit de Yogurt>` en una rama aparte.
 2. En cada choque, tomá el archivo de Yogurt y volvé a poner solo las líneas que llaman a un adaptador.
 3. `node scripts/recording-core.mjs` falla si Yogurt agregó un archivo que ya entrega `escriba-core`: sacalo del repositorio.
-4. Contá cuántos archivos de Yogurt quedaron distintos. En esta base son 47: `git diff --name-status --no-renames --diff-filter=M <commit de Yogurt> -- app/src`.
+4. Contá cuántos archivos de Yogurt quedaron distintos. En esta base son 46: `git diff --name-status --no-renames --diff-filter=M <commit de Yogurt> -- app/src`.
 
 Las pruebas de Yogurt corren sin los adaptadores de Medical (`app/test/escriba/setup.ts`), así muestran si algo de Yogurt se rompió. Las pocas que comprueban algo que Medical hace a su manera figuran en `app/test/escriba/replaced.ts`, con el archivo que las reemplaza. Lo propio se prueba en `app/test/escriba/`.
 
