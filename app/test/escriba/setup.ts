@@ -11,6 +11,7 @@ if (yogurtTests('escriba', replaced)) {
   vi.doMock('../../src/escriba/sessionFile', async () => ({
     notesForFile: (notes: unknown) => notes,
     withHead: (await import('../../src/shared/exportNotes')).withHead,
+    readClean: (await import('../../src/shared/cleanRead')).readClean,
   }))
   vi.doMock('../../src/renderer/src/escriba/MedicalTools', () => ({ useMedical: nothing, ContactsLink: nothing, VaultTools: nothing }))
   vi.doMock('../../src/renderer/src/escriba/SessionStart', () => ({

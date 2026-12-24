@@ -14,19 +14,16 @@ async function launch(userData = mkdtempSync(join(tmpdir(), 'yogurt-e2e-'))) {
 const fake = <T>(app: ElectronApplication, fn: string, arg?: unknown): Promise<T> =>
   app.evaluate((_e, [fn, arg]) => (globalThis as unknown as Record<string, Record<string, (a?: unknown) => unknown>>).__fake__[fn as string](arg), [fn, arg] as const) as Promise<T>
 
-test('the transcript reads clean: no um, uh or stutters, and no switch for it', async () => {
+test('Medical shows every word that was said: um, uh, stutters and the mm-hmm, and no switch for it', async () => {
   const { app, page } = await launch()
   try {
     const id = await fake<string>(app, 'messyMeeting')
     await fake(app, 'go', `/note/${id}`)
     await page.getByRole('tab', { name: 'Transcript', exact: true }).click()
     const text = page.getByTestId('transcript-text'), turns = page.getByTestId('transcript-turn')
-    // the mm-hmm that cut Ann's sentence in two is left out, so her turn reads as one
-    await expect(text).toHaveText(['So, how is the launch looking?', 'Pretty good. I think the site is ready,', 'and we can ship it on Tuesday.',
-      "Great. I don't think we need another review.", 'No. One more review just to be safe.'])
-    await expect(turns).toHaveCount(4)
-    // the merged turn keeps the time of its first line
-    await expect(turns.nth(1).locator('.turn-time')).toHaveText('0:03')
+    await expect(text).toHaveText(['Um, so, how is the the launch looking?', 'Uh, pretty good. I I think the site is ready,', 'Mm-hmm.',
+      'and we we can ship it on Tuesday.', "Great. I don't think we need, uh, another review.", 'No, no, no. One more review, you know, just to be safe.'])
+    await expect(turns).toHaveCount(6)
     await expect(page.getByTestId('transcript-mode')).toHaveCount(0)
   } finally { await app.close() }
 })

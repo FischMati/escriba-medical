@@ -20,7 +20,8 @@ beforeAll(() => hookShare({
   store: {
     meeting: () => ({ id: 's', title: 'Sesión inventada', startedAt: 0, attendees: [{ name: 'Persona Inventada', email: null }] }),
     notes: () => ({ mine: 'Apunte privado', enhanced: 'Resumen de prueba', edited: false }),
-    segments: () => [{ id: 1, meetingId: 's', track: 'me', startMs: 0, endMs: 1000, text: 'Frase de prueba.', speaker: null }],
+    segments: () => [['me', '¿Cómo dormiste?'], ['them', 'Um, I I slept… mal,'], ['me', 'Mm-hmm.'], ['them', 'pero anoche mejor.']]
+      .map(([track, text], i) => ({ id: i, meetingId: 's', track, startMs: i * 1000, endMs: i * 1000 + 900, text, speaker: null })),
   } as never,
   window: () => undefined, includeRecordingCredit: () => false,
 }))
@@ -32,11 +33,20 @@ it.each([
   expect(await handlers.get('share:save')!({}, 's', side)).toBe('saved')
   const saved = readFileSync(file, 'utf8')
   expect(saved).toContain(shown)
-  expect(saved).toContain('Frase de prueba.')
+  expect(saved).toContain('¿Cómo dormiste?')
   expect(saved).not.toContain(hidden)
 })
 
 it('copia solo el resumen, sin el título, la fecha ni quiénes participaron', async () => {
   expect(await handlers.get('share:copy')!({}, 's', 'notes', 'enhanced')).toBe('copied')
   expect(copied).toEqual([{ 'text/plain': 'Resumen de prueba', 'text/html': '<p>Resumen de prueba</p>' }])
+})
+
+it('la transcripción se copia y se guarda palabra por palabra', async () => {
+  copied.length = 0
+  await handlers.get('share:copy')!({}, 's', 'transcript', 'mine')
+  await handlers.get('share:save')!({}, 's', 'mine')
+  for (const text of [copied[0]['text/plain'], readFileSync(file, 'utf8')]) {
+    for (const said of ['Um, I I slept… mal,', 'Mm-hmm.', 'pero anoche mejor.']) expect(text).toContain(said)
+  }
 })

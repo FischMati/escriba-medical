@@ -6,8 +6,7 @@ import type { Store } from './store'
 import { isFake } from './paths'
 import { t } from '../shared/i18n'
 import { projectWebsite } from '../shared/project'
-import { readClean } from '../shared/cleanRead'
-import { notesForFile, withHead } from '../escriba/sessionFile'
+import { notesForFile, readClean, withHead } from '../escriba/sessionFile'
 
 /** the notes on the side shown, falling back to the person's own when the enhanced ones are not there */
 function notesOf(store: Pick<Store, 'notes'>, id: string, side: unknown) {
