@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { app, dialog, powerMonitor, safeStorage } from 'electron'
+import { app, BrowserWindow, dialog, powerMonitor, safeStorage } from 'electron'
 import type { EscribaNativeBridge } from '../../src/escriba/bridge'
 import { devicePrompt } from '../../src/escriba/devicePrompt'
 import { createVaultGate } from '../../src/escriba/vaultGate'
@@ -14,7 +14,7 @@ vi.mock('electron', async () => {
   return {
   app: Object.assign(new EventEmitter(), { getPath: () => dir }),
   powerMonitor: Object.assign(new EventEmitter(), { getSystemIdleState: vi.fn(() => 'active') }),
-  BrowserWindow: { fromWebContents: () => ({}), getAllWindows: () => [] },
+  BrowserWindow: { fromWebContents: () => ({}), getAllWindows: vi.fn(() => []) },
   dialog: { showErrorBox: vi.fn() },
   ipcMain: { handle: (name: string, handler: (event: unknown) => unknown) => handlers.set(name, handler) },
   safeStorage: {
@@ -30,8 +30,8 @@ const unlock = vi.fn(async () => ({}))
 const vaultSealAccess = vi.fn(() => Buffer.from('sealed'))
 const vaultOpenAccess = vi.fn(async () => {})
 const vaultForgetAccess = vi.fn()
-const makeGate = (exists = true) => createVaultGate(() => ({
-  vaultStatus: () => ({ exists, unlocked: false }), vaultCreate: async () => ({ recoveryCode: 'FICTICIO' }),
+const makeGate = (exists = true, vaultCreate = async () => ({ recoveryCode: 'FICTICIO' })) => createVaultGate(() => ({
+  vaultStatus: () => ({ exists, unlocked: false }), vaultCreate,
   vaultUnlock: unlock, vaultLock: vi.fn(), vaultSealAccess, vaultOpenAccess, vaultForgetAccess,
 } as unknown as EscribaNativeBridge))
 const call = async (name: string, arg?: unknown) => handlers.get('escriba:vault:' + name)!({ sender: {} }, arg)
@@ -309,42 +309,101 @@ it('al bloquear el equipo cierra y espera al sistema para reabrir sin pedir la c
   expectNoStorage()
 })
 
-it.each([
-  // Quince segundos después: sin recordar, «Empezar» vuelve a contar los quince minutos.
-  ['toca «Empezar» o se recarga', true, false],
-  ['toca «Empezar» o se recarga', false, true],
-  ['deja de funcionar', true, false],
-  ['deja de funcionar', false, false],
-  ['se destruye', false, false],
-] as const)('no cierra la bóveda mientras se ve el código de recuperación, hasta que la ventana %s (recordar: %s)', async (how, remember, stillOpen) => {
+const create = (remember = false) => call('create', { displayName: 'Demo', passphrase: 'fictional', remember })
+
+it('el código de recuperación se vuelve a ver cada vez que la ventana se recarga, hasta confirmar que se guardó', async () => {
+  makeGate(false)
+  await create()
+  for (let i = 0; i < 2; i++) await expect(call('status')).resolves.toMatchObject({ recoveryCode: 'FICTICIO' })
+  await call('recovery-saved')
+  expect(JSON.stringify(await call('status'))).not.toContain('FICTICIO')
+})
+
+it('si la ventana se recarga mientras se crea la bóveda, espera al código para mostrarlo', async () => {
+  let finish = () => {}
+  makeGate(false, () => new Promise(resolve => { finish = () => resolve({ recoveryCode: 'FICTICIO' }) }))
+  const creating = create()
+  const answer = vi.fn()
+  const status = call('status').then(answer)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(answer).not.toHaveBeenCalled()
+  finish()
+  await Promise.all([creating, status])
+  expect(answer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recoveryCode: 'FICTICIO' }))
+})
+
+it('si no se pudo crear la bóveda, la ventana recargada vuelve a ofrecer crearla', async () => {
+  let fail = () => {}
+  const gate = makeGate(false, () => new Promise((_, reject) => { fail = () => reject(new Error('disco lleno')) }))
+  const creating = expect(create()).rejects.toThrow('disco lleno')
+  const status = call('status')
+  fail()
+  await creating
+  await expect(status).resolves.toMatchObject({ exists: false })
+  expect(await status).not.toHaveProperty('recoveryCode', expect.anything())
+  expect(gate.isVaultActive()).toBe(false)
+})
+
+it('el código de recuperación no va en los avisos a las ventanas ni queda en el disco, en los registros o después de bloquear', async () => {
+  const send = vi.fn()
+  vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([{ isDestroyed: () => false, webContents: { send } }] as never)
+  const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map(level => vi.spyOn(console, level).mockImplementation(() => {}))
   const gate = makeGate(false)
-  const sender = { isDestroyed: () => false, isCrashed: () => false }
-  await handlers.get('escriba:vault:create')!({ sender }, { displayName: 'Demo', passphrase: 'fictional', remember })
+  await create(true)
+  await call('status')
+  gate.markReady()
+  await call('lock')
+  expect(send.mock.calls.map(([channel]) => channel)).toEqual(['escriba:vault:ready', 'escriba:vault:locked'])
+  const written = readdirSync(dir).map(name => readFileSync(join(dir, name), 'utf8'))
+  expect(written.length).toBeGreaterThan(0)
+  expect(JSON.stringify([send.mock.calls, logs.map(log => log.mock.calls), written, await call('status')])).not.toContain('FICTICIO')
+})
+
+it.each([false, true])('no cierra la bóveda hasta que se confirma que se guardó el código de recuperación (recordar: %s)', async remember => {
+  const gate = makeGate(false)
+  await create(remember)
   powerMonitor.emit('lock-screen')
   gate.markReady()
   powerMonitor.emit('lock-screen')
   await vi.advanceTimersByTimeAsync(60 * 60_000)
+  // Volver a verlo no es haberlo guardado.
+  await call('status')
+  await vi.advanceTimersByTimeAsync(60 * 60_000)
   expect(gate.isVaultActive()).toBe(true)
 
-  if (how === 'deja de funcionar') sender.isCrashed = () => true
-  // Electron ya no contesta por una ventana destruida.
-  else if (how === 'se destruye') Object.assign(sender, { isDestroyed: () => true, isCrashed: () => { throw new Error('Object has been destroyed') } })
-  else await handlers.get('escriba:vault:status')!({ sender })
+  await call('recovery-saved')
+  // Quince segundos después: sin recordar, vuelven a contar los quince minutos.
   await vi.advanceTimersByTimeAsync(15_000)
-  expect(gate.isVaultActive()).toBe(stillOpen)
+  expect(gate.isVaultActive()).toBe(!remember)
   await vi.advanceTimersByTimeAsync(15 * 60_000)
   expect(gate.isVaultActive()).toBe(false)
 })
 
-it('si la ventana se recarga mientras se crea la bóveda, no espera un código que no se va a ver', async () => {
+it('avisa antes de salir solo mientras falta confirmar que se guardó el código de recuperación', async () => {
   const gate = makeGate(false)
-  const event = { sender: { isDestroyed: () => false, isCrashed: () => false } }
-  const creating = handlers.get('escriba:vault:create')!(event, { displayName: 'Demo', passphrase: 'fictional' })
-  await handlers.get('escriba:vault:status')!(event)
-  await creating
-  expect(gate.isVaultActive()).toBe(true)
-  await vi.advanceTimersByTimeAsync(15 * 60_000)
-  expect(gate.isVaultActive()).toBe(false)
+  expect(gate.quitWarning()).toBeUndefined()
+  await create()
+  expect(gate.quitWarning()).toMatchObject({ message: 'Todavía no guardaste tu código de recuperación' })
+  expect(JSON.stringify(gate.quitWarning())).not.toContain('FICTICIO')
+  await call('recovery-saved')
+  expect(gate.quitWarning()).toBeUndefined()
+})
+
+it('mientras la bóveda espera, el Dock vuelve a mostrar la ventana, y si se cae con el código a la vista se vuelve a cargar', async () => {
+  const ensureWindow = vi.fn(), reload = vi.fn()
+  const waiting = makeGate(false).waitForUnlock({ ensureWindow })
+  app.emit('activate')
+  expect(ensureWindow).toHaveBeenCalledTimes(2)
+  await create()
+  await waiting
+  app.emit('activate')
+  expect(ensureWindow).toHaveBeenCalledTimes(2)
+
+  app.emit('render-process-gone', {}, { reload })
+  expect(reload).toHaveBeenCalledOnce()
+  await call('recovery-saved')
+  app.emit('render-process-gone', {}, { reload })
+  expect(reload).toHaveBeenCalledOnce()
 })
 
 it('no corta una grabación si se bloquea la pantalla', async () => {

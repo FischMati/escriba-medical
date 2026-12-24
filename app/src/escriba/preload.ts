@@ -78,6 +78,8 @@ export type EscribaApi = {
     unlockSaved: (remember?: boolean) => Promise<void>
     forget: () => Promise<void>
     create: (displayName: string, passphrase: string, remember?: boolean) => Promise<{ recoveryCode: string; profile: VaultProfile }>
+    /** La persona confirmó que guardó el código de recuperación: no se vuelve a mostrar. */
+    recoverySaved: () => Promise<void>
     unlock: (passphrase: string, remember?: boolean) => Promise<{ profile: VaultProfile }>
     recover: (recoveryCode: string, newPassphrase: string) => Promise<VaultProfile>
     renameProfile: (expected: string, name: string) => Promise<string>
@@ -153,6 +155,7 @@ export const escribaPreloadApi: EscribaApi = {
     unlockSaved: (remember) => ipcRenderer.invoke('escriba:vault:unlock-saved', { remember }),
     forget: () => ipcRenderer.invoke('escriba:vault:forget'),
     create: (displayName, passphrase, remember) => ipcRenderer.invoke('escriba:vault:create', { displayName, passphrase, remember }),
+    recoverySaved: () => ipcRenderer.invoke('escriba:vault:recovery-saved'),
     unlock: (passphrase, remember) => ipcRenderer.invoke('escriba:vault:unlock', { passphrase, remember }),
     recover: (recoveryCode, newPassphrase) => ipcRenderer.invoke('escriba:vault:recover', { recoveryCode, newPassphrase }),
     renameProfile: (expected, name) => ipcRenderer.invoke('escriba:vault:rename-profile', { expected, name }),

@@ -1,44 +1,88 @@
-import { _electron as electron, expect, test } from '@playwright/test'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { _electron as electron, expect, test, type Page } from '@playwright/test'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const main = join(import.meta.dirname, '../out/main/index.js')
+const open = (userData: string, legacyDir: string) => electron.launch({
+  args: [main],
+  env: {
+    ...process.env,
+    YOGURT_FAKE: '1',
+    YOGURT_FAKE_SPEECH: '1',
+    YOGURT_FAKE_LLM_MS: '10',
+    YOGURT_SYSTEM_LANGUAGES: 'es',
+    YOGURT_USER_DATA: userData,
+    ESCRIBA_TEST_VAULT_GATE: '1',
+    ESCRIBA_TEST_DEVICE_SECRET: 'e2e-vault-gate-secret',
+    ESCRIBA_FAST_KDF_FOR_TESTS: '1',
+    ESCRIBA_LEGACY_DIR: legacyDir,
+  },
+})
+async function createVault(page: Page) {
+  await page.getByTestId('escriba-create-name').fill('Demo')
+  await page.getByTestId('escriba-create-pass').fill('frase-clinica-segura-2026')
+  await page.getByTestId('escriba-create-pass2').fill('frase-clinica-segura-2026')
+  await page.getByTestId('escriba-create-submit').click()
+  await expect(page.getByTestId('escriba-recovery-code')).toBeVisible()
+}
+async function confirmCode(page: Page) {
+  await expect(page.getByTestId('escriba-recovery-continue')).toBeDisabled()
+  await page.getByRole('checkbox', { name: 'Lo guardé en un lugar seguro' }).check()
+  await page.getByTestId('escriba-recovery-continue').click()
+}
+
+test('una creación cortada se empieza de nuevo y el código se vuelve a ver al recargar o volver de salir, hasta confirmar que se guardó', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'escriba-gate-e2e-'))
+  const legacyDir = mkdtempSync(join(tmpdir(), 'escriba-legacy-empty-'))
+  // Lo que queda si la creación se corta antes de guardar algo.
+  writeFileSync(join(userData, 'vault.db'), '')
+  const app = await open(userData, legacyDir)
+  try {
+    const page = await app.firstWindow()
+    await createVault(page)
+    const code = page.getByTestId('escriba-recovery-code')
+    const shown = await code.innerText()
+    for (let i = 0; i < 2; i++) {
+      await page.reload()
+      await expect(code).toHaveText(shown)
+    }
+    await expect.poll(() => page.evaluate(async () => (await window.escriba.vault.status()).ready)).toBe(true)
+    const asked = await app.evaluate(({ dialog, Menu }) => new Promise<string>(resolve => {
+      dialog.showMessageBox = async (...args: unknown[]) => {
+        resolve((args.at(-1) as Electron.MessageBoxOptions).message)
+        return { response: 0, checkboxChecked: false }
+      }
+      Menu.getApplicationMenu()!.getMenuItemById('quit')!.click()
+    }))
+    expect(asked).toBe('Todavía no guardaste tu código de recuperación')
+    await expect(code).toHaveText(shown)
+    await confirmCode(page)
+    const home = page.getByTestId('home')
+    await expect(home).toBeVisible({ timeout: 15_000 })
+    await page.reload()
+    await expect(home).toBeVisible({ timeout: 15_000 })
+    await expect(code).toHaveCount(0)
+  } finally {
+    await app.close()
+    rmSync(userData, { recursive: true, force: true })
+    rmSync(legacyDir, { recursive: true, force: true })
+  }
+})
 
 test('Vault Gate bloquea arranque antes de abrir SQLCipher, cifra yogurt.db y permite bloquear', async () => {
   const userData = mkdtempSync(join(tmpdir(), 'escriba-gate-e2e-'))
   const legacyDir = mkdtempSync(join(tmpdir(), 'escriba-legacy-empty-'))
-  const app = await electron.launch({
-    args: [main],
-    env: {
-      ...process.env,
-      YOGURT_FAKE: '1',
-      YOGURT_FAKE_SPEECH: '1',
-      YOGURT_FAKE_LLM_MS: '10',
-      YOGURT_SYSTEM_LANGUAGES: 'es',
-      YOGURT_USER_DATA: userData,
-      ESCRIBA_TEST_VAULT_GATE: '1',
-      ESCRIBA_TEST_DEVICE_SECRET: 'e2e-vault-gate-secret',
-      ESCRIBA_FAST_KDF_FOR_TESTS: '1',
-      ESCRIBA_LEGACY_DIR: legacyDir,
-    },
-  })
+  const app = await open(userData, legacyDir)
   try {
     const page = await app.firstWindow()
     await expect(page.getByTestId('escriba-vault-gate')).toBeVisible()
     // Antes de desbloquear, yogurt.db NO debe haberse abierto ni creado todavía.
     expect(existsSync(join(userData, 'yogurt.db'))).toBe(false)
 
-    await page.getByTestId('escriba-create-name').fill('Demo')
-    await page.getByTestId('escriba-create-pass').fill('frase-clinica-segura-2026')
-    await page.getByTestId('escriba-create-pass2').fill('frase-clinica-segura-2026')
-    await page.getByTestId('escriba-create-submit').click()
-
     // Muestra el código de recuperación de 30 símbolos y exige confirmación antes de entrar.
-    await expect(page.getByTestId('escriba-recovery-code')).toBeVisible()
-    await expect(page.getByTestId('escriba-recovery-continue')).toBeDisabled()
-    await page.getByRole('checkbox', { name: 'Lo guardé en un lugar seguro' }).check()
-    await page.getByTestId('escriba-recovery-continue').click()
+    await createVault(page)
+    await confirmCode(page)
 
     // Una vez desbloqueada, carga el workspace de Yogurt sobre yogurt.db cifrado con SQLCipher.
     await expect(page.getByTestId('home')).toBeVisible({ timeout: 15_000 })

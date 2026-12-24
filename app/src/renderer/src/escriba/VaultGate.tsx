@@ -58,7 +58,7 @@ export function VaultGate({
   const [pass2, setPass2] = useState('')
   const [code, setCode] = useState('')
   const { busy, error, setError, run } = useAction()
-  const [recovery, setRecovery] = useState<string | null>(null)
+  const [recovery, setRecovery] = useState(status.recoveryCode)
   const passRef = useRef<HTMLInputElement>(null)
   const reqsId = useId()
   // undefined: todavía se está consultando. null: no se pudo consultar.
@@ -153,7 +153,8 @@ export function VaultGate({
   }
 
   function screen() {
-    if (recovery) return <RecoveryCode code={recovery} onContinue={onUnlocked} />
+    if (recovery) return <RecoveryCode code={recovery}
+      onContinue={() => void window.escriba.vault.recoverySaved().then(onUnlocked)} />
     if (!status.exists) return (
       <form onSubmit={handleCreate} className="escriba-stack">
         <h1>Creá tu bóveda</h1>

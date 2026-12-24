@@ -1632,10 +1632,10 @@ app.whenReady().then(async () => {
     })
   }
   // The active meeting keeps its id while paused and clears it on stop.
-  const waitForRecordingChoice = recordingQuitGuard(() => activeMeeting()?.id, async signal => {
+  const waitForRecordingChoice = recordingQuitGuard(() => vaultGate.quitWarning()?.message ?? activeMeeting()?.id, async signal => {
     showMain()
     const options = { type: 'question' as const, message: t('Stop recording and quit?'),
-      buttons: [t('Cancel'), t('Stop and Quit')], defaultId: 0, cancelId: 0, noLink: true, signal }
+      buttons: [t('Cancel'), t('Stop and Quit')], ...vaultGate.quitWarning(), defaultId: 0, cancelId: 0, noLink: true, signal }
     const answer = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
     return answer.response === 1
   })
