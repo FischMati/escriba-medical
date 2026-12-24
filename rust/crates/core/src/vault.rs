@@ -15,7 +15,7 @@ use std::{
     path::Path,
 };
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
@@ -96,6 +96,12 @@ pub struct CreatedInvite {
 pub struct Vault;
 
 impl Vault {
+    /// Si ya hay una bóveda en `path`. No cuenta la creación que se cortó antes de guardar algo: `create`
+    /// la vuelve a empezar. Cualquier otro archivo cuenta, aunque no se pueda leer.
+    pub fn exists(path: &Path) -> bool {
+        path.exists() && !is_unfinished(path).unwrap_or(false)
+    }
+
     /// Crea la bóveda. Devuelve el código de recuperación (mostrar una sola vez).
     pub fn create(
         path: &Path,
@@ -105,11 +111,9 @@ impl Vault {
         kdf: KdfParams,
     ) -> Result<(UnlockedVault, String)> {
         Self::check_passphrase(passphrase)?;
-        if path.exists() {
+        if Self::exists(path) {
             return Err(Error::AlreadyExists);
         }
-        create_private_file(path)?;
-        let conn = open_db(path)?;
 
         let mk = SecretKey::random()?;
         let salt: [u8; 16] = crypto::random_array()?;
@@ -123,11 +127,15 @@ impl Vault {
             wrapped_mk_recovery: crypto::seal(&recovery_kek(&recovery_code), b"escriba/v1/mk-recovery", mk.expose())?,
             created_at: now_ms(),
         };
-        conn.execute("INSERT INTO header (id, data) VALUES (1, ?1)", params![serde_json::to_vec(&header)?])?;
+        create_private_file(path)?;
+        let conn = open_db(path)?;
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("INSERT INTO header (id, data) VALUES (1, ?1)", params![serde_json::to_vec(&header)?])?;
 
         let k_records = mk.derive(b"escriba/v1/records");
-        put_raw(&conn, &k_records, "identity", "self", &Identity::generate()?.to_secret_bytes())?;
-        put_raw(&conn, &k_records, "profile", "self", &Zeroizing::new(serde_json::to_vec(&profile)?))?;
+        put_raw(&tx, &k_records, "identity", "self", &Identity::generate()?.to_secret_bytes())?;
+        put_raw(&tx, &k_records, "profile", "self", &Zeroizing::new(serde_json::to_vec(&profile)?))?;
+        tx.commit()?;
         Ok((UnlockedVault::load(conn, mk)?, codes::group(&recovery_code)))
     }
 
@@ -198,7 +206,7 @@ fn create_private_file(path: &Path) -> Result<()> {
         }
     }
     let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
+    opts.write(true).create(true).truncate(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -206,6 +214,20 @@ fn create_private_file(path: &Path) -> Result<()> {
     }
     opts.open(path).map_err(|e| Error::Format(e.to_string()))?;
     Ok(())
+}
+
+/// El archivo está vacío o solo tiene las tablas, sin nada adentro.
+fn is_unfinished(path: &Path) -> Result<bool> {
+    // Con permiso de escritura, para que SQLite deshaga primero lo que haya quedado a medio guardar.
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let mut tables = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?;
+    for table in tables.query_map([], |r| r.get::<_, String>(0))? {
+        let table = table?;
+        if conn.prepare(&format!("SELECT 1 FROM \"{table}\""))?.exists([])? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn open_db(path: &Path) -> Result<Connection> {
@@ -1606,15 +1628,116 @@ mod tests {
         }
     }
 
-    fn new_vault(name: &str) -> UnlockedVault {
-        let dir = std::env::temp_dir().join(format!("escriba-vault-{name}-{}", Uuid::new_v4()));
+    const PASSPHRASE: &str = "una contraseña larga";
+
+    fn new_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("escriba-vault-{name}-{}", Uuid::new_v4())).join("vault.db")
+    }
+
+    fn create_at(path: &Path, name: &str) -> Result<(UnlockedVault, String)> {
         let profile = Profile {
             display_name: name.into(),
             created_at: 0,
         };
-        Vault::create(&dir.join("vault.db"), "una contraseña larga", &[7u8; 32], profile, KdfParams::INSECURE_FOR_TESTS)
-            .unwrap()
-            .0
+        Vault::create(path, PASSPHRASE, &[7u8; 32], profile, KdfParams::INSECURE_FOR_TESTS)
+    }
+
+    fn new_vault(name: &str) -> UnlockedVault {
+        create_at(&new_path(name), name).unwrap().0
+    }
+
+    #[test]
+    fn una_creacion_cortada_se_puede_empezar_de_nuevo() {
+        // El archivo se crea vacío y las tablas se agregan de a una: se puede cortar después de cualquiera.
+        let tables: Vec<_> = SCHEMA.split_inclusive(';').collect();
+        for done in 0..=tables.len() {
+            let path = new_path("cortada");
+            create_private_file(&path).unwrap();
+            Connection::open(&path).unwrap().execute_batch(&tables[..done].concat()).unwrap();
+
+            let (v, code) = create_at(&path, "Equipo").unwrap_or_else(|e| panic!("cortada en el paso {done}: {e}"));
+            let fingerprint = v.identity().public().fingerprint();
+            drop(v);
+            let v = Vault::unlock(&path, PASSPHRASE, &[7u8; 32]).unwrap();
+            assert_eq!(v.identity().public().fingerprint(), fingerprint);
+            assert_eq!(v.profile().display_name, "Equipo");
+            Vault::check_recovery(&path, &code).unwrap();
+        }
+    }
+
+    #[test]
+    fn si_falla_al_guardar_no_queda_una_cabecera_sola() {
+        for kind in ["identity", "profile"] {
+            let path = new_path("a-medias");
+            create_private_file(&path).unwrap();
+            let db = open_db(&path).unwrap();
+            db.execute_batch(&format!(
+                "CREATE TRIGGER lleno BEFORE INSERT ON records WHEN NEW.kind = '{kind}'
+                 BEGIN SELECT RAISE(FAIL, 'disco lleno'); END"
+            )).unwrap();
+            assert!(matches!(create_at(&path, "Equipo"), Err(Error::Db(_))), "{kind}");
+            db.execute_batch("DROP TRIGGER lleno").unwrap();
+            create_at(&path, "Equipo").unwrap();
+        }
+    }
+
+    /// Lo que queda en el disco si se corta la luz mientras se escribe: páginas a medio guardar y, al
+    /// lado, lo que SQLite necesita para deshacerlas.
+    fn cut_while_writing(path: &Path) {
+        let journal = path.with_extension("db-journal");
+        let before = std::fs::read(path).unwrap();
+        // Con tan poca memoria, escribe en el archivo antes de terminar.
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(
+            "PRAGMA cache_size = 1; BEGIN;
+             INSERT OR REPLACE INTO header VALUES (1, randomblob(200000));
+             INSERT INTO records VALUES ('identity', 'otra', randomblob(200000));",
+        ).unwrap();
+        let (half, undo) = (std::fs::read(path).unwrap(), std::fs::read(&journal).unwrap());
+        drop(conn);
+        assert!(half != before, "el corte no llegó al archivo");
+        std::fs::write(path, half).unwrap();
+        std::fs::write(journal, undo).unwrap();
+    }
+
+    #[test]
+    fn un_corte_de_luz_se_deshace_antes_de_decidir_si_hay_boveda() {
+        let path = new_path("corte-al-crear");
+        create_private_file(&path).unwrap();
+        drop(open_db(&path).unwrap());
+        cut_while_writing(&path);
+        create_at(&path, "Equipo").unwrap();
+
+        cut_while_writing(&path);
+        assert!(matches!(create_at(&path, "Otra"), Err(Error::AlreadyExists)));
+        assert_eq!(Vault::unlock(&path, PASSPHRASE, &[7u8; 32]).unwrap().profile().display_name, "Equipo");
+    }
+
+    #[test]
+    fn un_archivo_que_guarda_algo_no_se_toca_aunque_no_se_pueda_leer() {
+        fn sql(path: &Path, sql: &str) {
+            Connection::open(path).unwrap().execute_batch(sql).unwrap();
+        }
+        let cases: [(_, fn(&Path)); 7] = [
+            ("entera", |_| {}),
+            ("solo la cabecera", |p| sql(p, "DELETE FROM records")),
+            ("sin cabecera", |p| sql(p, "DELETE FROM header")),
+            ("solo un audio", |p| sql(p, "DELETE FROM header; DELETE FROM records; INSERT INTO audio_clips VALUES ('x', 0, x'00', x'00')")),
+            ("cortada por la mitad", |p| {
+                let bytes = std::fs::read(p).unwrap();
+                std::fs::write(p, &bytes[..bytes.len() / 2]).unwrap();
+            }),
+            ("ilegible", |p| std::fs::write(p, [0xA5; 8192]).unwrap()),
+            ("llena de ceros", |p| std::fs::write(p, [0; 8192]).unwrap()),
+        ];
+        for (what, harm) in cases {
+            let path = new_path("con-algo");
+            create_at(&path, "Equipo").unwrap();
+            harm(&path);
+            let before = std::fs::read(&path).unwrap();
+            assert!(matches!(create_at(&path, "Otra"), Err(Error::AlreadyExists)), "{what}");
+            assert!(std::fs::read(&path).unwrap() == before, "{what}: cambió el archivo");
+        }
     }
 
     #[test]

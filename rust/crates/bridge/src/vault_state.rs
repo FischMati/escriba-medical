@@ -64,6 +64,13 @@ fn vault_file(data_dir: &Path) -> PathBuf {
     data_dir.join("vault.db")
 }
 
+/// Si ya hay una bóveda. Con sesiones guardadas al lado, el archivo cuenta aunque haya quedado vacío:
+/// esa bóveda se terminó de crear, y otra no abriría las sesiones.
+fn vault_exists(data_dir: &Path) -> bool {
+    let target = vault_file(data_dir);
+    Vault::exists(&target) || target.exists() && data_dir.join("yogurt.db").exists()
+}
+
 fn kdf_params() -> KdfParams {
     if std::env::var_os("ESCRIBA_FAST_KDF_FOR_TESTS").is_some() {
         KdfParams::INSECURE_FOR_TESTS
@@ -73,31 +80,34 @@ fn kdf_params() -> KdfParams {
 }
 
 /// Si todavía no existe `<data_dir>/vault.db` pero existe una bóveda previa de Escriba Tauri
-/// (`<legacy_dir>/vault.db`), la copia de forma segura y atómica SIN modificar ni borrar la original,
+/// (`<legacy_dir>/vault.db`), la copia de forma segura y atómica SIN borrar la original ni lo que guarda,
 /// y guarda su ruta de origen para poder leer su `device_secret` en el llavero del SO.
 fn adopt_legacy_vault_if_needed(data_dir: &Path, legacy_dir: Option<&Path>) -> Result<Option<PathBuf>, String> {
     let target = vault_file(data_dir);
     let origin_marker = data_dir.join("legacy-vault-origin.txt");
     let legacy = legacy_dir.map(vault_file).filter(|p| p.is_file());
 
-    if target.exists() {
+    if vault_exists(data_dir) {
         let recorded = fs::read_to_string(&origin_marker)
             .ok()
             .map(|s| PathBuf::from(s.trim()))
             .filter(|p| !p.as_os_str().is_empty());
         return Ok(recorded.or(legacy));
     }
-    let Some(legacy_vault) = legacy else {
+    // Al mirarla, SQLite también deshace lo que le haya quedado a medio guardar: así se copia entera.
+    let Some(legacy_vault) = legacy.filter(|p| Vault::exists(p)) else {
         return Ok(None);
     };
 
     fs::create_dir_all(data_dir).map_err(|e| format!("No se pudo crear carpeta de Escriba: {e}"))?;
     keep_private(data_dir, 0o700);
 
-    // Copia atómica de `vault.db` (nunca borra ni modifica `com.fischmati.escriba/vault.db`).
+    // Copia atómica de `vault.db` (nunca borra `com.fischmati.escriba/vault.db`).
     let tmp = target.with_extension("db.migrate.tmp");
     fs::copy(&legacy_vault, &tmp)
         .map_err(|e| format!("No se pudo copiar la bóveda anterior: {e}"))?;
+    // Si se puede, entera en el disco antes de ponerla en su lugar: después ya no se vuelve a copiar.
+    let _ = fs::OpenOptions::new().write(true).open(&tmp).and_then(|f| f.sync_all());
     keep_private(&tmp, 0o600);
     fs::rename(&tmp, &target)
         .map_err(|e| format!("No se pudo instalar la bóveda anterior: {e}"))?;
@@ -116,11 +126,11 @@ fn adopt_legacy_vault_if_needed(data_dir: &Path, legacy_dir: Option<&Path>) -> R
 }
 
 pub fn status(data_dir: &Path, legacy_dir: Option<&Path>) -> Value {
-    let created = vault_file(data_dir).exists();
-    let has_legacy = !created && legacy_dir.is_some_and(|d| vault_file(d).is_file());
-
     let guard = session().ok();
     let active = guard.as_ref().and_then(|g| g.as_ref());
+    let created = active.is_some() || vault_exists(data_dir);
+    let has_legacy = !created && legacy_dir.is_some_and(|d| Vault::exists(&vault_file(d)));
+
     json!({
         "exists": created || has_legacy,
         "unlocked": active.is_some(),
@@ -137,7 +147,7 @@ pub fn create(
 ) -> Result<(String, Profile), String> {
     let target = vault_file(data_dir);
     Vault::check_passphrase(&passphrase)?;
-    if target.exists() {
+    if vault_exists(data_dir) {
         return Err("Ya existe una bóveda en este equipo".into());
     }
     fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
@@ -394,6 +404,68 @@ mod tests {
         let v2 = Vault::unlock(&new_dir.join("vault.db"), "otra-frase-secreta-distinta", &secret).unwrap();
         let k2 = data_encoding::HEXLOWER.encode(v2.derive_subkey(SQLCIPHER_INFO).expose());
         assert_eq!(k1, k2);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn la_boveda_anterior_ocupa_el_lugar_de_una_creacion_cortada_y_nunca_el_de_una_boveda() {
+        let root = std::env::temp_dir().join(format!("escriba-cortada-{}", Uuid::new_v4()));
+        let (legacy_dir, data_dir) = (root.join("com.fischmati.escriba"), root.join("Escriba"));
+        let secret = [42u8; 32];
+        let profile = Profile { display_name: "Equipo".into(), created_at: 1000 };
+        Vault::create(&vault_file(&legacy_dir), "frase-de-la-anterior", &secret, profile, KdfParams::INSECURE_FOR_TESTS).unwrap();
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::write(vault_file(&data_dir), []).unwrap();
+        assert!(!vault_exists(&data_dir));
+
+        adopt_legacy_vault_if_needed(&data_dir, Some(&legacy_dir)).unwrap();
+        assert!(vault_exists(&data_dir));
+        Vault::unlock(&vault_file(&data_dir), "frase-de-la-anterior", &secret).unwrap()
+            .change_passphrase("frase-de-la-nueva", &secret).unwrap();
+        adopt_legacy_vault_if_needed(&data_dir, Some(&legacy_dir)).unwrap();
+        Vault::unlock(&vault_file(&data_dir), "frase-de-la-nueva", &secret).unwrap();
+
+        // Si perdió su contenido pero hay sesiones guardadas, tampoco se reemplaza.
+        fs::write(vault_file(&data_dir), []).unwrap();
+        fs::write(data_dir.join("yogurt.db"), [1; 64]).unwrap();
+        assert!(vault_exists(&data_dir));
+        adopt_legacy_vault_if_needed(&data_dir, Some(&legacy_dir)).unwrap();
+        assert!(fs::read(vault_file(&data_dir)).unwrap().is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lo_que_la_app_anterior_dejo_a_medias_no_traba_la_nueva() {
+        let root = std::env::temp_dir().join(format!("escriba-anterior-{}", Uuid::new_v4()));
+        let (legacy_dir, data_dir) = (root.join("com.fischmati.escriba"), root.join("Escriba"));
+        let (legacy, secret) = (vault_file(&legacy_dir), [42u8; 32]);
+        fs::create_dir_all(&legacy_dir).unwrap();
+
+        // Se cortó mientras creaba la bóveda: no hay nada para traer.
+        fs::write(&legacy, []).unwrap();
+        assert_eq!(adopt_legacy_vault_if_needed(&data_dir, Some(&legacy_dir)).unwrap(), None);
+
+        // Se cortó mientras guardaba: se trae hasta lo último que llegó a guardar entero.
+        let profile = Profile { display_name: "Equipo".into(), created_at: 1000 };
+        Vault::create(&legacy, "frase-de-la-anterior", &secret, profile, KdfParams::INSECURE_FOR_TESTS).unwrap();
+        let files = [legacy.clone(), legacy.with_extension("db-journal")];
+        let cut = {
+            // Con tan poca memoria, escribe en el archivo antes de terminar.
+            let db = rusqlite::Connection::open(&legacy).unwrap();
+            db.execute_batch(
+                "PRAGMA cache_size = 1; BEGIN;
+                 INSERT OR REPLACE INTO header VALUES (1, randomblob(200000));
+                 INSERT INTO records VALUES ('identity', 'otra', randomblob(200000));",
+            ).unwrap();
+            files.each_ref().map(|f| fs::read(f).unwrap())
+        };
+        for (file, bytes) in files.iter().zip(cut) {
+            fs::write(file, bytes).unwrap();
+        }
+        adopt_legacy_vault_if_needed(&data_dir, Some(&legacy_dir)).unwrap();
+        Vault::unlock(&vault_file(&data_dir), "frase-de-la-anterior", &secret).unwrap();
 
         let _ = fs::remove_dir_all(&root);
     }

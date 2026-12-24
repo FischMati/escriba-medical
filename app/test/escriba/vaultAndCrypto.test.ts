@@ -94,6 +94,32 @@ describe('Fase 2: Bóveda SQLCipher + Audio cifrado + Retrocompatibilidad', () =
     reopened.close()
   })
 
+  it('si la creación de la bóveda se cortó, deja crearla de nuevo', async () => {
+    const bridge = loadEscribaBridge()
+    const dataDir = tempDir('escriba-cortada-')
+    const legacyDir = tempDir('escriba-cortada-anterior-')
+    for (const dir of [dataDir, legacyDir]) writeFileSync(join(dir, 'vault.db'), '')
+    expect(bridge.vaultStatus(dataDir, legacyDir)).toMatchObject({ exists: false, unlocked: false })
+    await bridge.vaultCreate(dataDir, 'Demo', 'frase-de-prueba-2026')
+    expect(bridge.vaultStatus(dataDir, null)).toMatchObject({ exists: true, unlocked: true, displayName: 'Demo' })
+    bridge.vaultLock()
+    expect(bridge.vaultStatus(dataDir, null)).toMatchObject({ exists: true, unlocked: false })
+    await expect(bridge.vaultCreate(dataDir, 'Otra', 'otra-frase-de-prueba')).rejects.toThrow('Ya existe una bóveda')
+    await bridge.vaultUnlock(dataDir, 'frase-de-prueba-2026', null)
+  })
+
+  it('una bóveda que perdió su contenido no se reemplaza si al lado hay sesiones guardadas', async () => {
+    const bridge = loadEscribaBridge()
+    const dataDir = tempDir('escriba-danada-')
+    await bridge.vaultCreate(dataDir, 'Demo', 'frase-de-prueba-2026')
+    openStore(join(dataDir, 'yogurt.db'), openVaultDatabase).close()
+    bridge.vaultLock()
+    writeFileSync(join(dataDir, 'vault.db'), '')
+    expect(bridge.vaultStatus(dataDir, null)).toMatchObject({ exists: true, unlocked: false })
+    await expect(bridge.vaultCreate(dataDir, 'Otra', 'otra-frase-de-prueba')).rejects.toThrow('Ya existe una bóveda')
+    expect(readFileSync(join(dataDir, 'vault.db'))).toHaveLength(0)
+  })
+
   it('migra automáticamente una yogurt.db previa en texto plano a SQLCipher sin perder sesiones', async () => {
     const bridge = loadEscribaBridge()
     const dataDir = tempDir('escriba-p2-plain-migrate-')
