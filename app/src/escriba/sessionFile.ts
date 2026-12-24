@@ -4,3 +4,6 @@
  */
 export const notesForFile = <T extends { mine: string; enhanced: string | null }>(notes: T, side: unknown): T =>
   side === 'enhanced' && notes.enhanced != null ? { ...notes, mine: '' } : { ...notes, enhanced: null }
+
+/** Yogurt copia el resumen con el título, la fecha y los participantes, que en Medical pueden ser pacientes: acá va solo. */
+export const withHead = (_meeting: unknown, summary: string): string => summary

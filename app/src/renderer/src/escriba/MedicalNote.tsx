@@ -79,3 +79,6 @@ export function SessionAccess({ meeting: m }: { meeting: MeetingView }) {
   if (m.trashedAt != null) return null
   return <div><dt>Acceso</dt><dd className="medical-session-access"><SessionLink id={m.id} state={m.source === 'escriba-live' ? 'receiving' : m.state} /></dd></div>
 }
+
+/** Lo que escribe la app puede tener errores. Yogurt sacó este aviso de la nota. */
+export const MistakesNotice = () => <span data-testid="mistakes-notice" className="medical-mistakes">Escriba Medical puede equivocarse.</span>

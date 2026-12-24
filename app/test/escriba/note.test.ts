@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { isValidElement, type ReactElement, type ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { RecorderContext } from '../../src/renderer/src/recorder'
+import { MistakesNotice } from '../../src/renderer/src/escriba/MedicalNote'
 import { MedicalContext } from '../../src/renderer/src/escriba/MedicalTools'
 import { RecordingReturn } from '../../src/renderer/src/components/RecordingReturn'
 import { NoteMenu } from '../../src/renderer/src/components/NoteMenu'
@@ -52,7 +54,7 @@ async function render() {
   }
   for (let i = 0; i < 6; i++) await Promise.resolve()
 }
-function find(node: ReactNode, id: string | typeof NoteMenu): ReactElement<Record<string, unknown>> | undefined {
+function find(node: ReactNode, id: string | typeof NoteMenu | typeof MistakesNotice): ReactElement<Record<string, unknown>> | undefined {
   if (Array.isArray(node)) return node.map(child => find(child, id)).find(Boolean)
   if (!isValidElement<Record<string, unknown>>(node)) return
   return node.type === id || node.props['data-testid'] === id || node.props.testId === id ? node : find(node.props.children as ReactNode, id)
@@ -98,6 +100,12 @@ it('keeps the note wave and elapsed time in the toolbar while pausing and resumi
     expect(!!find(tree, 'note-wave')?.props.paused).toBe(paused)
     expect(find(tree, 'rec-bar')?.props['data-paused']).toBe(paused)
   }
+})
+
+it.each(['recording', 'stopped'] as const)('says that the app can be wrong (%s)', async state => {
+  meeting = { ...meeting, state }
+  await draw()
+  expect(renderToStaticMarkup(find(tree, MistakesNotice)!)).toContain('Escriba Medical puede equivocarse.')
 })
 
 it('asks before reading a recording again over words the person corrected', async () => {

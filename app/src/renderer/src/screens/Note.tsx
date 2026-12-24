@@ -39,7 +39,7 @@ import { summaryActivity, summaryActivityLabel, useSummaryPresentation } from '.
 import { useSmoothText } from '../useSmoothText'
 import { NoteAutosave, registerAutosave } from '../noteAutosave'
 import { People } from '../components/People'
-import { SessionAccess, TitleAction, useMedicalNote } from '../escriba/MedicalNote'
+import { MistakesNotice, SessionAccess, TitleAction, useMedicalNote } from '../escriba/MedicalNote'
 import { NoteDate } from '../components/NoteDate'
 import { StartRecording } from '../components/StartRecording'
 import { SpokenMenu } from '../components/SpokenMenu'
@@ -466,7 +466,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
         </header>
         <div className="note-details note-page-width">
           <dl className="note-properties" data-testid="note-metadata">
-            <div><dt>{t('Meeting')}</dt><dd><NoteDate m={m} /></dd></div>
+            <div><dt>{t('Meeting')}</dt><dd><MistakesNotice /><NoteDate m={m} /></dd></div>
             {medical ? <SessionAccess meeting={m} /> : <div><dt>{t('People')}</dt><dd><People m={m} /></dd></div>}
             <div><dt>{t('Folder')}</dt><dd><FolderChip meetingId={id} onNew={() => setNamingFolder(true)} suggestion={folderSuggestion} /></dd></div>
           </dl>

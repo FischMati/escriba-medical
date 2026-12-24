@@ -1,13 +1,13 @@
 import { app, clipboard, ClipboardItem, dialog, ipcMain, ShareMenu, type BrowserWindow } from 'electron'
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { fileNameFor, toClipboard, toMarkdownFile, toPlainText, transcriptClipboard, withHead } from '../shared/exportNotes'
+import { fileNameFor, toClipboard, toMarkdownFile, toPlainText, transcriptClipboard } from '../shared/exportNotes'
 import type { Store } from './store'
 import { isFake } from './paths'
 import { t } from '../shared/i18n'
 import { projectWebsite } from '../shared/project'
 import { readClean } from '../shared/cleanRead'
-import { notesForFile } from '../escriba/sessionFile'
+import { notesForFile, withHead } from '../escriba/sessionFile'
 
 /** the notes on the side shown, falling back to the person's own when the enhanced ones are not there */
 function notesOf(store: Pick<Store, 'notes'>, id: string, side: unknown) {

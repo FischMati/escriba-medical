@@ -76,6 +76,7 @@
 .medical-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; }
 /* «Acceso» va en el renglón de los participantes: sus botones se alinean con los demás datos de la nota. */
 .medical-session-access { display: flex; align-items: center; gap: 2px; }
+.medical-mistakes { float: inline-end; font-size: 12px; line-height: 30px; color: var(--muted); }
 .note-chip.medical-session-link { padding-inline: 6px; color: var(--accent); }
 .medical-session-link + .medical-session-link { flex: none; margin-inline-start: 0; color: var(--muted); }
 .medical-session-link span:first-of-type { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

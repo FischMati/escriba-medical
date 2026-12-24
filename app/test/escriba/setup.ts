@@ -8,7 +8,10 @@ if (yogurtTests('escriba', replaced)) {
   const nothing = () => null
   vi.doMock('../../src/shared/project', () => ({ projectWebsite: 'https://yogurt.so', projectRepository: 'https://github.com/FrigadeHQ/yogurt' }))
   vi.doMock('../../src/escriba/i18n', () => ({ medicalText: (...text: unknown[]) => text }))
-  vi.doMock('../../src/escriba/sessionFile', () => ({ notesForFile: (notes: unknown) => notes }))
+  vi.doMock('../../src/escriba/sessionFile', async () => ({
+    notesForFile: (notes: unknown) => notes,
+    withHead: (await import('../../src/shared/exportNotes')).withHead,
+  }))
   vi.doMock('../../src/renderer/src/escriba/MedicalTools', () => ({ useMedical: nothing, ContactsLink: nothing, VaultTools: nothing }))
   vi.doMock('../../src/renderer/src/escriba/SessionStart', () => ({
     useRecordingFromMenu: nothing,
@@ -31,6 +34,6 @@ if (yogurtTests('escriba', replaced)) {
       resume: () => window.yogurt.meetings.resume(id),
       transcribeAgain: (run: () => void) => run(),
     }),
-    SessionAccess: nothing, TitleAction: nothing,
+    SessionAccess: nothing, TitleAction: nothing, MistakesNotice: nothing,
   }))
 }
