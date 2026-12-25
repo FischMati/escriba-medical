@@ -818,6 +818,22 @@ fn cambio_con_invitacion_abierta_llega_al_confirmar_el_vinculo() {
 }
 
 #[test]
+fn un_cambio_de_nombre_que_llega_antes_que_la_confirmacion_del_vinculo_espera() {
+    let mut a = new_vault("Nombre inicial");
+    let b = new_vault("Destino");
+    let inv = a.create_invite(RELAY, None).unwrap();
+    let secrets = InviteSecrets::from_code(&inv.display_code).unwrap();
+    b.accept_offer(&secrets, &secrets.open_offer(&inv.sealed_offer).unwrap(), RELAY).unwrap();
+    deliver(&b, &a);
+    a.update_profile_name("Nombre nuevo").unwrap();
+    let [accept, name] = &a.outbox().unwrap()[..] else { panic!() };
+    assert!(matches!(b.process_incoming(&name.envelope), Err(Error::Deferred)));
+    b.process_incoming(&accept.envelope).unwrap();
+    b.process_incoming(&name.envelope).unwrap();
+    assert_eq!(b.contacts().unwrap()[0].display_name, "Nombre nuevo");
+}
+
+#[test]
 fn volver_a_vincularse_desde_otro_servidor_actualiza_el_del_contacto() {
     const MOVED: &str = "https://otro.example";
     let a = new_vault("Origen");

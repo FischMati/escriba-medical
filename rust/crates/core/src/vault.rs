@@ -1425,8 +1425,12 @@ impl UnlockedVault {
     fn receive_profile_name(
         &self, mut contact: Contact, initial: String, display_name: String, revision: u64, request_id: Uuid,
     ) -> Result<Incoming> {
+        // Falta aplicar la confirmación del vínculo, que viaja antes: el sobre espera.
+        if contact.status == ContactStatus::Pending {
+            return Err(Error::Deferred);
+        }
         let name = clean_name(&display_name);
-        if contact.status != ContactStatus::Active || revision == 0 || name.is_empty() || name != display_name {
+        if revision == 0 || name.is_empty() || name != display_name {
             return Err(Error::Forbidden("Cambio de nombre inválido"));
         }
         let id = contact.id.to_string();
