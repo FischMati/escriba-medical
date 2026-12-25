@@ -191,7 +191,8 @@ pub fn recover(
     let target = vault_file(data_dir);
     Vault::check_passphrase(&new_passphrase)?;
     Vault::check_recovery(&target, &recovery_code)?;
-    let secret = keystore::create(&target)?;
+    // Con una llave nueva, si no se pudiera guardar la contraseña nueva, la anterior ya no abriría.
+    let secret = keystore::get(&target).or_else(|_| keystore::create(&target))?;
     let vault = Vault::recover(&target, &recovery_code, &new_passphrase, &secret)?;
     keep_open(vault, data_dir, legacy_vault)
 }
@@ -343,6 +344,10 @@ pub fn export_legacy_audio_encrypted(meeting_id: &str, dest_enc_path: &Path) -> 
     Ok(true)
 }
 
+/// La bóveda abierta es una sola para todo el proceso: las pruebas que la abren van de a una.
+#[cfg(test)]
+pub(crate) static ONE_SESSION: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,6 +472,75 @@ mod tests {
         adopt_legacy_vault_if_needed(&data_dir, Some(&legacy_dir)).unwrap();
         Vault::unlock(&vault_file(&data_dir), "frase-de-la-anterior", &secret).unwrap();
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn use_test_keychain() {
+        // El del sistema se elige al pedir la primera entrada: este tiene que venir después.
+        let _ = keyring::Entry::store_status();
+        keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
+    }
+
+    const BEFORE: &str = "frase-de-antes-inventada";
+    const AFTER: &str = "frase-nueva-inventada";
+
+    fn new_vault(dir: &Path, secret: &[u8]) -> String {
+        let profile = Profile { display_name: "Equipo".into(), created_at: 1000 };
+        Vault::create(&vault_file(dir), BEFORE, secret, profile, KdfParams::INSECURE_FOR_TESTS).unwrap().1
+    }
+
+    fn sql(dir: &Path, sql: &str) {
+        rusqlite::Connection::open(vault_file(dir)).unwrap().execute_batch(sql).unwrap();
+    }
+
+    const DISK_FULL: &str = "CREATE TRIGGER lleno BEFORE UPDATE ON header BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;";
+    const DISK_FREE: &str = "DROP TRIGGER lleno;";
+
+    #[test]
+    fn si_la_recuperacion_no_se_puede_guardar_sigue_valiendo_la_contrasena_anterior() {
+        let _session = ONE_SESSION.lock();
+        use_test_keychain();
+        let root = std::env::temp_dir().join(format!("escriba-recuperar-{}", Uuid::new_v4()));
+        let (data_dir, legacy_dir) = (root.join("Escriba"), root.join("com.fischmati.escriba"));
+
+        let code = new_vault(&data_dir, &keystore::create(&vault_file(&data_dir)).unwrap());
+        sql(&data_dir, DISK_FULL);
+        assert!(recover(&data_dir, code.clone(), AFTER.into(), None).is_err());
+        unlock(&data_dir, BEFORE.into(), None).unwrap();
+        sql(&data_dir, DISK_FREE);
+        recover(&data_dir, code, AFTER.into(), None).unwrap();
+        unlock(&data_dir, AFTER.into(), None).unwrap();
+        assert!(unlock(&data_dir, BEFORE.into(), None).is_err());
+
+        // La que viene de la app anterior tiene su llave con la ruta de allá.
+        let adopted = root.join("Adoptada");
+        let code = new_vault(&legacy_dir, &keystore::create(&vault_file(&legacy_dir)).unwrap());
+        sql(&legacy_dir, DISK_FULL);
+        assert!(recover(&adopted, code.clone(), AFTER.into(), Some(&legacy_dir)).is_err());
+        unlock(&adopted, BEFORE.into(), Some(&legacy_dir)).unwrap();
+        sql(&adopted, DISK_FREE);
+        recover(&adopted, code, AFTER.into(), Some(&legacy_dir)).unwrap();
+        unlock(&adopted, AFTER.into(), Some(&legacy_dir)).unwrap();
+        lock();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn se_recupera_aunque_la_llave_del_equipo_falte_este_danada_o_sea_de_otra_boveda() {
+        let _session = ONE_SESSION.lock();
+        use_test_keychain();
+        let root = std::env::temp_dir().join(format!("escriba-llave-{}", Uuid::new_v4()));
+        for (name, stored) in [("falta", None), ("danada", Some(&[1u8; 5][..])), ("otra", Some(&[1u8; 32][..]))] {
+            let dir = root.join(name);
+            let code = new_vault(&dir, &[42u8; 32]);
+            if let Some(secret) = stored {
+                keystore::set(&vault_file(&dir), secret).unwrap();
+            }
+            assert!(unlock(&dir, BEFORE.into(), None).is_err(), "{name}");
+            recover(&dir, code, AFTER.into(), None).unwrap();
+            unlock(&dir, AFTER.into(), None).unwrap();
+        }
+        lock();
         let _ = fs::remove_dir_all(&root);
     }
 }

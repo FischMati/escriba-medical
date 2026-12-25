@@ -623,7 +623,7 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault_state::{keep_open, lock};
+    use crate::vault_state::{ONE_SESSION, keep_open, lock};
     use escriba_core::{
         crypto::KdfParams,
         model::Profile,
@@ -818,6 +818,7 @@ mod tests {
 
     #[test]
     fn a_private_copy_keeps_only_the_lines_of_the_last_complete_transcript() {
+        let _session = ONE_SESSION.lock();
         let (dir, vault, b, contact) = paired();
         keep_open(vault, &dir, None).unwrap();
         let line = |start_ms: u64, text: &str| json!({ "startMs": start_ms, "endMs": start_ms + 900, "speaker": "me", "text": text });

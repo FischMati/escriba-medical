@@ -29,5 +29,8 @@ zeroize = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
+[dev-dependencies]
+keyring-core = "1.1"
+
 [build-dependencies]
 napi-build = "2"

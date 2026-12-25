@@ -752,6 +752,7 @@ dependencies = [
  "escriba-ipc",
  "escriba-relay",
  "keyring",
+ "keyring-core",
  "libc",
  "napi",
  "napi-build",
