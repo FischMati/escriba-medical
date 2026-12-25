@@ -362,3 +362,161 @@ fn corregir_lo_ultimo_de_la_primera_persona_en_una_sesion_compartida_retira_la_s
         assert_eq!(v.verify_transcript(&id).unwrap(), 4);
     }
 }
+
+/// Entrega a `to` lo que `from` tiene para esa persona y devuelve los errores.
+fn deliver_to(from: &UnlockedVault, to: &UnlockedVault) -> Vec<Error> {
+    let mailbox = to.identity().public().mailbox_id();
+    let mut errors = Vec::new();
+    for item in from.sync_outbox().unwrap().into_iter().filter(|i| i.mailbox == mailbox) {
+        errors.extend(to.process_incoming(&item.envelope).err());
+        from.outbox_done(&item.id).unwrap();
+    }
+    errors
+}
+
+/// Lleva lo pendiente de los dos lados hasta que no quede nada: un corte se confirma antes de seguir con su sesión nueva.
+fn settle(a: &UnlockedVault, b: &UnlockedVault) {
+    for _ in 0..4 {
+        for (from, to) in [(a, b), (b, a)] {
+            let errors = deliver_to(from, to);
+            assert!(errors.is_empty(), "{errors:?}");
+        }
+    }
+    assert!(b.outbox().unwrap().is_empty());
+}
+
+fn private_session(v: &UnlockedVault, lines: &[&str]) -> uuid::Uuid {
+    let id = v.create_meeting("Mañana", "es", &[]).unwrap().id;
+    let lines: Vec<_> = lines.iter().zip(0..).map(|(text, i)| said(i * 1000, text)).collect();
+    v.append_transcript(&id, &lines).unwrap();
+    v.end_meeting(&id).unwrap();
+    id
+}
+
+fn assert_same_copy(owner: &UnlockedVault, guest: &UnlockedVault, id: &uuid::Uuid) {
+    assert_eq!(guest.segments(id).unwrap(), owner.segments(id).unwrap());
+    assert_eq!(guest.verify_transcript(id).unwrap(), owner.segments(id).unwrap().len());
+}
+
+#[test]
+fn la_segunda_parte_de_una_sesion_dividida_llega_entera_a_quien_no_tenia_la_primera() {
+    use escriba_core::speakers::Turn;
+    let owner = new_vault("Origen");
+    let (first, second) = (new_vault("Destino uno"), new_vault("Destino dos"));
+    let (to_first, _) = pair(&owner, &first);
+    let (to_second, author) = pair(&owner, &second);
+    let id = private_session(&owner, &["Uno A", "Uno B", "Dos A", "Dos B", "Tres A", "Tres B"]);
+    let child = owner.split_meeting(&id, 2).unwrap();
+    let voice = vec![Turn { at: 0, voice: Some("Persona 1".into()) }];
+    let revision = owner.speaker_notes(&child).unwrap().revision;
+    owner.edit_speakers(&child, revision, [("Persona 1".into(), "Clara".into())].into(), vec![(3, voice.clone())]).unwrap();
+
+    owner.share_existing_meeting(&child, &[to_first.id]).unwrap();
+    settle(&owner, &first);
+    assert_eq!(texts(&first, &child), ["Dos A", "Dos B", "Tres A", "Tres B"]);
+    assert_same_copy(&owner, &first, &child);
+    assert_eq!(first.speaker_notes(&child).unwrap().turns[&3], voice);
+
+    // Ya compartida, se suma otra persona. Después se corta de nuevo.
+    owner.share_existing_meeting(&child, &[to_second.id]).unwrap();
+    settle(&owner, &second);
+    assert_same_copy(&owner, &second, &child);
+    let nested = owner.split_meeting(&child, 4).unwrap();
+    for guest in [&first, &second] {
+        settle(&owner, guest);
+        assert_eq!(texts(guest, &nested), ["Tres A", "Tres B"]);
+        assert_same_copy(&owner, guest, &child);
+        assert_same_copy(&owner, guest, &nested);
+    }
+
+    // Quien la recibió también puede pedir un corte.
+    second.request_meeting_split(&nested, 5).unwrap();
+    settle(&owner, &second);
+    assert!(second.split_request_view(&nested).unwrap().is_none());
+    let last = owner.meeting(&nested).unwrap().division.cuts[0].child;
+    assert_eq!(second.meeting(&last).unwrap().shared_with, [author.id]);
+    assert_same_copy(&owner, &second, &last);
+}
+
+#[test]
+fn una_sesion_que_se_dividio_antes_de_compartirla_se_puede_volver_a_dividir() {
+    let owner = new_vault("Origen");
+    let guest = new_vault("Destino");
+    let (contact, _) = pair(&owner, &guest);
+    let id = private_session(&owner, &["Uno", "Dos", "Tres", "Cuatro", "Cinco", "Seis"]);
+    let private = owner.split_meeting(&id, 4).unwrap();
+    owner.share_existing_meeting(&id, &[contact.id]).unwrap();
+    settle(&owner, &guest);
+    assert_eq!(texts(&guest, &id), ["Uno", "Dos", "Tres", "Cuatro"]);
+
+    let child = owner.split_meeting(&id, 3).unwrap();
+    let split = owner.outbox().unwrap().pop().unwrap();
+    settle(&owner, &guest);
+    assert_eq!((texts(&guest, &id).len(), texts(&guest, &child)), (3, vec!["Cuatro".to_string()]));
+    // El mismo corte, otra vez.
+    forget_seen(&guest);
+    guest.process_incoming(&split.envelope).unwrap();
+
+    guest.request_meeting_split(&id, 1).unwrap();
+    settle(&owner, &guest);
+    assert!(guest.split_request_view(&id).unwrap().is_none());
+    assert_eq!(texts(&guest, &id), ["Uno"]);
+    assert_same_copy(&owner, &guest, &owner.meeting(&id).unwrap().division.cuts[2].child);
+
+    // La parte que se había separado en privado se comparte recién ahora, con quien ya tiene la primera.
+    assert!(guest.meeting(&private).is_err());
+    owner.share_existing_meeting(&private, &[contact.id]).unwrap();
+    settle(&owner, &guest);
+    assert_same_copy(&owner, &guest, &private);
+    let last = owner.split_meeting(&private, 5).unwrap();
+    settle(&owner, &guest);
+    assert_same_copy(&owner, &guest, &last);
+    assert_eq!(texts(&guest, &id), ["Uno"]);
+}
+
+/// El sobre con que se comparte `id`, con los datos de la sesión cambiados por `change`.
+fn forged_share(owner: &UnlockedVault, guest: &UnlockedVault, change: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+    use escriba_core::protocol::{open, seal};
+    let share = &owner.outbox().unwrap()[0];
+    let mut message = serde_json::to_value(open(guest.identity(), &share.envelope).unwrap().1).unwrap();
+    message["id"] = serde_json::json!(uuid::Uuid::new_v4());
+    change(&mut message["body"]["meeting"]);
+    seal(owner.identity(), guest.identity().public(), &serde_json::from_value(message).unwrap()).unwrap()
+}
+
+#[test]
+fn no_se_acepta_un_certificado_de_origen_alterado() {
+    let owner = new_vault("Origen");
+    let guest = new_vault("Destino");
+    let (contact, _) = pair(&owner, &guest);
+    let id = private_session(&owner, &["Uno", "Dos", "Tres"]);
+    let child = owner.split_meeting(&id, 1).unwrap();
+    owner.share_existing_meeting(&child, &[contact.id]).unwrap();
+    let changes: [fn(&mut serde_json::Value); 4] = [
+        |m| m["division"]["origins"][0]["offset"] = 7.into(),
+        |m| m["division"]["origins"] = serde_json::json!([]),
+        |m| m["division"]["origin_signature"] = "".into(),
+        |m| m["id"] = serde_json::json!(uuid::Uuid::new_v4()),
+    ];
+    for (i, change) in changes.into_iter().enumerate() {
+        let envelope = forged_share(&owner, &guest, change);
+        let result = guest.process_incoming(&envelope);
+        assert!(matches!(result, Err(Error::BadSignature)), "{i}: {result:?}");
+    }
+    assert!(guest.meetings().unwrap().is_empty());
+    guest.process_incoming(&forged_share(&owner, &guest, |_| ())).unwrap();
+}
+
+#[test]
+fn compartir_una_sesion_sin_dividir_no_cambia_el_mensaje() {
+    let owner = new_vault("Origen");
+    let guest = new_vault("Destino");
+    let (contact, _) = pair(&owner, &guest);
+    let id = private_session(&owner, &["Uno", "Dos"]);
+    owner.share_existing_meeting(&id, &[contact.id]).unwrap();
+    let envelope = forged_share(&owner, &guest, |m| {
+        let fields: Vec<_> = m.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(fields, ["created_at", "ended_at", "id", "language", "partial_transcript", "started_at", "status", "title"]);
+    });
+    guest.process_incoming(&envelope).unwrap();
+}

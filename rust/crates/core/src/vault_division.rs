@@ -183,15 +183,18 @@ impl UnlockedVault {
         if source.owner != contact.identity.sign_pk || !source.shared_with.contains(&contact.id) {
             return Err(Error::Forbidden("solo el autor puede dividir esta sesión"));
         }
-        if let Some(cut) = source.division.cuts.get(split.prior_cuts) {
-            return if cut.child == split.child && cut.first == split.first && cut.last == split.last
-            {
+        if split.prior_cuts < source.division.cut_count() {
+            let known = split.prior_cuts.checked_sub(source.division.earlier_cuts)
+                .and_then(|n| source.division.cuts.get(n));
+            return if known.is_some_and(|cut| {
+                cut.child == split.child && cut.first == split.first && cut.last == split.last
+            }) {
                 Ok(())
             } else {
                 Err(Error::Format("Corte incompatible con el historial".into()))
             };
         }
-        if source.division.cuts.len() < split.prior_cuts {
+        if source.division.cut_count() < split.prior_cuts {
             return Err(Error::SplitPending);
         }
         if split.count < 2

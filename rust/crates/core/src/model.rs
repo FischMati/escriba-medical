@@ -82,6 +82,9 @@ pub struct SharedMeeting {
     pub status: MeetingStatus,
     #[serde(default)]
     pub partial_transcript: bool,
+    /// Falta en las sesiones que nunca se dividieron.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub division: Option<crate::division::SharedDivision>,
 }
 
 /// Fragmento transcripto, firmado por el dispositivo que lo transcribió.

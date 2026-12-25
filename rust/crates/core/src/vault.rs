@@ -24,7 +24,7 @@ use zeroize::Zeroizing;
 use crate::{
     Error, Result, codes,
     crypto::{self, KdfParams, SecretKey},
-    division::{LONG_PAUSE_MS, Resume},
+    division::{DivisionState, LONG_PAUSE_MS, Resume},
     identity::{self, Identity},
     invite::{InviteOffer, InviteSecrets},
     model::*,
@@ -1452,6 +1452,8 @@ impl UnlockedVault {
         if self.get::<Meeting>("meeting", &meeting.id.to_string())?.is_some() {
             return Ok(Incoming::MeetingUpdated { meeting_id: meeting.id });
         }
+        let division = meeting.division.map(DivisionState::received).unwrap_or_default();
+        division.verify_origins(&meeting.id, &contact.identity.sign_pk)?;
         self.store_meeting_key(&meeting.id, &SecretKey::from_slice(&meeting_key)?)?;
         self.save_meeting(&Meeting {
             id: meeting.id,
@@ -1465,7 +1467,7 @@ impl UnlockedVault {
             status: meeting.status,
             partial_transcript: meeting.partial_transcript,
             input_gaps: Vec::new(),
-            division: Default::default(),
+            division,
             revision: 0,
         })?;
         Ok(Incoming::MeetingShared { meeting_id: meeting.id })
@@ -1577,6 +1579,7 @@ fn shared_view(m: &Meeting) -> SharedMeeting {
         language: m.language.clone(),
         status: m.status,
         partial_transcript: m.partial_transcript,
+        division: m.division.shared(),
     }
 }
 

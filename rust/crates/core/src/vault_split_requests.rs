@@ -80,7 +80,7 @@ impl UnlockedVault {
             id: Uuid::new_v4(),
             source: *source,
             first,
-            prior_cuts: meeting.division.cuts.len(),
+            prior_cuts: meeting.division.cut_count(),
             left_signature: pair[0].sig.clone(),
             right_signature: pair[1].sig.clone(),
         };

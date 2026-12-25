@@ -64,12 +64,40 @@ pub struct DivisionState {
     pub(crate) pauses: Vec<Resume>,
     pub dismissed: BTreeSet<u32>,
     pub cuts: Vec<Cut>,
+    /// En una sesión recibida, los cortes que ya tenía cuando se compartió. Quien la grabó numera los suyos desde ahí.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub(crate) earlier_cuts: usize,
     pub(crate) origins: Vec<Origin>,
     #[serde(with = "crate::model::b64")]
     pub(crate) origin_signature: Vec<u8>,
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 impl DivisionState {
+    pub(crate) fn cut_count(&self) -> usize {
+        self.earlier_cuts.saturating_add(self.cuts.len())
+    }
+
+    pub(crate) fn shared(&self) -> Option<SharedDivision> {
+        (self.cut_count() > 0 || !self.origins.is_empty()).then(|| SharedDivision {
+            prior_cuts: self.cut_count(),
+            origins: self.origins.clone(),
+            origin_signature: self.origin_signature.clone(),
+        })
+    }
+
+    pub(crate) fn received(shared: SharedDivision) -> Self {
+        DivisionState {
+            earlier_cuts: shared.prior_cuts,
+            origins: shared.origins,
+            origin_signature: shared.origin_signature,
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn record_resume(&mut self, seq: u32, end: Option<i64>, now: i64) {
         // Si una toma intermedia quedó sin texto, sigue siendo el mismo límite.
         self.resumes
@@ -179,6 +207,16 @@ impl DivisionState {
             .find(|r| (r.first..=r.last).contains(&seq))
             .map_or((id, 0), |r| (r.signed_id, r.offset))
     }
+}
+
+/// Lo que necesita quien recibe una sesión que ya se dividió, para comprobar las firmas
+/// de las líneas que vienen de otra y para aplicar los cortes que sigan.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SharedDivision {
+    pub(crate) prior_cuts: usize,
+    pub(crate) origins: Vec<Origin>,
+    #[serde(with = "crate::model::b64")]
+    pub(crate) origin_signature: Vec<u8>,
 }
 
 /// Sobre de tamaño constante. Cada bóveda ya recibe el texto firmado por su
