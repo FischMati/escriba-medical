@@ -553,7 +553,11 @@ impl UnlockedVault {
             return Err(Error::Format("URL de relay inválida".into()));
         }
         let contact = match self.contact_by_sign_pk(&offer.identity.sign_pk)? {
-            Some(c) => c,
+            Some(mut c) => {
+                c.relay_url.clone_from(&offer.relay_url);
+                self.save_contact(&c)?;
+                c
+            }
             None => {
                 let c = Contact {
                     id: Uuid::new_v4(),

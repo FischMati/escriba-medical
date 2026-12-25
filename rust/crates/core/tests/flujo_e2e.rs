@@ -816,3 +816,21 @@ fn cambio_con_invitacion_abierta_llega_al_confirmar_el_vinculo() {
     assert_eq!(b.contact(&to_a.id).unwrap().display_name, "Nuevo A");
     assert_eq!(a.contacts().unwrap()[0].display_name, "Nuevo B");
 }
+
+#[test]
+fn volver_a_vincularse_desde_otro_servidor_actualiza_el_del_contacto() {
+    const MOVED: &str = "https://otro.example";
+    let a = new_vault("Origen");
+    let b = new_vault("Destino");
+    let (_, contact) = pair(&a, &b);
+    b.set_contact_verified(&contact.id, true).unwrap();
+
+    let inv = a.create_invite(MOVED, None).unwrap();
+    let secrets = InviteSecrets::from_code(&inv.display_code).unwrap();
+    let again = b.accept_offer(&secrets, &secrets.open_offer(&inv.sealed_offer).unwrap(), MOVED).unwrap();
+    assert_eq!(b.outbox().unwrap()[0].relay_url, MOVED);
+    let stored = b.contact(&contact.id).unwrap();
+    assert_eq!((again.id, stored.relay_url.as_str(), stored.verified, stored.status), (contact.id, MOVED, true, ContactStatus::Active));
+    deliver(&b, &a);
+    assert_eq!(a.outbox().unwrap()[0].relay_url, MOVED);
+}
