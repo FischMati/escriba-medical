@@ -10,6 +10,7 @@ use escriba_relay::{
     client::{ClientError, RelayClient},
     server::{Relay, serve},
 };
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// Con ESCRIBA_RELAY_TEST_URL se prueban otras implementaciones (p. ej. relay-cf).
 async fn start_relay() -> String {
@@ -154,4 +155,27 @@ async fn buzon_ajeno_no_se_puede_leer() {
     assert_eq!(r.status(), 401);
     // El dueño sí puede
     assert_eq!(c.fetch(&relay, a.identity()).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn un_servidor_no_puede_desviar_los_envios_a_otra_direccion() {
+    let relay = start_relay().await;
+    let c = RelayClient::new();
+    let me = vault("Destino");
+    let mailbox = me.identity().public().mailbox_id();
+    c.fetch(&relay, me.identity()).await.unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let other = format!("http://{}", listener.local_addr().unwrap());
+    let target = format!("{relay}/v1/mailboxes/{mailbox}");
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            assert_ne!(stream.read(&mut [0; 4096]).await.unwrap(), 0);
+            let answer = format!("HTTP/1.1 307 Temporary Redirect\r\nlocation: {target}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        }
+    });
+    let sent = c.send(&other, &mailbox, b"sobre".to_vec()).await;
+    assert!(matches!(sent, Err(ClientError::Status(307))), "{sent:?}");
+    assert!(c.fetch(&relay, me.identity()).await.unwrap().is_empty());
 }

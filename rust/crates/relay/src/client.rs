@@ -39,6 +39,8 @@ impl RelayClient {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
             .user_agent("escriba")
+            // `url` valida la dirección guardada: el servidor no puede mandar el pedido a otra.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("cliente HTTP");
         RelayClient { http }
