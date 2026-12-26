@@ -155,3 +155,32 @@ it('an invitation or a code that arrives late does not reopen the steps the pers
   await click(button('Crear invitación'))
   expect(all('h3', 'Compartí tu código')).toHaveLength(1)
 })
+
+it('Escape asks the owner of the dialog, which stays open while a decision is pending', async () => {
+  const decision = pending<boolean>()
+  escriba.decideProposal = vi.fn(() => decision.promise)
+  root = createElement(EscribaShell, null, null)
+  await settle()
+  void (tree.context.get(MedicalContext) as { choose: () => Promise<ShareChoice> }).choose()
+  await settle()
+  propose({ token: 't', title: 'Control anual', shared: false, kind: 'text', changes: [{ turn: 1, before: 'a', after: 'b' }] })
+  await settle()
+  // over another dialog, the one opened last is the one that Escape is for.
+  // Chromium closes a dialog on the second or third Escape even if its cancel event is prevented: the key itself has to be.
+  const escape = async () => {
+    const key = { key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn() }
+    keys.forEach(on => on(key)); await settle()
+    expect(key.preventDefault).toHaveBeenCalledOnce()
+  }
+  await click(button('Guardar cambios'))
+  await escape()
+  expect(dialog('medical-proposal')).toBeDefined()
+  decision.resolve(false); await settle()
+  expect(dialog('medical-proposal')!.text).toContain('La propuesta ya no está disponible')
+  await escape()
+  expect(dialog('medical-proposal')).toBeUndefined()
+  expect(escriba.decideProposal).toHaveBeenCalledOnce()
+  expect(dialog('medical-start')).toBeDefined()
+  await escape()
+  expect(dialog('medical-start')).toBeUndefined()
+})
