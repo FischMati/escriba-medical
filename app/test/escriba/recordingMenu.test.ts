@@ -46,7 +46,7 @@ it('never uses a previous confirmation for a different meeting or exposes its UR
   const previous = menu.current()!
   menu.request(event.id, undefined, true)
   const request = menu.current()!
-  expect(request).toEqual({ token: expect.any(Number), existing: false })
+  expect(request).toEqual({ token: expect.any(Number), existing: false, eventId: event.id })
   expect(await menu.respond(previous.token, true, actions)).toBeUndefined()
   expect(actions.begin).not.toHaveBeenCalled()
   const moved = { ...event, id: 'moved', aliases: [event.id], url: ' https://example.test/moved ' }

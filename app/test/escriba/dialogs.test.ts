@@ -62,8 +62,8 @@ const click = (host: Host) => { (host.props.onClick as () => void)(); return set
 const dialog = (id: string) => hosts.find(h => h.props['data-testid'] === id)
 const checked = () => hosts.filter(h => h.tag === 'label' && hosts.some(i => i.props.name === 'recipient' && i.props.checked && (h.props.children as { props?: unknown }[])[0]?.props === i.props)).map(h => h.text)
 const pending = <T,>() => { let resolve!: (value: T) => void; return { promise: new Promise<T>(r => { resolve = r }), resolve } }
-const choose = (initial?: string, resume?: string[]) => {
-  const answer = (tree.context.get(MedicalContext) as { choose: (initial?: string, resume?: string[]) => Promise<ShareChoice> }).choose(initial, resume)
+const choose = (about = '', initial?: string, resume?: string[]) => {
+  const answer = (tree.context.get(MedicalContext) as { choose: (about: string, initial?: string, resume?: string[]) => Promise<ShareChoice> }).choose(about, initial, resume)
   return settle().then(() => ({ answer }))
 }
 
@@ -94,7 +94,7 @@ it('a new start request never keeps the contact or the timing chosen for the one
   root = createElement(EscribaShell, null, null)
   await settle()
   // from Contacts, then from the menu bar with the first dialog still open
-  const fromContacts = await choose('lucia')
+  const fromContacts = await choose('', 'lucia')
   expect(checked()[0]).toContain('Lucía')
   const fromMenu = await choose()
   expect(await fromContacts.answer).toBeUndefined()
@@ -102,12 +102,35 @@ it('a new start request never keeps the contact or the timing chosen for the one
   await click(button('Grabar en privado'))
   expect(await fromMenu.answer).toBeNull()
   // resuming a shared session starts at the end, also over another request
-  await choose('lucia')
+  await choose('', 'lucia')
   expect(button('Grabar y compartir en vivo')).toBeDefined()
-  const resumed = await choose(undefined, ['lucia'])
+  const resumed = await choose('s', undefined, ['lucia'])
   await click(button('Reanudar y enviar al terminar'))
   expect(await resumed.answer).toEqual({ recipients: ['lucia'], when: 'end' })
   expect(dialog('medical-start')).toBeUndefined()
+})
+
+it('asking again for the same recording keeps the contact, and asking for another meeting does not', async () => {
+  root = createElement(EscribaShell, null, null)
+  await settle()
+  const pick = async () => {
+    const { props } = hosts.filter(h => h.tag === 'input' && h.props.name === 'recipient')[1]
+    ;(props.onChange as () => void)(); await settle()
+    expect(button('Grabar y compartir en vivo')).toBeDefined()
+  }
+  // the button, then the shortcut with the dialog still open
+  const first = await choose()
+  await pick()
+  const again = await choose()
+  expect(await first.answer).toBeUndefined()
+  await click(button('Grabar y compartir en vivo'))
+  expect(await again.answer).toEqual({ recipients: ['lucia'], when: 'live' })
+  // two meetings of the calendar in the menu bar
+  await choose('control')
+  await pick()
+  await choose('consulta')
+  expect(checked()[0]).toContain('Solo para mí')
+  expect(button('Grabar en privado')).toBeDefined()
 })
 
 it('the voice of a turn cannot change while the previous changes are being saved', async () => {

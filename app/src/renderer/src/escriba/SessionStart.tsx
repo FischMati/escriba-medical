@@ -18,10 +18,10 @@ export function ContactSummary({ contact: c }: { contact: EscribaContact }) {
 
 function useStartWithPrivacy() {
   const medical = useContext(MedicalContext)
-  return async (start: () => Promise<StartResult | undefined>, { initial, prepared, existing }: {
-    initial?: string; prepared?: string; existing?: boolean
+  return async (start: () => Promise<StartResult | undefined>, { about, initial, prepared, existing }: {
+    about?: string | null; initial?: string; prepared?: string; existing?: boolean
   }) => {
-    const choice = medical && !existing ? await medical.choose(initial) : null
+    const choice = medical && !existing ? await medical.choose(about ?? '', initial) : null
     if (choice === undefined) return
     const result = await start()
     if (choice && result && !('error' in result)) {
@@ -48,7 +48,7 @@ export function useSessionStart() {
       const { meetings } = window.yogurt
       if (prepared) return meetings.startPrepared(prepared)
       return existing ? window.escriba.session.startExisting(eventId, folder, existing) : meetings.start(eventId, folder)
-    }, { initial, prepared, existing: !!existing })
+    }, { about: prepared ?? eventId, initial, prepared, existing: !!existing })
 }
 
 /** Listen only after the Medical vault has opened. A new main window can miss the original notification. */
@@ -66,7 +66,7 @@ export function useRecordingFromMenu() {
       const result = await start(() => {
         cancel = undefined
         return menu.confirm(request.token, true)
-      }, { existing: request.existing })
+      }, { about: request.eventId, existing: request.existing })
       if (result && 'error' in result) {
         if (result.error === 'gone') toasts.add({ type: 'warning', title: t('That meeting is no longer on your calendar.') })
         else toasts.add({ type: 'error', title: t("Yogurt couldn't start the notes. Try again in a moment.") })
@@ -105,7 +105,7 @@ export function Recipients({ contacts, selected, select, allowPrivate = true }: 
 
 export const scope = 'También se comparten el título, las voces y el resumen. El audio y Mis notas quedan en tu equipo.'
 
-export type Choice = { id: number; initial?: string; resume?: string[]; resolve: (answer: ShareChoice) => void }
+export type Choice = { about: string; initial?: string; resume?: string[]; resolve: (answer: ShareChoice) => void }
 
 export function ShareTiming({ live, onChange, deferred, disabled, name, started = false }: {
   live: boolean; onChange: (live: boolean) => void; deferred: boolean; disabled: boolean; name: string; started?: boolean

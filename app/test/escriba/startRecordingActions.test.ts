@@ -115,7 +115,7 @@ it('Medical retains the chosen contact and never sends a prepared session under 
   const startPrepared = vi.fn().mockResolvedValue({ id: 'different' })
   Object.assign(window.yogurt.meetings, { startPrepared })
   await useSessionStart()(null, undefined, 'recipient', 'prepared')
-  expect(choose).toHaveBeenCalledExactlyOnceWith('recipient')
+  expect(choose).toHaveBeenCalledExactlyOnceWith('prepared', 'recipient')
   expect(startPrepared).toHaveBeenCalledExactlyOnceWith('prepared')
   expect(live).not.toHaveBeenCalled()
   expect(plan).not.toHaveBeenCalled()

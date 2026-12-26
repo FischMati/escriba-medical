@@ -49,7 +49,7 @@ export type EscribaApi = {
   features: { mcp: boolean; autoExport: boolean; companion: boolean; granola: boolean }
   /** A recording asked for from the menu bar, which the window confirms once it knows who it is shared with. */
   recordingMenu: {
-    request: () => Promise<{ token: number; existing: boolean } | undefined>
+    request: () => Promise<{ token: number; existing: boolean; eventId?: string } | undefined>
     onRequest: (cb: () => void) => () => void
     confirm: (token: number, confirmed: boolean) => Promise<StartResult | undefined>
   }

@@ -8,7 +8,8 @@ export type Panel =
   { kind: 'license' } | { kind: 'antigravity'; id: string } | { kind: 'session'; id: string; voices?: boolean } | { kind: 'division'; id: string; seq?: number }
 export const MedicalContext = createContext<{
   open: (panel: Panel) => void
-  choose: (initial?: string, resume?: string[]) => Promise<ShareChoice>
+  /** `about`: la reunión o la sesión que se va a grabar. Vacío para una nueva. */
+  choose: (about: string, initial?: string, resume?: string[]) => Promise<ShareChoice>
   sync: EscribaSyncStatus | null
   license: EscribaLicenseStatus | null
 } | null>(null)

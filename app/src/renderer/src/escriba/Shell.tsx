@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { EscribaLicenseStatus, EscribaSyncStatus, EscribaVaultStatus } from '../../../escriba/preload'
 import { AgentDialog, ProposalDialog } from './AgentAccess'
 import { SessionDialog } from './SessionDialog'
@@ -14,7 +14,6 @@ export function EscribaShell({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<EscribaVaultStatus | null>(null)
   const [holdRecovery, setHoldRecovery] = useState(false)
   const [choice, setChoice] = useState<Choice | null>(null)
-  const choices = useRef(0)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [syncStatus, setSyncStatus] = useState<EscribaSyncStatus | null>(null)
   const [license, setLicense] = useState<EscribaLicenseStatus | null>(null)
@@ -107,16 +106,16 @@ export function EscribaShell({ children }: { children: ReactNode }) {
     choice?.resolve(answer)
     setChoice(null)
   }
-  const choose = (initial?: string, resume?: string[]) => new Promise<ShareChoice>(resolve => {
+  const choose = (about: string, initial?: string, resume?: string[]) => new Promise<ShareChoice>(resolve => {
     choice?.resolve(undefined)
-    setChoice({ id: ++choices.current, initial, resume, resolve })
+    setChoice({ about, initial, resume, resolve })
   })
   return (
     <MedicalContext.Provider value={{ open: setPanel, choose, sync: syncStatus, license }}>
       {children}
       <ProposalDialog />
-      {/* Cada pedido empieza de cero: el contacto elegido para otro no puede quedar marcado. */}
-      {choice && <StartDialog key={choice.id} choice={choice} finish={finish} />}
+      {/* El contacto elegido para otra reunión no puede quedar marcado. Si se repite el mismo pedido, por ejemplo con el atajo, sigue como estaba. */}
+      {choice && <StartDialog key={JSON.stringify([choice.about, choice.initial])} choice={choice} finish={finish} />}
       {panel?.kind === 'session' && <SessionDialog id={panel.id} voices={panel.voices} close={close} />}
       {panel?.kind === 'antigravity' && <AgentDialog id={panel.id} onClose={close} />}
       {panel?.kind === 'division' && <SessionDivisionModal meetingId={panel.id} initialSeq={panel.seq} onClose={close} />}

@@ -38,7 +38,7 @@ export function useMedicalNote(id: string, m: MeetingView | undefined) {
       if (!medical) return true
       const info = await window.escriba.session.details(id)
       if (!info?.mine || info.live) throw new Error('La sesión no se puede volver a grabar')
-      if (info.contacts.length) choice.current = await medical.choose(undefined, info.contacts)
+      if (info.contacts.length) choice.current = await medical.choose(id, undefined, info.contacts)
       return choice.current !== undefined
     },
     async resume() {

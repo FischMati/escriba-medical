@@ -12,7 +12,7 @@ export function createRecordingMenu() {
       pending = { token: ++serial, eventId, existing, join }
     },
     current() {
-      return pending && { token: pending.token, existing: !!pending.existing }
+      return pending && { token: pending.token, existing: !!pending.existing, eventId: pending.eventId }
     },
     clear() { serial++; pending = undefined },
     async respond(token: unknown, confirmed: unknown, actions: {
