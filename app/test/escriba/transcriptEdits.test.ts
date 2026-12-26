@@ -202,6 +202,24 @@ it('si no se pudo guardar el título que cambió un contacto, espera al próximo
   expect(tick).toHaveBeenCalledTimes(3)
 })
 
+it('un resumen corregido justo antes de salir o de bloquear queda en la bandeja de salida, una sola vez', async () => {
+  const s = await session()
+  await handlers.get('escriba:sync:now')!({}, undefined)
+  const sent = vi.spyOn(s.bridge, 'syncUpdateSharedMeeting').mockReturnValue(true)
+  const tick = vi.spyOn(s.bridge, 'syncTick')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  cleanups.push(() => { vi.useRealTimers(); sent.mockRestore(); tick.mockRestore() })
+  s.store.setNotes(s.id, { enhanced: 'Toma 25 mg.', edited: true })
+  s.ipc.syncMeetingUpdate(s.id, 2000)
+  expect(sent).not.toHaveBeenCalled()
+
+  await s.ipc.drainBeforeClose()
+  expect(sent.mock.calls.map(args => [args[0], args[3], args[4]])).toEqual([[s.id, 'Toma 25 mg.', true]])
+  expect(tick).toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(sent).toHaveBeenCalledTimes(1)
+})
+
 it('la relectura automática no toca una sesión con palabras corregidas', () => {
   expect(readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')).toContain('store.hasCorrections(id)) return null')
 })

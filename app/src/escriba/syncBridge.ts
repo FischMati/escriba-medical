@@ -679,6 +679,8 @@ export function registerEscribaIpc(deps: EscribaIpcDeps) {
     },
     async drainBeforeClose() {
       if (!running()) return
+      // Un resumen recién corregido todavía espera sus dos segundos, y stop() lo descartaría.
+      for (const id of pendingUpdates.keys()) syncMeetingUpdate(id)
       // Do not depend on the network to persist the last line and stop event.
       // A locked or offline profile will resume its encrypted outbox on unlock.
       const { closed } = live.flush()
