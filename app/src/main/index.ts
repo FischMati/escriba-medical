@@ -1163,6 +1163,7 @@ app.whenReady().then(async () => {
   const drainAudio = async () => {
     await Promise.allSettled([rejoined, preparingAudio])
     while (audioWrites.size) await Promise.allSettled(audioWrites.values())
+    await captureStorage.retryClose()
   }
   const removeRecording = (id: string, automatic = false) => deleteRecording(id, {
     store, dirOf: id => join(userDataDir(), 'meetings', id),

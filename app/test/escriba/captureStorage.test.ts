@@ -395,6 +395,32 @@ it('fails closed on an incomplete input without stranding the unaffected track o
   checkBothTones()
 })
 
+it('encrypts before locking or quitting what could not be encrypted at Stop, and keeps the original if it fails again', async () => {
+  let full = true
+  const audio = storage({ bridge: {
+    decryptAudioToFile: bridge.decryptAudioToFile,
+    encryptAudioFile: async (file, target, ext) => {
+      if (full && basename(file) === 'me.wav') throw new Error('disk full')
+      return bridge.encryptAudioFile(file, target, ext)
+    },
+  } })
+  const live = audio.writerDir(dir)
+  parts(live)
+  await expect(audio.close(dir)).rejects.toThrow('disk full')
+  await audio.retryClose()
+  expect(readFileSync(join(live, 'me.wav')).equals(first[0])).toBe(true)
+  full = false
+  await audio.retryClose()
+  expect(existsSync(live)).toBe(false)
+  tracks.forEach((track, i) => expect(plain(join(dir, track + '.wav.enc')).equals(first[i])).toBe(true))
+  audio.assertComplete(dir)
+  // resumed: these files belong to a recorder that is still writing
+  await audio.prepareAppend(dir)
+  parts(audio.writerDir(dir), 1)
+  await audio.retryClose()
+  expect(readdirSync(live).sort()).toEqual(['me.1.wav', 'part.1.json', 'them.1.wav'])
+})
+
 it.each(['at Stop', 'at the next launch'])('a continued recording that ended before any sound leaves the session as it was (%s)', async when => {
   parts(dir)
   await storage().close(dir)

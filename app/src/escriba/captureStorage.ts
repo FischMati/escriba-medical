@@ -82,6 +82,7 @@ export function createCaptureStorage(o: StorageOptions) {
   const prepare = o.prepare ?? prepareAppend
   const bridge = () => o.bridge ?? loadEscribaBridge()
   const failed = new Set<string>()
+  const unsealed = new Set<string>()
   const prefix = joinPrefix(root)
 
   function writerDir(dir: string) {
@@ -276,6 +277,7 @@ export function createCaptureStorage(o: StorageOptions) {
 
   async function close(dir: string, micFinished?: Promise<void>) {
     if (!o.encrypted) return
+    unsealed.add(dir)
     let failure: unknown
     try { await sealInputs(dir) } catch (e) { failure = e }
     // Live ASR closes its optional echo-free mic after the recorder. An appended fragment
@@ -303,6 +305,16 @@ export function createCaptureStorage(o: StorageOptions) {
       if (!names(live(dir)).length) rmdirSync(live(dir))
     }
     if (failure) throw failure
+    unsealed.delete(dir)
+  }
+
+  /** Before locking or quitting, encrypt what could not be encrypted at Stop, for example with a full disk.
+   * If it fails again, the original stays until the next launch. */
+  async function retryClose() {
+    for (const dir of [...unsealed]) {
+      try { if (directory(dir)) await close(dir) }
+      catch (e) { console.error('audio-encrypt retry failed', basename(dir), e) }
+    }
   }
 
   // Only an explicit retry or a new launch may finish an interrupted publication.
@@ -344,5 +356,5 @@ export function createCaptureStorage(o: StorageOptions) {
     })
   }
 
-  return { start, writerDir, join: joinRecording, close, prepareAppend: append, assertComplete, recover }
+  return { start, writerDir, join: joinRecording, close, retryClose, prepareAppend: append, assertComplete, recover }
 }
