@@ -145,7 +145,7 @@ it.each([
   details.mockResolvedValue({ mine: true, contacts: ['ana'] }); medical.choose.mockResolvedValue(choice)
   await draw()
   menu().onResume!(); await draw()
-  expect(medical.choose).toHaveBeenCalledExactlyOnceWith(undefined, ['ana'])
+  expect(medical.choose).toHaveBeenCalledExactlyOnceWith(meeting.id, undefined, ['ana'])
   expect(resume).toHaveBeenCalledTimes(resumed)
   expect(live).toHaveBeenCalledTimes(sent)
   if (sent) expect(live).toHaveBeenCalledWith(meeting.id, ['ana'])
