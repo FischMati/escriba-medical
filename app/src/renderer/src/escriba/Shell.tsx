@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { EscribaLicenseStatus, EscribaSyncStatus, EscribaVaultStatus } from '../../../escriba/preload'
 import { AgentDialog, ProposalDialog } from './AgentAccess'
 import { SessionDialog } from './SessionDialog'
@@ -14,6 +14,7 @@ export function EscribaShell({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<EscribaVaultStatus | null>(null)
   const [holdRecovery, setHoldRecovery] = useState(false)
   const [choice, setChoice] = useState<Choice | null>(null)
+  const choices = useRef(0)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [syncStatus, setSyncStatus] = useState<EscribaSyncStatus | null>(null)
   const [license, setLicense] = useState<EscribaLicenseStatus | null>(null)
@@ -108,13 +109,14 @@ export function EscribaShell({ children }: { children: ReactNode }) {
   }
   const choose = (initial?: string, resume?: string[]) => new Promise<ShareChoice>(resolve => {
     choice?.resolve(undefined)
-    setChoice({ initial, resume, resolve })
+    setChoice({ id: ++choices.current, initial, resume, resolve })
   })
   return (
     <MedicalContext.Provider value={{ open: setPanel, choose, sync: syncStatus, license }}>
       {children}
       <ProposalDialog />
-      {choice && <StartDialog choice={choice} finish={finish} />}
+      {/* Cada pedido empieza de cero: el contacto elegido para otro no puede quedar marcado. */}
+      {choice && <StartDialog key={choice.id} choice={choice} finish={finish} />}
       {panel?.kind === 'session' && <SessionDialog id={panel.id} voices={panel.voices} close={close} />}
       {panel?.kind === 'antigravity' && <AgentDialog id={panel.id} onClose={close} />}
       {panel?.kind === 'division' && <SessionDivisionModal meetingId={panel.id} initialSeq={panel.seq} onClose={close} />}

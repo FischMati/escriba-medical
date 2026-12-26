@@ -105,7 +105,7 @@ export function Recipients({ contacts, selected, select, allowPrivate = true }: 
 
 export const scope = 'También se comparten el título, las voces y el resumen. El audio y Mis notas quedan en tu equipo.'
 
-export type Choice = { initial?: string; resume?: string[]; resolve: (answer: ShareChoice) => void }
+export type Choice = { id: number; initial?: string; resume?: string[]; resolve: (answer: ShareChoice) => void }
 
 export function ShareTiming({ live, onChange, deferred, disabled, name, started = false }: {
   live: boolean; onChange: (live: boolean) => void; deferred: boolean; disabled: boolean; name: string; started?: boolean
