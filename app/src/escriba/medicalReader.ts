@@ -28,8 +28,8 @@ export function createTranscriber(options: Parameters<typeof original>[0]): Tran
   /** the languages of this meeting besides the one picked, on either track (spokenLanguages.ts) */
   let spoken: Spoken = {}
 
-  /** what an answer says of its chunk, and of the languages of the meeting */
-  function learn(chunk: Current, heard: Heard): void {
+  /** what an answer says of its chunk, and of the languages of the meeting. `sent`: what was known of them when it was asked */
+  function learn(chunk: Current, heard: Heard, sent: Spoken): void {
     if (!heard.spoken) {
       chunk.detected = heard.detected_language ?? heard.language
       return
@@ -37,9 +37,14 @@ export function createTranscriber(options: Parameters<typeof original>[0]): Tran
     if (chunk.partial) return
     const { tokens = [], languages = [] } = heard
     chunk.own = { segments: parakeetSegments(tokens), languages }
-    // The other track may have learned a language meanwhile.
-    for (const language of knownLanguages(spoken)) heard.spoken[language] = spoken[language]
-    spoken = heard.spoken
+    // El otro lado pudo contestar mientras tanto: a lo que hay ahora se le aplica lo que cambió esta respuesta, que es
+    // sumar lo que oyó u olvidar a medias. Un idioma ya conocido queda como está.
+    const known = knownLanguages(spoken), learned = { ...spoken }
+    for (const [language, seconds] of Object.entries(heard.spoken)) {
+      const before = sent[language] ?? 0, now = spoken[language] ?? 0
+      if (!known.includes(language)) learned[language] = seconds < before ? now * (seconds / before) : seconds + (now - before)
+    }
+    spoken = learned
   }
 
   /** What Whisper makes of a chunk Qwen doubted. Nothing if it can't read it, or loses its way. */
@@ -90,12 +95,13 @@ export function createTranscriber(options: Parameters<typeof original>[0]): Tran
       if (own && own.languages.length !== 1) return Response.json(own)
       const languages = own?.languages ?? knownLanguages(toWhisper ? spoken : {}, picked)
       body.set('language', languages.length === 1 ? languages[0] : 'auto')
-      body.set('spoken', JSON.stringify(spoken))
+      const sent = spoken
+      body.set('spoken', JSON.stringify(sent))
       if (chunk.partial) body.set('partial', 'true')
       const asked = send(url, { ...init, redirect: 'error' })
       if (own) return await secondReading(chunk, String(url), asked) ?? Response.json(own)
       const res = await asked
-      if (res.ok) learn(chunk, await res.clone().json())
+      if (res.ok) learn(chunk, await res.clone().json(), sent)
       return res
     },
   })
