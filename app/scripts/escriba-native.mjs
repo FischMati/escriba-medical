@@ -56,12 +56,13 @@ function run(cmd, args, opts = {}) {
   }
 }
 
-function newest(dir) {
+function newest(path) {
+  const stat = statSync(path)
+  if (!stat.isDirectory()) return stat.mtimeMs
   let t = 0
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    if (e.name === 'target' || e.name === 'smoke' || e.name.startsWith('.git')) continue
-    const p = join(dir, e.name)
-    t = Math.max(t, e.isDirectory() ? newest(p) : statSync(p).mtimeMs)
+  for (const name of readdirSync(path)) {
+    if (name === 'target' || name === 'smoke' || name.startsWith('.git')) continue
+    t = Math.max(t, newest(join(path, name)))
   }
   return t
 }
@@ -133,8 +134,11 @@ if (mac) {
   console.log(`skipping platform capture helpers on ${process.platform}`)
 }
 
+// Las versiones de las dependencias y el perfil de compilación valen para los dos programas.
+const workspace = ['Cargo.toml', 'Cargo.lock'].map((f) => join(rustDir, f))
+
 // 2. Addon napi-rs de Escriba (`escriba-bridge.node`).
-cargo('escriba-bridge.node', [join(rustDir, 'crates')], ['-p', 'escriba-bridge'], {
+cargo('escriba-bridge.node', [join(rustDir, 'crates'), ...workspace], ['-p', 'escriba-bridge'], {
   artifact: mac ? 'libescriba_bridge.dylib' : win ? 'escriba_bridge.dll' : 'libescriba_bridge.so',
   force: !!process.env.ESCRIBA_LICENSE_PUBKEY || !!process.env.ESCRIBA_DEFAULT_RELAY,
 })
@@ -143,7 +147,7 @@ cargo('escriba-bridge.node', [join(rustDir, 'crates')], ['-p', 'escriba-bridge']
 if (process.env.ESCRIBA_NO_WORKER === '1') {
   console.log('escriba-llm-worker left out (ESCRIBA_NO_WORKER=1)')
 } else {
-  const sources = ['llm-worker', 'ipc', 'core'].map((d) => join(rustDir, 'crates', d))
+  const sources = [...['llm-worker', 'ipc', 'core'].map((d) => join(rustDir, 'crates', d)), ...workspace]
   const gpu = win && process.env.VULKAN_SDK ? ['--features', 'vulkan'] : []
   cargo(exe('escriba-llm-worker'), sources, ['-p', 'escriba-llm-worker', ...gpu])
   run(process.execPath, [join(here, 'qwen-vad.mjs'), ...(mac || win ? ['--with-server'] : [])])
