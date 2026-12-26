@@ -309,13 +309,15 @@ export function createCaptureStorage(o: StorageOptions) {
   }
 
   /** Before locking or quitting, encrypt what could not be encrypted at Stop, for example with a full disk.
-   * If it fails again, the original stays until the next launch. */
-  async function retryClose() {
+   * If it fails again, the original stays until the next launch.
+   * Quitting and locking can overlap. They share one retry: two would write the same temporary file. */
+  let retrying: Promise<void> | undefined
+  const retryClose = () => retrying ??= (async () => {
     for (const dir of [...unsealed]) {
       try { if (directory(dir)) await close(dir) }
       catch (e) { console.error('audio-encrypt retry failed', basename(dir), e) }
     }
-  }
+  })().finally(() => { retrying = undefined })
 
   // Only an explicit retry or a new launch may finish an interrupted publication.
   // The stop hook runs even after a failed join and must not enable automatic deletion.
