@@ -1574,7 +1574,7 @@ app.whenReady().then(async () => {
   const saveEdit = (id: unknown, side: unknown, md: unknown, revision: unknown): NoteSaveResult => {
     if (!isId(id) || typeof md !== 'string' || !Number.isSafeInteger(revision) || Number(revision) < 1 || (side !== 'mine' && side !== 'enhanced')) return { revision: Number(revision) || 0, status: 'failed', retained: false }
     const res = side === 'mine' ? notes.setMine(id, md, Number(revision)) : notes.setEnhanced(id, md, Number(revision))
-    if (side === 'enhanced' && res.status === 'saved') liveSync?.syncMeetingUpdate(id, 2000)
+    if (side === 'enhanced' && res.status === 'saved') liveSync?.syncMeetingUpdate(id, lockingVault ? 0 : 2000)
     return res
   }
   ipcMain.handle('notes:set-mine', (_e, id: unknown, md: unknown, revision: unknown) => saveEdit(id, 'mine', md, revision))
@@ -1993,6 +1993,9 @@ app.whenReady().then(async () => {
     const savedDrained = savedTranscriptions.shutdown()
     closeMedicalMcp()
     serveAudio = undefined
+    // Lo último que se escribió en la nota, como al salir. Si la ventana no contesta, bloquea igual.
+    await Promise.race([flushRenderer(), new Promise(r => setTimeout(r, 1500))])
+    notes.retryDrafts()
     const rec = activeMeeting()
     if (rec) stopMeeting(rec.id, 'quit')
     await Promise.all([savedDrained, settleRecording().then(() => settleTranscription())])

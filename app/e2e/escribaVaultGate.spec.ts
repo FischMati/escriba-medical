@@ -270,3 +270,51 @@ test('Vault Gate bloquea arranque antes de abrir SQLCipher, cifra yogurt.db y pe
     rmSync(legacyDir, { recursive: true, force: true })
   }
 })
+
+test('bloquear guarda lo que se escribió en el último segundo y lo prepara para quien comparte la sesión', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'escriba-gate-e2e-'))
+  const legacyDir = mkdtempSync(join(tmpdir(), 'escriba-legacy-empty-'))
+  let app = await open(userData, legacyDir)
+  try {
+    let page = await app.firstWindow()
+    await createVault(page)
+    await confirmCode(page)
+    await expect(page.getByTestId('home')).toBeVisible({ timeout: 15_000 })
+    const id = await app.evaluate(() =>
+      (globalThis as unknown as { __fake__: { bigMeeting(n: number, fixture: 'untitled'): string } }).__fake__.bigMeeting(4, 'untitled'))
+    // Lo que recibe la bóveda para mandarle a un contacto.
+    const sent = await app.evaluateHandle((_electron, file) => {
+      const bridge = process.getBuiltinModule('node:module').createRequire(file)(file)
+      const summaries: unknown[] = [], update = bridge.syncUpdateSharedMeeting
+      bridge.syncUpdateSharedMeeting = (...args: unknown[]) => { summaries.push(args[3]); return update(...args) }
+      return summaries
+    }, join(import.meta.dirname, '../resources/bin/escriba-bridge.node'))
+    const typeAndLock = async (tab: string, editor: string, text: string) => {
+      await page.evaluate(id => window.yogurt.nav.go('/note/' + id), id)
+      await page.getByTestId(tab).click()
+      await page.getByRole('textbox', { name: editor }).fill(text)
+      // Si algo quedó sin guardar, salir lo preguntaría y la prueba no terminaría.
+      await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false }) })
+      // Con el foco en el editor, como al bloquear la pantalla.
+      expect(await page.evaluate(() => window.escriba.vault.lock())).toBe(true)
+    }
+    const reopen = async () => {
+      await app.close()
+      app = await open(userData, legacyDir)
+      page = await app.firstWindow()
+      await page.getByTestId('escriba-unlock-pass').fill('frase-clinica-segura-2026')
+      await page.getByTestId('escriba-unlock-submit').click()
+      await expect(page.getByTestId('home')).toBeVisible({ timeout: 15_000 })
+      return page.evaluate(id => window.yogurt.notes.get(id), id)
+    }
+    await typeAndLock('note-summary-tab', 'Resumen', 'Resumen corregido al final')
+    expect(await sent.jsonValue()).toContain('Resumen corregido al final')
+    expect((await reopen()).enhanced).toBe('Resumen corregido al final')
+    await typeAndLock('note-notes-tab', 'Mis notas', 'Apunte del último segundo')
+    expect((await reopen()).mine).toBe('Apunte del último segundo')
+  } finally {
+    await app.close()
+    rmSync(userData, { recursive: true, force: true })
+    rmSync(legacyDir, { recursive: true, force: true })
+  }
+})
