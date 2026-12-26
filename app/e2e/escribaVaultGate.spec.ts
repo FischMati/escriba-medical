@@ -1,5 +1,5 @@
 import { _electron as electron, expect, test, type Page } from '@playwright/test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -63,6 +63,46 @@ test('una creación cortada se empieza de nuevo y el código se vuelve a ver al 
     await page.reload()
     await expect(home).toBeVisible({ timeout: 15_000 })
     await expect(code).toHaveCount(0)
+  } finally {
+    await app.close()
+    rmSync(userData, { recursive: true, force: true })
+    rmSync(legacyDir, { recursive: true, force: true })
+  }
+})
+
+test('si al cambiar la contraseña no se pudo borrar el acceso guardado, Cuenta lo sigue mostrando para poder quitarlo', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'escriba-gate-e2e-'))
+  const legacyDir = mkdtempSync(join(tmpdir(), 'escriba-legacy-empty-'))
+  const access = join(userData, 'medical-access.v1')
+  const app = await open(userData, legacyDir)
+  try {
+    const page = await app.firstWindow()
+    await createVault(page)
+    await confirmCode(page)
+    await expect(page.getByTestId('home')).toBeVisible({ timeout: 15_000 })
+    // El aviso real detiene la app hasta que alguien lo cierra.
+    await app.evaluate(({ dialog }) => { dialog.showErrorBox = title => { (globalThis as { avisos?: string[] }).avisos = [title] } })
+    // Una carpeta en lugar del archivo: figura como guardado y no se puede borrar.
+    mkdirSync(access)
+    await page.getByTestId('escriba-toolbar').getByRole('button', { name: 'Cuenta' }).click()
+    const remembered = page.getByTestId('account-remember-access')
+    await expect(remembered).toBeChecked()
+    const change = async (from: string, to: string) => {
+      await page.getByLabel('Contraseña actual').fill(from)
+      await page.getByLabel('Nueva contraseña').fill(to)
+      await page.getByRole('button', { name: 'Cambiar contraseña' }).click()
+      await expect(page.getByLabel('Contraseña actual')).toHaveValue('')
+      await expect(page.getByText('Cambiaste la contraseña de tu bóveda.')).toBeVisible()
+    }
+    await change('frase-clinica-segura-2026', 'otra-frase-segura-2026')
+    expect(await app.evaluate(() => (globalThis as { avisos?: string[] }).avisos)).toEqual(['No se borró el acceso guardado'])
+    await expect(remembered).toBeChecked()
+
+    rmSync(access, { recursive: true })
+    writeFileSync(access, 'inventado')
+    await change('otra-frase-segura-2026', 'tercera-frase-segura-2026')
+    await expect(remembered).toHaveCount(0)
+    expect(existsSync(access)).toBe(false)
   } finally {
     await app.close()
     rmSync(userData, { recursive: true, force: true })

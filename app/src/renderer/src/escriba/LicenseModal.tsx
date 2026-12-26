@@ -65,9 +65,10 @@ export function LicenseAndVaultModal({
   const [newPass, setNewPass] = useState('')
   const { busy, error, setError, notice, setNotice, run } = useAction()
 
+  const readAccess = () => window.escriba.vault.access().then(x => setSavedAccess(x.saved)).catch(() => {})
   useEffect(() => {
     void window.escriba.license.status().then(onLicenseChange)
-    void window.escriba.vault.access().then(x => setSavedAccess(x.saved)).catch(() => {})
+    void readAccess()
   }, [onLicenseChange])
 
   function activateLicense(e: React.FormEvent) {
@@ -83,7 +84,8 @@ export function LicenseAndVaultModal({
     e.preventDefault()
     void run(async () => {
       await window.escriba.vault.changePassphrase(curPass, newPass)
-      setSavedAccess(false)
+      // Puede seguir guardado: si no se pudo borrar, la casilla tiene que quedar para quitarlo.
+      await readAccess()
       setCurPass('')
       setNewPass('')
       setNotice('Cambiaste la contraseña de tu bóveda.')
