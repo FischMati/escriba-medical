@@ -260,10 +260,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps) {
     for (const { kind, meetingId, previous } of events) {
       if (!meetingId) continue
       affectedIds.add(meetingId)
-      if (previous !== undefined && !ownerTitles.has(meetingId)) {
-        ownerTitles.set(meetingId, previous)
-        queued = true
-      }
+      if (previous !== undefined && !ownerTitles.has(meetingId)) ownerTitles.set(meetingId, previous)
       if (kind === 'meetingUpdated') ownSplitIds.add(meetingId)
     }
     if (!affectedIds.size) return
@@ -313,7 +310,8 @@ export function registerEscribaIpc(deps: EscribaIpcDeps) {
         const events = retryProjection
         retryProjection = []
         deps.broadcast('escriba:sync:changed', events)
-        if (events.some(ev => ev.kind === 'paired' || ev.kind === 'meetingUpdated')) queued = true
+        // Recién acá: si no se pudo guardar, el reintento espera su turno en vez de empezar otro ciclo enseguida.
+        if (events.some(ev => ev.kind === 'paired' || ev.kind === 'meetingUpdated' || ev.previous !== undefined)) queued = true
       }
     } catch (err) {
       if (!running()) return

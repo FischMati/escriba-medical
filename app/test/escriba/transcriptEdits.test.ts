@@ -173,6 +173,35 @@ it('«Preguntar» lee la corrección aunque tenga la misma cantidad de letras', 
   expect(await asked()).toContain('75 mg')
 })
 
+it('si no se pudo guardar el título que cambió un contacto, espera al próximo intento y recién ahí le confirma', async () => {
+  const s = await session()
+  await s.call('review')
+  s.store.updateMeeting(s.id, { title: 'Antes' })
+  const sync = () => handlers.get('escriba:sync:now')!({}, undefined)
+  await sync()
+  const status = { online: true, disabled: true, pending: 0, error: null, at: 0 }
+  const tick = vi.spyOn(s.bridge, 'syncTick').mockImplementation(async () => ({ status: { ...status }, events: [] }))
+    .mockResolvedValueOnce({ status: { ...status }, events: [{ kind: 'titleUpdated', meetingId: s.id, previous: 'Antes' }] })
+  let failures = 20
+  const update = s.store.updateMeeting.bind(s.store)
+  const save = vi.spyOn(s.store, 'updateMeeting').mockImplementation((...args) => {
+    if (failures-- > 0) throw new Error('sin espacio')
+    return update(...args)
+  })
+  cleanups.push(() => { tick.mockRestore(); save.mockRestore() })
+
+  const failed = await sync()
+  expect(tick).toHaveBeenCalledTimes(1)
+  expect(failed).toMatchObject({ error: 'sin espacio' })
+  expect(s.store.meeting(s.id)?.title).toBe('Antes')
+
+  failures = 0
+  expect(await sync()).toMatchObject({ error: null })
+  expect(s.store.meeting(s.id)?.title).toBe('Consulta')
+  // uno que lo guarda y otro, enseguida, que manda la confirmación
+  expect(tick).toHaveBeenCalledTimes(3)
+})
+
 it('la relectura automática no toca una sesión con palabras corregidas', () => {
   expect(readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')).toContain('store.hasCorrections(id)) return null')
 })
