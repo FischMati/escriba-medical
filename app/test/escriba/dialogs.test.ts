@@ -130,3 +130,28 @@ it('the voice of a turn cannot change while the previous changes are being saved
   saving.resolve(); await settle()
   expect(fields().some(f => f.props.disabled)).toBe(false)
 })
+
+it('an invitation or a code that arrives late does not reopen the steps the person left', async () => {
+  const invite = pending<{ code: string }>(), joined = pending<typeof contact>()
+  Object.assign(escriba.contacts, { inviteCreate: () => invite.promise, inviteJoin: () => joined.promise })
+  root = createElement(ContactsPage)
+  await settle()
+  await click(button('Agregar contacto'))
+  await click(button('Crear invitación'))
+  await click(button('Cancelar'))
+  escriba.contacts.invitesList = async () => [{ inviteId: 'i', label: 'Consultorio' }]
+  invite.resolve({ code: 'ABCDE' }); await settle()
+  expect(all('h3', 'Compartí tu código')).toHaveLength(0)
+  expect(all('span', 'Consultorio')).toHaveLength(1)
+  await click(button('Agregar contacto'))
+  await click(button('Tengo un código'))
+  ;(hosts.find(h => h.tag === 'form')!.props.onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() })
+  await settle()
+  await click(button('Volver'))
+  joined.resolve(contact); await settle()
+  expect(all('h3', 'Contacto agregado')).toHaveLength(0)
+  expect(all('h3', 'Vincular un contacto')).toHaveLength(1)
+  // whoever waits still sees the result
+  await click(button('Crear invitación'))
+  expect(all('h3', 'Compartí tu código')).toHaveLength(1)
+})

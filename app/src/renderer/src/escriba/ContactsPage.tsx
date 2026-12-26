@@ -79,7 +79,8 @@ export function ContactsPage() {
                   <SmallButton kind="primary" disabled={busy} onClick={() => void run(async () => {
                     const res = await window.escriba.contacts.inviteCreate(label.trim() || null)
                     setCopied(false)
-                    setFlow({ step: 'code', code: res.code })
+                    // Quien canceló mientras esperaba la encuentra en Invitaciones pendientes.
+                    setFlow(now => now?.step === 'choice' ? { step: 'code', code: res.code } : now)
                   })}>
                     {busy ? 'Creando…' : 'Crear invitación'}
                   </SmallButton>
@@ -111,7 +112,7 @@ export function ContactsPage() {
                 e.preventDefault()
                 void run(async () => {
                   const contact = await window.escriba.contacts.inviteJoin(joinCode.trim())
-                  setFlow({ step: 'requested', contact })
+                  setFlow(now => now?.step === 'join' ? { step: 'requested', contact } : now)
                 })
               }}
             >
