@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path'
 import { AUDIO_SCHEME, createAudioHandler, parseRange, trackFile, type AudioExt } from '../main/audio'
 import { CLEAN_MIC } from '../main/asr/cleanMic'
 import { loadEscribaBridge } from './bridge'
+import { joinPrefix } from './captureStorage'
 
 const TYPES: Record<string, string> = {
   m4a: 'audio/mp4',
@@ -66,7 +67,8 @@ export function encryptedPlaybackFile(dir: string, track: string, exts: readonly
 
 /**
  * Envuelve un lector AsyncIterable<Float32Array> para pistas `.enc`: descifra a un archivo 0600
- * efímero al iniciar la iteración y lo elimina automáticamente al terminar o abortar.
+ * efímero al iniciar la iteración y lo elimina automáticamente al terminar o abortar. Si la app se cierra de golpe,
+ * lo borra `discardAbandonedJoins` al volver a abrir: por eso la carpeta lleva el prefijo de las uniones.
  */
 export function decryptedTrackIterable(
   file: string,
@@ -75,7 +77,7 @@ export function decryptedTrackIterable(
   if (!isEncrypted(file)) return openPlain(file)
   return {
     async *[Symbol.asyncIterator]() {
-      const dir = mkdtempSync(join(tmpdir(), 'escriba-audio-stream-'))
+      const dir = mkdtempSync(join(tmpdir(), joinPrefix(dirname(dirname(file)))))
       try {
         const dest = join(dir, basename(file, '.enc'))
         await loadEscribaBridge().decryptAudioToFile(file, dest)

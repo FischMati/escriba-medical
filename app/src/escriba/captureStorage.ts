@@ -55,14 +55,17 @@ function archive(dir: string, name: string) {
   return join(privateDir(join(dir, 'original')), randomUUID() + '-' + name)
 }
 
-const joinPrefix = (root: string) => 'escriba-join-' + createHash('sha256').update(resolve(root)).digest('hex').slice(0, 24) + '-'
+export const joinPrefix = (root: string) => 'escriba-join-' + createHash('sha256').update(resolve(root)).digest('hex').slice(0, 24) + '-'
+
+/** Hasta la 0.2.18, la copia para leer una grabación guardada no decía de qué perfil era. */
+const oldReadingPrefix = 'escriba-audio-stream-'
 
 /** Run as the single app instance, before asking to unlock. No key is needed to discard copies. */
 export function discardAbandonedJoins(root: string) {
-  const prefix = joinPrefix(root)
+  const prefixes = [joinPrefix(root), oldReadingPrefix]
   try {
     for (const entry of readdirSync(tmpdir(), { withFileTypes: true })) {
-      if (!entry.isDirectory() || !entry.name.startsWith(prefix) || !/^[a-z0-9]{6}$/i.test(entry.name.slice(prefix.length))) continue
+      if (!entry.isDirectory() || !prefixes.some(prefix => entry.name.startsWith(prefix) && /^[a-z0-9]{6}$/i.test(entry.name.slice(prefix.length)))) continue
       try { rmSync(join(tmpdir(), entry.name), { recursive: true, force: true }) }
       catch (e) { console.error('Could not clear temporary join', e) }
     }

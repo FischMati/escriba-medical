@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { createCaptureStorage, discardAbandonedJoins } from '../../src/escriba/captureStorage'
 import { loadEscribaBridge } from '../../src/escriba/bridge'
 import { openVaultDatabase } from '../../src/escriba/encryptedDb'
-import { createEncryptedAudioHandler } from '../../src/escriba/encryptedAudio'
+import { createEncryptedAudioHandler, decryptedTrackIterable } from '../../src/escriba/encryptedAudio'
 import { exportBackup } from '../../src/main/backup'
 import { Capture, hookCapture, joinParts, recordingFinished, type CaptureOpts } from '../../src/main/capture'
 import { deleteRecording } from '../../src/main/deleteRecording'
@@ -33,6 +33,10 @@ beforeEach(async () => {
   vi.stubEnv('ESCRIBA_FAST_KDF_FOR_TESTS', '1')
   vi.stubEnv('YOGURT_FAKE', '1')
   data = mkdtempSync(join(tmpdir(), 'escriba-storage-'))
+  // La limpieza de copias temporales borra carpetas: nunca sobre la carpeta temporal real de quien corre las pruebas.
+  const temp = join(data, 'temp')
+  mkdirSync(temp)
+  for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, temp)
   await bridge.vaultCreate(data, 'Prueba', randomUUID())
   store = openStore(join(data, 'test.db'), file => openVaultDatabase(file))
   id = store.createMeeting({ title: 'Tonos', startedAt: 1, endedAt: 2001, state: 'done', app: null, eventId: null, attendees: [] }).id
@@ -255,6 +259,47 @@ it('cleans abandoned decrypted copies only for the profile being reopened', asyn
   } finally {
     for (const temp of abandoned) rmSync(temp, { recursive: true, force: true })
   }
+})
+
+it('al abrir borra la copia descifrada que dejó una lectura cortada, solo la de este perfil', async () => {
+  const other = join(data, 'other', 'meetings', id)
+  mkdirSync(other, { recursive: true })
+  const left: string[] = []
+  for (const folder of [dir, other]) {
+    const wav = join(data, 'me.wav')
+    writeFileSync(wav, first[0])
+    await bridge.encryptAudioFile(wav, join(folder, 'me.wav.enc'), 'wav')
+    const read = decryptedTrackIterable(join(folder, 'me.wav.enc'), async function* (copy) {
+      left.push(dirname(copy))
+      yield new Float32Array(1)
+    })
+    for await (const _ of read) break
+  }
+  for (const copy of left) {
+    expect(dirname(copy)).toBe(join(data, 'temp'))
+    expect(existsSync(copy)).toBe(false)
+    // Como si la app se hubiera cerrado de golpe en medio de la lectura.
+    mkdirSync(copy)
+    writeFileSync(join(copy, 'me.wav'), first[0])
+  }
+  discardAbandonedJoins(root)
+  expect(left.map(copy => existsSync(copy))).toEqual([false, true])
+})
+
+it('borra las copias que dejaron las versiones anteriores, y nada que solo se les parezca', () => {
+  const temp = join(data, 'temp'), outside = join(data, 'outside')
+  const old = 'escriba-audio-stream-aB3xY9', link = 'escriba-audio-stream-Zz9Yy8', file = 'escriba-audio-stream-aaaaaa'
+  const similar = ['escriba-audio-stream-', 'escriba-audio-stream-notas', 'escriba-audio-stream-aB3xY9-2', 'mi-escriba-audio-stream-aB3xY9', 'escriba-audio-aB3xY9']
+  for (const folder of [outside, ...[old, ...similar].map(name => join(temp, name))]) {
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'me.wav'), first[0])
+  }
+  symlinkSync(outside, join(temp, link), 'junction')
+  symlinkSync(outside, join(temp, old, 'afuera'), 'junction')
+  writeFileSync(join(temp, file), '')
+  discardAbandonedJoins(root)
+  expect(readdirSync(temp).sort()).toEqual([link, file, ...similar].sort())
+  expect(readdirSync(outside)).toEqual(['me.wav'])
 })
 
 it('refuses a raw hard link disguised as a final encrypted track and keeps the previous ZIP', async () => {
