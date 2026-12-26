@@ -22,11 +22,11 @@ it.skipIf(process.platform === 'win32')('builds the bridge and the worker again 
   const script = join(root, 'app/scripts/escriba-native.mjs')
   copyFileSync(join(import.meta.dirname, '../../scripts/escriba-native.mjs'), script)
   const { ESCRIBA_NO_WORKER: _worker, ESCRIBA_LICENSE_PUBKEY: _key, ESCRIBA_DEFAULT_RELAY: _relay, ...env } = process.env
+  const both = ['escriba-bridge.node', 'escriba-llm-worker']
   const build = () => {
     const out = execFileSync(process.execPath, [script], { encoding: 'utf8', env: { ...env, HOME: root, PATH: `${join(root, 'bin')}:/usr/bin:/bin` } })
-    return ['escriba-bridge.node', 'escriba-llm-worker'].filter(name => !out.includes(name + ' is up to date'))
+    return both.filter(name => !out.includes(name + ' is up to date'))
   }
-  const both = ['escriba-bridge.node', 'escriba-llm-worker']
   const old = new Date(Date.now() - 60_000), later = new Date(Date.now() + 60_000)
   for (const source of sources) utimesSync(source, old, old)
   expect(build()).toEqual(both)

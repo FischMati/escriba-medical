@@ -363,23 +363,15 @@ fn corregir_lo_ultimo_de_la_primera_persona_en_una_sesion_compartida_retira_la_s
     }
 }
 
-/// Entrega a `to` lo que `from` tiene para esa persona y devuelve los errores.
-fn deliver_to(from: &UnlockedVault, to: &UnlockedVault) -> Vec<Error> {
-    let mailbox = to.identity().public().mailbox_id();
-    let mut errors = Vec::new();
-    for item in from.sync_outbox().unwrap().into_iter().filter(|i| i.mailbox == mailbox) {
-        errors.extend(to.process_incoming(&item.envelope).err());
-        from.outbox_done(&item.id).unwrap();
-    }
-    errors
-}
-
 /// Lleva lo pendiente de los dos lados hasta que no quede nada: un corte se confirma antes de seguir con su sesión nueva.
 fn settle(a: &UnlockedVault, b: &UnlockedVault) {
     for _ in 0..4 {
         for (from, to) in [(a, b), (b, a)] {
-            let errors = deliver_to(from, to);
-            assert!(errors.is_empty(), "{errors:?}");
+            let mailbox = to.identity().public().mailbox_id();
+            for item in from.sync_outbox().unwrap().iter().filter(|i| i.mailbox == mailbox) {
+                to.process_incoming(&item.envelope).unwrap();
+                from.outbox_done(&item.id).unwrap();
+            }
         }
     }
     assert!(b.outbox().unwrap().is_empty());
@@ -474,7 +466,7 @@ fn una_sesion_que_se_dividio_antes_de_compartirla_se_puede_volver_a_dividir() {
     assert_eq!(texts(&guest, &id), ["Uno"]);
 }
 
-/// El sobre con que se comparte `id`, con los datos de la sesión cambiados por `change`.
+/// El sobre con que `owner` comparte la sesión, con los datos cambiados por `change`.
 fn forged_share(owner: &UnlockedVault, guest: &UnlockedVault, change: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
     use escriba_core::protocol::{open, seal};
     let share = &owner.outbox().unwrap()[0];

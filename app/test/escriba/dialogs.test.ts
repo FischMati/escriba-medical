@@ -62,6 +62,10 @@ const click = (host: Host) => { (host.props.onClick as () => void)(); return set
 const dialog = (id: string) => hosts.find(h => h.props['data-testid'] === id)
 const checked = () => hosts.filter(h => h.tag === 'label' && hosts.some(i => i.props.name === 'recipient' && i.props.checked && (h.props.children as { props?: unknown }[])[0]?.props === i.props)).map(h => h.text)
 const pending = <T,>() => { let resolve!: (value: T) => void; return { promise: new Promise<T>(r => { resolve = r }), resolve } }
+const choose = (initial?: string, resume?: string[]) => {
+  const answer = (tree.context.get(MedicalContext) as { choose: (initial?: string, resume?: string[]) => Promise<ShareChoice> }).choose(initial, resume)
+  return settle().then(() => ({ answer }))
+}
 
 const contact = { id: 'lucia', displayName: 'Lucía', status: 'active', verified: true, safetyNumber: '12345 67890' }
 const off = () => vi.fn()
@@ -89,10 +93,6 @@ afterEach(() => { instances.forEach(unmount); vi.unstubAllGlobals() })
 it('a new start request never keeps the contact or the timing chosen for the one it replaces', async () => {
   root = createElement(EscribaShell, null, null)
   await settle()
-  const choose = (initial?: string, resume?: string[]) => {
-    const answer = (tree.context.get(MedicalContext) as { choose: (initial?: string, resume?: string[]) => Promise<ShareChoice> }).choose(initial, resume)
-    return settle().then(() => ({ answer }))
-  }
   // from Contacts, then from the menu bar with the first dialog still open
   const fromContacts = await choose('lucia')
   expect(checked()[0]).toContain('Lucía')
@@ -161,8 +161,7 @@ it('Escape asks the owner of the dialog, which stays open while a decision is pe
   escriba.decideProposal = vi.fn(() => decision.promise)
   root = createElement(EscribaShell, null, null)
   await settle()
-  void (tree.context.get(MedicalContext) as { choose: () => Promise<ShareChoice> }).choose()
-  await settle()
+  await choose()
   propose({ token: 't', title: 'Control anual', shared: false, kind: 'text', changes: [{ turn: 1, before: 'a', after: 'b' }] })
   await settle()
   // over another dialog, the one opened last is the one that Escape is for.

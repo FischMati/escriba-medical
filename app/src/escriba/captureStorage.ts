@@ -57,12 +57,10 @@ function archive(dir: string, name: string) {
 
 export const joinPrefix = (root: string) => 'escriba-join-' + createHash('sha256').update(resolve(root)).digest('hex').slice(0, 24) + '-'
 
-/** Hasta la 0.2.18, la copia para leer una grabación guardada no decía de qué perfil era. */
-const oldReadingPrefix = 'escriba-audio-stream-'
-
 /** Run as the single app instance, before asking to unlock. No key is needed to discard copies. */
 export function discardAbandonedJoins(root: string) {
-  const prefixes = [joinPrefix(root), oldReadingPrefix]
+  // Hasta la 0.2.18, la copia para leer una grabación guardada no decía de qué perfil era.
+  const prefixes = [joinPrefix(root), 'escriba-audio-stream-']
   try {
     for (const entry of readdirSync(tmpdir(), { withFileTypes: true })) {
       if (!entry.isDirectory() || !prefixes.some(prefix => entry.name.startsWith(prefix) && /^[a-z0-9]{6}$/i.test(entry.name.slice(prefix.length)))) continue
@@ -308,10 +306,10 @@ export function createCaptureStorage(o: StorageOptions) {
     unsealed.delete(dir)
   }
 
+  let retrying: Promise<void> | undefined
   /** Before locking or quitting, encrypt what could not be encrypted at Stop, for example with a full disk.
    * If it fails again, the original stays until the next launch.
    * Quitting and locking can overlap. They share one retry: two would write the same temporary file. */
-  let retrying: Promise<void> | undefined
   const retryClose = () => retrying ??= (async () => {
     for (const dir of [...unsealed]) {
       try { if (directory(dir)) await close(dir) }

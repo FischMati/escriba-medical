@@ -174,8 +174,8 @@ describe('durante una reunión', () => {
     expect(infer.mock.calls.map(([c]) => c.language)).toEqual(['es'])
   })
 
-  /** Un Qwen que contesta cuando se le dice, para cruzar las lecturas de los dos lados. */
-  function crossed() {
+  /** Lo que se sabe al final si las lecturas de los dos lados salen sabiendo lo mismo y Qwen contesta una después de la otra. */
+  async function crossed(before: Spoken, first: Spoken, second: Spoken) {
     const waiting: Array<{ sent: Spoken; answer: (spoken: Spoken) => void }> = []
     const read = createTranscriber({
       url: async () => 'http://127.0.0.1:1', parakeet: { url: async () => 'http://127.0.0.1:2' }, language: () => 'es',
@@ -190,30 +190,27 @@ describe('durante una reunión', () => {
       await vi.waitFor(() => expect(waiting).toHaveLength(at + 1))
       return { sent: waiting[at].sent, answer: async (spoken: Spoken) => { waiting[at].answer(spoken); await done } }
     }
-    /** las dos lecturas salen sabiendo lo mismo y contestan una después de la otra */
-    return async (before: Spoken, first: Spoken, second: Spoken) => {
-      await (await ask('me')).answer(before)
-      const me = await ask('me'), them = await ask('them')
-      expect([me.sent, them.sent]).toEqual([before, before])
-      await me.answer(first)
-      await them.answer(second)
-      return (await ask('me')).sent
-    }
+    await (await ask('me')).answer(before)
+    const me = await ask('me'), them = await ask('them')
+    expect([me.sent, them.sent]).toEqual([before, before])
+    await me.answer(first)
+    await them.answer(second)
+    return (await ask('me')).sent
   }
 
   it('suma lo que oyó cada lado aunque se lean a la vez', async () => {
-    expect(await crossed()({}, { en: 2 }, { en: 2 })).toEqual({ en: 4 })
-    expect(await crossed()({}, { en: 2 }, {})).toEqual({ en: 2 })
-    expect(await crossed()({}, {}, { en: 2 })).toEqual({ en: 2 })
-    expect(await crossed()({}, { en: 2 }, { pt: 2.5 })).toEqual({ en: 2, pt: 2.5 })
+    expect(await crossed({}, { en: 2 }, { en: 2 })).toEqual({ en: 4 })
+    expect(await crossed({}, { en: 2 }, {})).toEqual({ en: 2 })
+    expect(await crossed({}, {}, { en: 2 })).toEqual({ en: 2 })
+    expect(await crossed({}, { en: 2 }, { pt: 2.5 })).toEqual({ en: 2, pt: 2.5 })
   })
 
   it('un idioma que no vuelve a oír ninguno de los dos lados se sigue olvidando, y uno conocido no', async () => {
-    expect(await crossed()({ en: 2 }, { en: 1 }, { en: 1 })).toEqual({ en: .5 })
+    expect(await crossed({ en: 2 }, { en: 1 }, { en: 1 })).toEqual({ en: .5 })
     // uno lo oye de nuevo y el otro no: da lo mismo cuál contesta primero, ya se lo conoce
-    expect((await crossed()({ en: 2 }, { en: 4 }, { en: 1 })).en).toBe(4)
-    expect((await crossed()({ en: 2 }, { en: 1 }, { en: 4 })).en).toBe(3)
-    expect(await crossed()({ en: 8 }, { en: 8 }, { en: 8 })).toEqual({ en: 8 })
+    expect((await crossed({ en: 2 }, { en: 4 }, { en: 1 })).en).toBe(4)
+    expect((await crossed({ en: 2 }, { en: 1 }, { en: 4 })).en).toBe(3)
+    expect(await crossed({ en: 8 }, { en: 8 }, { en: 8 })).toEqual({ en: 8 })
   })
 
   it('las dos partes de una frase sin pausa no comparten el mismo tiempo', async () => {

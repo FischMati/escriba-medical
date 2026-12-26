@@ -395,12 +395,14 @@ it('fails closed on an incomplete input without stranding the unaffected track o
   checkBothTones()
 })
 
-it('encrypts before locking or quitting what could not be encrypted at Stop, and keeps the original if it fails again', async () => {
+it('encrypts before locking or quitting what could not be encrypted at Stop, once even if both overlap, and keeps the original if it fails again', async () => {
   let full = true
+  const encrypted: string[] = []
   const audio = storage({ bridge: {
     decryptAudioToFile: bridge.decryptAudioToFile,
     encryptAudioFile: async (file, target, ext) => {
       if (full && basename(file) === 'me.wav') throw new Error('disk full')
+      encrypted.push(basename(file))
       return bridge.encryptAudioFile(file, target, ext)
     },
   } })
@@ -410,7 +412,8 @@ it('encrypts before locking or quitting what could not be encrypted at Stop, and
   await audio.retryClose()
   expect(readFileSync(join(live, 'me.wav')).equals(first[0])).toBe(true)
   full = false
-  await audio.retryClose()
+  await Promise.all([audio.retryClose(), audio.retryClose()])
+  expect(encrypted).toEqual(['them.wav', 'me.wav'])
   expect(existsSync(live)).toBe(false)
   tracks.forEach((track, i) => expect(plain(join(dir, track + '.wav.enc')).equals(first[i])).toBe(true))
   audio.assertComplete(dir)
@@ -419,26 +422,6 @@ it('encrypts before locking or quitting what could not be encrypted at Stop, and
   parts(audio.writerDir(dir), 1)
   await audio.retryClose()
   expect(readdirSync(live).sort()).toEqual(['me.1.wav', 'part.1.json', 'them.1.wav'])
-})
-
-it('locking while quitting encrypts each track only once', async () => {
-  let full = true
-  const encrypted: string[] = []
-  const audio = storage({ bridge: {
-    decryptAudioToFile: bridge.decryptAudioToFile,
-    encryptAudioFile: async (file, target, ext) => {
-      if (full) throw new Error('disk full')
-      encrypted.push(basename(file))
-      return bridge.encryptAudioFile(file, target, ext)
-    },
-  } })
-  parts(audio.writerDir(dir))
-  await expect(audio.close(dir)).rejects.toThrow('disk full')
-  full = false
-  await Promise.all([audio.retryClose(), audio.retryClose()])
-  expect(encrypted.sort()).toEqual(['me.wav', 'them.wav'])
-  tracks.forEach((track, i) => expect(plain(join(dir, track + '.wav.enc')).equals(first[i])).toBe(true))
-  audio.assertComplete(dir)
 })
 
 it.each(['at Stop', 'at the next launch'])('a continued recording that ended before any sound leaves the session as it was (%s)', async when => {

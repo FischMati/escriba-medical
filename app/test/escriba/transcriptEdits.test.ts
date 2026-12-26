@@ -182,20 +182,14 @@ it('si no se pudo guardar el título que cambió un contacto, espera al próximo
   const status = { online: true, disabled: true, pending: 0, error: null, at: 0 }
   const tick = vi.spyOn(s.bridge, 'syncTick').mockImplementation(async () => ({ status: { ...status }, events: [] }))
     .mockResolvedValueOnce({ status: { ...status }, events: [{ kind: 'titleUpdated', meetingId: s.id, previous: 'Antes' }] })
-  let failures = 20
-  const update = s.store.updateMeeting.bind(s.store)
-  const save = vi.spyOn(s.store, 'updateMeeting').mockImplementation((...args) => {
-    if (failures-- > 0) throw new Error('sin espacio')
-    return update(...args)
-  })
-  cleanups.push(() => { tick.mockRestore(); save.mockRestore() })
+  vi.spyOn(s.store, 'updateMeeting').mockImplementationOnce(() => { throw new Error('sin espacio') })
+  cleanups.push(() => tick.mockRestore())
 
   const failed = await sync()
   expect(tick).toHaveBeenCalledTimes(1)
   expect(failed).toMatchObject({ error: 'sin espacio' })
   expect(s.store.meeting(s.id)?.title).toBe('Antes')
 
-  failures = 0
   expect(await sync()).toMatchObject({ error: null })
   expect(s.store.meeting(s.id)?.title).toBe('Consulta')
   // uno que lo guarda y otro, enseguida, que manda la confirmación
