@@ -2002,7 +2002,9 @@ app.whenReady().then(async () => {
     await Promise.allSettled([drainAudio(), escribaIpc.drainBeforeClose()])
     await Promise.allSettled(pendingRemovals)
     escribaIpc.stop()
-    await Promise.all([qwen3Asr.unload(), model.unload().catch(() => {}), embedder.unload().catch(() => {})])
+    await qwen3Asr.unload()
+    // Sin esperar a que el modelo termine lo que escribe. Igual que al salir, un primer resumen sin terminar se rehace después.
+    engine.dispose()
     try { store.close() } catch { /* already closed */ }
   }, () => !!activeMeeting())
   vaultGate.markReady()

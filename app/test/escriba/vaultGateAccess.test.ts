@@ -437,3 +437,11 @@ it('no corta una grabación si se bloquea la pantalla', async () => {
   await vi.advanceTimersByTimeAsync(15_000)
   expect(gate.isVaultActive()).toBe(false)
 })
+
+it('bloquear no espera a que el modelo termine lo que está escribiendo', () => {
+  const main = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
+  const start = main.indexOf('setLockTeardown('), closing = main.slice(start, main.indexOf('store.close()', start))
+  expect(closing).toContain('engine.dispose()')
+  // Descargar el modelo hace cola detrás del texto que se está generando.
+  expect(closing).not.toMatch(/(?:model|embedder)\.unload\(\)/)
+})
