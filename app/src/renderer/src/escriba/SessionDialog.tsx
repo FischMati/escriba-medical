@@ -371,9 +371,9 @@ function VoiceReview({ id, session, back, close }: { id: string; session: Shared
               {after && <p><strong>Después · {after.label}</strong> {after.text}</p>}
             </details>}
             <div className="escriba-row">
-              {names.slice(0, 4).map(name => <button key={name} aria-pressed={edits[r.seq] === name}
+              {names.slice(0, 4).map(name => <button key={name} disabled={busy || stale} aria-pressed={edits[r.seq] === name}
                 onClick={() => { setSaved(false); setEdits({ ...edits, [r.seq]: edits[r.seq] === name ? '' : name }) }}>{name}</button>)}
-              <input aria-label={'Nombre en ' + time} placeholder="Nombre" maxLength={60} value={edits[r.seq] ?? ''}
+              <input aria-label={'Nombre en ' + time} placeholder="Nombre" maxLength={60} disabled={busy || stale} value={edits[r.seq] ?? ''}
                 onChange={e => { setSaved(false); setEdits({ ...edits, [r.seq]: e.target.value }) }} />
             </div>
           </div>
