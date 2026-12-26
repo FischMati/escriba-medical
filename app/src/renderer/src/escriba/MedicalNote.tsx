@@ -19,6 +19,15 @@ export function useMedicalNote(id: string, m: MeetingView | undefined) {
     if (!medical) return
     void window.escriba.session.details(id).then(s => setReceived(s?.mine === false)).catch(() => {})
   }, [id, !!medical])
+  // Quien solo lee lo que va llegando no toca nada, y la bóveda se le bloquearía en mitad de la sesión.
+  const arriving = !!medical && m?.source === 'escriba-live'
+  useEffect(() => {
+    if (!arriving) return
+    const watching = () => { if (document.visibilityState === 'visible') void window.escriba.vault.touch().catch(() => {}) }
+    watching()
+    const timer = setInterval(watching, 30_000)
+    return () => clearInterval(timer)
+  }, [arriving])
   const choice = useRef<ShareChoice>(null)
   const [again, setAgain] = useState<() => void>()
 

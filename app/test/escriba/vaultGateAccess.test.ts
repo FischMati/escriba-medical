@@ -299,6 +299,22 @@ it('con permiso sigue abierta después de una hora y al revocarlo recupera el bl
   expect(existsSync(join(dir, 'medical-access.keep-open'))).toBe(false)
 })
 
+it.each(['se deja de mirar', 'se bloquea el equipo'])('sin permiso sigue abierta mientras se mira una sesión en vivo, hasta que %s', async end => {
+  const gate = makeGate()
+  vi.mocked(powerMonitor.getSystemIdleState).mockReturnValue('idle')
+  await call('unlock', { passphrase: 'fictional' })
+  gate.markReady()
+  const watching = setInterval(() => void call('touch'), 30_000)
+  await vi.advanceTimersByTimeAsync(60 * 60_000)
+  expect(gate.isVaultActive()).toBe(true)
+  if (end === 'se deja de mirar') clearInterval(watching)
+  else vi.mocked(powerMonitor.getSystemIdleState).mockReturnValue('locked')
+  await vi.advanceTimersByTimeAsync(14 * 60_000)
+  expect(gate.isVaultActive()).toBe(true)
+  await vi.advanceTimersByTimeAsync(90_000)
+  expect(gate.isVaultActive()).toBe(false)
+})
+
 it('al bloquear el equipo cierra y espera al sistema para reabrir sin pedir la contraseña', async () => {
   const gate = makeGate()
   await call('unlock', { passphrase: 'fictional', remember: true })

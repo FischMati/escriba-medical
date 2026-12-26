@@ -102,6 +102,28 @@ it('keeps the note wave and elapsed time in the toolbar while pausing and resumi
   }
 })
 
+it('keeps the vault open only while a live session from someone else is on screen', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const touch = vi.fn(async () => {})
+  Object.assign(window.escriba, { vault: { touch } })
+  const inAMinute = () => { touch.mockClear(); vi.advanceTimersByTime(60_000); return touch.mock.calls.length }
+  try {
+    for (const [source, visibilityState, times] of [
+      ['escriba-live', 'visible', 2], ['escriba-live', 'hidden', 0], ['escriba-live', 'visible', 2],
+      ['escriba-idle', 'visible', 0], ['escriba-live', 'visible', 2], ['escriba-vault', 'visible', 0], [undefined, 'visible', 0],
+    ] as const) {
+      meeting = { ...meeting, source } as MeetingView
+      Object.assign(document, { visibilityState })
+      meetingChanged(); await draw()
+      expect(inAMinute(), source + ' ' + visibilityState).toBe(times)
+    }
+    meeting = { ...meeting, source: 'escriba-live' } as MeetingView
+    meetingChanged(); await draw()
+    unmount()
+    expect(inAMinute()).toBe(0)
+  } finally { vi.useRealTimers() }
+})
+
 it.each(['recording', 'stopped'] as const)('says that the app can be wrong (%s)', async state => {
   meeting = { ...meeting, state }
   await draw()

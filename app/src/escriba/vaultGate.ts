@@ -161,7 +161,8 @@ export function createVaultGate(
       lastActivity = Date.now()
     })
     ipcMain.handle('escriba:vault:touch', () => {
-      lastActivity = Date.now()
+      // Mirar una sesión en vivo también cuenta como actividad, pero no con el equipo bloqueado.
+      if (deviceState() !== 'locked') lastActivity = Date.now()
     })
     // Reading state never opens either the app keyring or Chromium Safe Storage.
     ipcMain.handle('escriba:vault:access', async () => ({
