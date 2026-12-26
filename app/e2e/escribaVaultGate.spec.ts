@@ -271,7 +271,7 @@ test('Vault Gate bloquea arranque antes de abrir SQLCipher, cifra yogurt.db y pe
   }
 })
 
-test('bloquear guarda lo que se escribió en el último segundo y lo prepara para quien comparte la sesión', async () => {
+test('bloquear o salir guarda lo último que se escribió y lo prepara para quien comparte la sesión', async () => {
   const userData = mkdtempSync(join(tmpdir(), 'escriba-gate-e2e-'))
   const legacyDir = mkdtempSync(join(tmpdir(), 'escriba-legacy-empty-'))
   let app = await open(userData, legacyDir)
@@ -282,36 +282,60 @@ test('bloquear guarda lo que se escribió en el último segundo y lo prepara par
     await expect(page.getByTestId('home')).toBeVisible({ timeout: 15_000 })
     const id = await app.evaluate(() =>
       (globalThis as unknown as { __fake__: { bigMeeting(n: number, fixture: 'untitled'): string } }).__fake__.bigMeeting(4, 'untitled'))
-    // Lo que recibe la bóveda para mandarle a un contacto.
-    const sent = await app.evaluateHandle((_electron, file) => {
+    // Lo que recibe la bóveda para mandarle a un contacto. En un archivo, para leerlo también después de salir.
+    const log = join(userData, 'enviado.txt')
+    const sent = () => readFileSync(log, 'utf8').split('\n')
+    const record = () => app.evaluate((_electron, [file, log]) => {
       const bridge = process.getBuiltinModule('node:module').createRequire(file)(file)
-      const summaries: unknown[] = [], update = bridge.syncUpdateSharedMeeting
-      bridge.syncUpdateSharedMeeting = (...args: unknown[]) => { summaries.push(args[3]); return update(...args) }
-      return summaries
-    }, join(import.meta.dirname, '../resources/bin/escriba-bridge.node'))
-    const typeAndLock = async (tab: string, editor: string, text: string) => {
+      const { appendFileSync } = process.getBuiltinModule('node:fs')
+      const update = bridge.syncUpdateSharedMeeting
+      bridge.syncUpdateSharedMeeting = (...args: unknown[]) => { appendFileSync(log, args[3] + '\n'); return update(...args) }
+    }, [join(import.meta.dirname, '../resources/bin/escriba-bridge.node'), log])
+    const type = async (tab: string, editor: string, text: string) => {
       await page.evaluate(id => window.yogurt.nav.go('/note/' + id), id)
       await page.getByTestId(tab).click()
       await page.getByRole('textbox', { name: editor }).fill(text)
       // Si algo quedó sin guardar, salir lo preguntaría y la prueba no terminaría.
       await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false }) })
-      // Con el foco en el editor, como al bloquear la pantalla.
-      expect(await page.evaluate(() => window.escriba.vault.lock())).toBe(true)
     }
+    // Con el foco en el editor, como al bloquear la pantalla.
+    const lock = async () => expect(await page.evaluate(() => window.escriba.vault.lock())).toBe(true)
+    const notes = () => page.evaluate(id => window.yogurt.notes.get(id), id)
     const reopen = async () => {
-      await app.close()
       app = await open(userData, legacyDir)
       page = await app.firstWindow()
       await page.getByTestId('escriba-unlock-pass').fill('frase-clinica-segura-2026')
       await page.getByTestId('escriba-unlock-submit').click()
       await expect(page.getByTestId('home')).toBeVisible({ timeout: 15_000 })
-      return page.evaluate(id => window.yogurt.notes.get(id), id)
+      await record()
     }
-    await typeAndLock('note-summary-tab', 'Resumen', 'Resumen corregido al final')
-    expect(await sent.jsonValue()).toContain('Resumen corregido al final')
-    expect((await reopen()).enhanced).toBe('Resumen corregido al final')
-    await typeAndLock('note-notes-tab', 'Mis notas', 'Apunte del último segundo')
-    expect((await reopen()).mine).toBe('Apunte del último segundo')
+    await record()
+    await type('note-summary-tab', 'Resumen', 'Resumen corregido al final')
+    await lock()
+    expect(sent()).toContain('Resumen corregido al final')
+    await app.close()
+    await reopen()
+    expect((await notes()).enhanced).toBe('Resumen corregido al final')
+
+    // Ya guardado, pero todavía sin preparar para el contacto.
+    await type('note-summary-tab', 'Resumen', 'Resumen guardado antes de bloquear')
+    await expect.poll(async () => (await notes()).enhanced).toBe('Resumen guardado antes de bloquear')
+    await lock()
+    expect(sent()).toContain('Resumen guardado antes de bloquear')
+    await app.close()
+    await reopen()
+
+    await type('note-summary-tab', 'Resumen', 'Resumen corregido al salir')
+    await app.close()
+    expect(sent()).toContain('Resumen corregido al salir')
+    await reopen()
+    expect((await notes()).enhanced).toBe('Resumen corregido al salir')
+
+    await type('note-notes-tab', 'Mis notas', 'Apunte del último segundo')
+    await lock()
+    await app.close()
+    await reopen()
+    expect((await notes()).mine).toBe('Apunte del último segundo')
   } finally {
     await app.close()
     rmSync(userData, { recursive: true, force: true })
