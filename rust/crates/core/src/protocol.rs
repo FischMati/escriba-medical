@@ -39,6 +39,9 @@ pub enum Body {
     },
     PairAccept {
         display_name: String,
+        /// Servidor de quien invitó. Las versiones anteriores no lo mandan.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay_url: Option<String>,
     },
     ProfileName {
         initial: String,
@@ -211,6 +214,7 @@ mod tests {
     fn msg() -> Message {
         Message::new(Body::PairAccept {
             display_name: "Lic. Gómez".into(),
+            relay_url: None,
         })
     }
 
@@ -253,6 +257,7 @@ mod tests {
             b.public(),
             &Message::new(Body::PairAccept {
                 display_name: "Lic. Gómez con un nombre bastante más largo".into(),
+                relay_url: None,
             }),
         )
         .unwrap();

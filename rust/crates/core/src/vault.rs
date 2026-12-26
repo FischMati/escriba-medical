@@ -553,11 +553,9 @@ impl UnlockedVault {
             return Err(Error::Format("URL de relay inválida".into()));
         }
         let contact = match self.contact_by_sign_pk(&offer.identity.sign_pk)? {
-            Some(mut c) => {
-                c.relay_url.clone_from(&offer.relay_url);
-                self.save_contact(&c)?;
-                c
-            }
+            // La oferta no prueba quién la armó: su servidor sirve para esta solicitud y no se
+            // guarda. El contacto cambia de servidor cuando lo confirma él (`PairAccept`).
+            Some(c) => Contact { relay_url: offer.relay_url.clone(), ..c },
             None => {
                 let c = Contact {
                     id: Uuid::new_v4(),
@@ -1269,7 +1267,9 @@ impl UnlockedVault {
 
         match body {
             Body::PairRequest { .. } => unreachable!(),
-            Body::PairAccept { display_name } => self.receive_pair_accept(contact, &display_name),
+            Body::PairAccept { display_name, relay_url } => {
+                self.receive_pair_accept(contact, &display_name, relay_url)
+            }
             Body::ProfileName { initial, display_name, revision, request_id } => {
                 self.receive_profile_name(contact, initial, display_name, revision, request_id)
             }
@@ -1396,7 +1396,10 @@ impl UnlockedVault {
         }
         self.save_contact(&contact)?;
         self.delete("invite", &invite_id)?;
-        self.queue(&contact, Body::PairAccept { display_name: self.profile.display_name.clone() })?;
+        self.queue(&contact, Body::PairAccept {
+            display_name: self.profile.display_name.clone(),
+            relay_url: Some(inv.relay_url),
+        })?;
         Ok(Incoming::Paired {
             contact,
             invite_id,
@@ -1404,7 +1407,16 @@ impl UnlockedVault {
         })
     }
 
-    fn receive_pair_accept(&self, mut contact: Contact, display_name: &str) -> Result<Incoming> {
+    fn receive_pair_accept(
+        &self, mut contact: Contact, display_name: &str, relay_url: Option<String>,
+    ) -> Result<Incoming> {
+        if let Some(url) = relay_url {
+            if !valid_relay_url(&url) {
+                return Err(Error::Format("URL de relay inválida".into()));
+            }
+            contact.relay_url = url;
+            self.save_contact(&contact)?;
+        }
         if contact.status == ContactStatus::Pending {
             let id = contact.id.to_string();
             // El autor de una invitación puede haber cambiado de nombre mientras estaba abierta.

@@ -4,7 +4,7 @@
 use escriba_core::{
     Error,
     crypto::KdfParams,
-    invite::InviteSecrets,
+    invite::{InviteOffer, InviteSecrets},
     model::*,
     vault::{Incoming, UnlockedVault, Vault},
 };
@@ -834,19 +834,61 @@ fn un_cambio_de_nombre_que_llega_antes_que_la_confirmacion_del_vinculo_espera() 
 }
 
 #[test]
-fn volver_a_vincularse_desde_otro_servidor_actualiza_el_del_contacto() {
+fn volver_a_vincularse_desde_otro_servidor_actualiza_el_del_contacto_al_confirmar() {
     const MOVED: &str = "https://otro.example";
     let a = new_vault("Origen");
     let b = new_vault("Destino");
     let (_, contact) = pair(&a, &b);
     b.set_contact_verified(&contact.id, true).unwrap();
+    let last_relay = |v: &UnlockedVault| v.outbox().unwrap().pop().unwrap().relay_url;
 
     let inv = a.create_invite(MOVED, None).unwrap();
     let secrets = InviteSecrets::from_code(&inv.display_code).unwrap();
     let again = b.accept_offer(&secrets, &secrets.open_offer(&inv.sealed_offer).unwrap(), MOVED).unwrap();
-    assert_eq!(b.outbox().unwrap()[0].relay_url, MOVED);
-    let stored = b.contact(&contact.id).unwrap();
-    assert_eq!((again.id, stored.relay_url.as_str(), stored.verified, stored.status), (contact.id, MOVED, true, ContactStatus::Active));
+    assert_eq!(again.id, contact.id);
+    assert_eq!(last_relay(&b), MOVED);
+    // Hasta que la otra persona confirma, lo demás sigue saliendo por el servidor de siempre.
+    b.create_meeting("Antes", "es", &[contact.id]).unwrap();
+    assert_eq!(last_relay(&b), RELAY);
+
     deliver(&b, &a);
-    assert_eq!(a.outbox().unwrap()[0].relay_url, MOVED);
+    assert_eq!(last_relay(&a), MOVED);
+    deliver(&a, &b);
+    b.create_meeting("Después", "es", &[contact.id]).unwrap();
+    assert_eq!(last_relay(&b), MOVED);
+    let stored = b.contact(&contact.id).unwrap();
+    assert_eq!((stored.verified, stored.status), (true, ContactStatus::Active));
+}
+
+#[test]
+fn una_invitacion_armada_por_otro_no_desvia_los_envios_a_un_contacto() {
+    const FOREIGN: &str = "https://ajeno.example";
+    let a = new_vault("Origen");
+    let b = new_vault("Destino");
+    let (_, contact) = pair(&a, &b);
+    let accept_forged = |secrets: &InviteSecrets| {
+        let offer = InviteOffer {
+            identity: a.identity().public().clone(),
+            display_name: "Origen".into(),
+            relay_url: FOREIGN.into(),
+            created_at: 0,
+        };
+        b.accept_offer(secrets, &offer, RELAY).unwrap();
+        b.create_meeting("Sesión", "es", &[contact.id]).unwrap();
+        assert_eq!(b.outbox().unwrap().pop().unwrap().relay_url, RELAY);
+    };
+
+    // Con un código inventado: quien figura en la invitación rechaza la solicitud.
+    accept_forged(&InviteSecrets::generate().unwrap());
+    let request = b.outbox().unwrap().remove(0);
+    assert!(matches!(a.process_incoming(&request.envelope), Err(Error::Forbidden(_))));
+    b.outbox_done(&request.id).unwrap();
+    deliver(&b, &a);
+
+    // Con un código verdadero que recibió otra persona: la confirmación dice cuál es el servidor.
+    let inv = a.create_invite(RELAY, None).unwrap();
+    accept_forged(&InviteSecrets::from_code(&inv.display_code).unwrap());
+    deliver(&b, &a);
+    assert!(matches!(deliver(&a, &b)[0], Incoming::PairConfirmed { .. }));
+    assert_eq!(b.contact(&contact.id).unwrap().relay_url, RELAY);
 }
