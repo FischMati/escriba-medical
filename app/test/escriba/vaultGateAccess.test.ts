@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { app, BrowserWindow, dialog, powerMonitor, safeStorage } from 'electron'
 import type { EscribaNativeBridge } from '../../src/escriba/bridge'
+import { DeviceAccess } from '../../src/escriba/deviceAccess'
 import { devicePrompt } from '../../src/escriba/devicePrompt'
 import { createVaultGate } from '../../src/escriba/vaultGate'
 
@@ -32,6 +33,7 @@ const vaultOpenAccess = vi.fn(async () => {})
 const vaultForgetAccess = vi.fn()
 const makeGate = (exists = true, vaultCreate = async () => ({ recoveryCode: 'FICTICIO' })) => createVaultGate(() => ({
   vaultStatus: () => ({ exists, unlocked: false }), vaultCreate,
+  vaultRecover: async () => ({ displayName: 'Demo' }), vaultChangePassphrase: async () => {},
   vaultUnlock: unlock, vaultLock: vi.fn(), vaultSealAccess, vaultOpenAccess, vaultForgetAccess,
 } as unknown as EscribaNativeBridge))
 const call = async (name: string, arg?: unknown) => handlers.get('escriba:vault:' + name)!({ sender: {} }, arg)
@@ -152,6 +154,22 @@ it('si falta cifrado avisa sin escribir en claro ni perder el desbloqueo por con
   expect(safeStorage.encryptString).not.toHaveBeenCalled()
   await expect(call('access')).resolves.toMatchObject({ saved: false })
   expect(unlock).toHaveBeenCalledOnce()
+})
+
+it('si no se puede borrar el acceso guardado, la contraseña cambia igual y se avisa', async () => {
+  const gate = makeGate()
+  const waiting = gate.waitForUnlock({ ensureWindow: vi.fn() })
+  const forget = vi.spyOn(DeviceAccess.prototype, 'forget').mockImplementation(() => { throw Object.assign(Error('EPERM'), { code: 'EPERM' }) })
+  try {
+    await expect(call('recover', { recoveryCode: 'FICTICIO', newPassphrase: 'otra' })).resolves.toEqual({ displayName: 'Demo' })
+    await waiting
+    expect(gate.isVaultActive()).toBe(true)
+    expect(dialog.showErrorBox).toHaveBeenCalledTimes(1)
+    await expect(call('change-passphrase', { currentPassphrase: 'otra', newPassphrase: 'nueva' })).resolves.toBe(true)
+    expect(dialog.showErrorBox).toHaveBeenCalledTimes(2)
+    // A quien lo quita a mano se le sigue diciendo que no se pudo.
+    await expect(call('forget')).rejects.toThrow('EPERM')
+  } finally { forget.mockRestore() }
 })
 
 it('si se deniega el llavero conserva el acceso y permite entrar con contraseña sin reintentar', async () => {

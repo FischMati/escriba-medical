@@ -183,6 +183,13 @@ export function createVaultGate(
         return false
       }
     }
+    /** La contraseña ya cambió: no poder borrar el acceso guardado, que lleva la anterior, no es un error del cambio. */
+    const forgetAccess = () => {
+      try { saved.forget() }
+      catch {
+        dialog.showErrorBox('No se borró el acceso guardado', 'La contraseña de la bóveda ya cambió. El acceso guardado en este equipo tiene la anterior y no sirve para abrirla. Para borrarlo, destildá «Recordar contraseña» en Cuenta y bóveda.')
+      }
+    }
     const open = async <T>(operation: (verified: (pass: string) => void) => Promise<T>, remember?: string, followDevice = false) => {
       if (opening || unlocked || locking) throw new Error('La bóveda ya está abierta o cambiando de estado.')
       opening = true
@@ -220,13 +227,13 @@ export function createVaultGate(
     ipcMain.handle('escriba:vault:recover', (_e, args: { recoveryCode: string; newPassphrase: string }) =>
       open(async () => {
         const profile = await bridgeLoader().vaultRecover(userDataDir(), args.recoveryCode, args.newPassphrase, legacyEscribaDir())
-        saved.forget()
+        forgetAccess()
         return profile
       }))
     ipcMain.handle('escriba:vault:change-passphrase', async (_e, args: { currentPassphrase: string; newPassphrase: string }) => {
       if (!unlocked || locking) throw new Error('La bóveda está bloqueada.')
       await bridgeLoader().vaultChangePassphrase(args.currentPassphrase, args.newPassphrase)
-      saved.forget()
+      forgetAccess()
       lastActivity = Date.now()
       return true
     })
