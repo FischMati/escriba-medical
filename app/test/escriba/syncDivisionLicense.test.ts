@@ -301,6 +301,11 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       remoteVaultState[0] = { ...remoteVaultState[0], summary: '## Resumen v3 remoto' }
       await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge, { plans })
       expect(store.notes(parentId).enhanced).toBe('## Mi edición manual local')
+
+      // 4) Vaciarlo a propósito también es una edición: no vuelve ni el de ahora ni uno más nuevo.
+      store.setNotes(parentId, { enhanced: '', edited: true })
+      await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge, { plans })
+      expect(store.notes(parentId)).toMatchObject({ enhanced: '', edited: true })
     } finally {
       store.close()
     }

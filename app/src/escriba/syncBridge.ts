@@ -143,7 +143,7 @@ function reconcileOwn(store: Store, m: LegacyMeetingExport, existing: Meeting, b
   return true
 }
 
-/** Una sesión recibida sigue a quien la grabó: título, líneas y resumen, sin pisar el resumen que se editó acá. */
+/** Una sesión recibida sigue a quien la grabó: título, líneas y resumen, sin pisar el resumen que se editó o se vació acá. */
 function reconcileReceived(store: Store, m: LegacyMeetingExport, existing: Meeting, { affectedIds, plans }: ReconcileOptions): boolean {
   let updated = false
   // Receiving text never starts a microphone, a local recorder or a summary job.
@@ -173,7 +173,7 @@ function reconcileReceived(store: Store, m: LegacyMeetingExport, existing: Meeti
   }
 
   const { enhanced, edited } = store.notes(m.id)
-  if (m.summary?.trim() && m.summary !== enhanced && !(enhanced && edited)) {
+  if (m.summary?.trim() && m.summary !== enhanced && !edited) {
     store.setNotes(m.id, { enhanced: m.summary, edited: false })
     updated = true
   }
